@@ -389,6 +389,9 @@ void Doc::integrate(Item item) {
   }
 
   const bool is_key_value = item.parent_sub.has_value();
+  if (!is_key_value) {
+    note_text_change(box->parent, box->name);
+  }
 
   // Item.getMissing turns an item next to collected content into garbage as well.
   if ((item.origin.has_value() && neighbour_gc(store_, *item.origin)) ||
@@ -580,6 +583,8 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
     }
     if (item->parent_sub.has_value()) {
       note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
+    } else {
+      note_text_change(item_parent_id(*item), item_root_key(*item));
     }
     if (content_kind(item->content) == ContentKind::type) {
       append_children(item->id, pending);

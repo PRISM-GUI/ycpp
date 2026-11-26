@@ -300,9 +300,18 @@ TEST_CASE("read_any decodes integer edge cases as lib0 does") {
     return *value;
   };
 
+  // lib0 keeps -0 as a number: readVarInt returns `sign * num`, which is -0 for the 0x40 byte.
+  // An int64 cannot carry that sign, so it comes back as a real that re-encodes to the same byte.
   const Any negative_zero = decode("int_negative_zero");
-  CHECK(negative_zero.kind() == AnyKind::integer);
-  CHECK_EQ(negative_zero.as_integer(), 0);
+  CHECK(negative_zero.kind() == AnyKind::real);
+  CHECK_EQ(negative_zero.as_real(), 0.0);
+  CHECK(std::signbit(negative_zero.as_real()));
+  const Vector* vector = find_vector(vectors, "int_negative_zero");
+  REQUIRE(vector != nullptr);
+  Encoder encoder;
+  encoder.write_any(negative_zero);
+  CHECK_EQ(std::vector<byte>(encoder.bytes().begin(), encoder.bytes().end()), vector->bytes);
+  CHECK_EQ(to_json(negative_zero), "0");
 
   const Any over31 = decode("int_over31");
   CHECK(over31.kind() == AnyKind::real);

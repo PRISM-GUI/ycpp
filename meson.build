@@ -26,6 +26,7 @@ ycpp_sources = files(
   'src/delete_set.cpp',
   'src/content.cpp',
   'src/utf8.cpp',
+  'src/text.cpp',
   'src/sequence.cpp',
   'src/index.cpp',
   'src/store.cpp',
@@ -75,4 +76,8 @@ if not meson.is_subproject()
   if get_option('benchmarks')
     subdir('benchmarks')
   endif
+endif
+
+if get_option('python').enabled()
+  subdir('python')
 endif

@@ -78,8 +78,9 @@ const Any& field(const Any& value, std::string_view key) {
   return value;
 }
 
-std::vector<Session> load_sessions() {
-  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/sessions.json");
+std::vector<Session> load_sessions(std::string_view file = "sessions.json",
+                                  std::size_t expected = 50) {
+  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/" + std::string(file));
   const auto parsed = parse_json(text);
   REQUIRE(parsed.has_value());
 
@@ -92,16 +93,15 @@ std::vector<Session> load_sessions() {
       session.updates.push_back(decode_hex(update.as_string()));
     }
     for (const Any& final_value : field(entry, "finals").as_array().items) {
-      session.finals.push_back(
-          Final{decode_hex(field(final_value, "state").as_string()),
-                decode_hex(field(final_value, "state_vector").as_string()),
-                std::string(field(final_value, "json").as_string())});
+      Final converged{decode_hex(field(final_value, "state").as_string()),
+                      decode_hex(field(final_value, "state_vector").as_string()), {}};
       const std::vector<byte> json = decode_hex(field(final_value, "json").as_string());
-      session.finals.back().json.assign(json.begin(), json.end());
+      converged.json.assign(json.begin(), json.end());
+      session.finals.push_back(std::move(converged));
     }
     sessions.push_back(std::move(session));
   }
-  REQUIRE_EQ(sessions.size(), 50u);
+  REQUIRE_EQ(sessions.size(), expected);
   return sessions;
 }
 
@@ -203,14 +203,35 @@ TEST_CASE("random sessions replay in the recorded order") {
       ++struct_mismatches;
     }
   }
-  // Byte parity is measured, not asserted yet: a random session can keep two structs where Yjs
-  // merges them (or a ContentDeleted item where Yjs writes a GC struct), because both depend on the
-  // order Yjs integrated the items. Convergence is asserted above; parity is reported here so a
-  // regression shows up as a number, and the gap stays visible instead of hidden.
+  // Byte parity is asserted: a random session must reproduce Yjs's bytes exactly, because a session
+  // replays in the order Yjs itself applied the updates. A regression shows up as a number here and
+  // as a failure below.
   MESSAGE(exact_sessions << " of " << sessions << " sessions reproduce yjs byte for byte, "
                          << struct_mismatches << " differ in their structs");
   CHECK_EQ(exact_sessions, sessions);
   CHECK_EQ(struct_mismatches, 0u);
+}
+
+// Five peers and 400 operations: the wider the concurrency, the more chances a merge lands in a
+// different place. These seeds were the ones that did; they stay in the suite so they cannot come
+// back. Regenerate with:
+//   node tests/differential/gen_sessions.mjs --only 81,210,227,244,311 --peers 5 --ops 400
+//     --out tests/fixtures/sessions_5peer.json
+TEST_CASE("five-peer sessions replay in the recorded order") {
+  const std::vector<Session> sessions = load_sessions("sessions_5peer.json", 5);
+  for (const Session& session : sessions) {
+    CAPTURE(session.seed);
+    CAPTURE(session.gc);
+    Doc doc(1, session.gc);
+    for (const std::vector<byte>& update : session.updates) {
+      REQUIRE(doc.apply_update(update).has_value());
+    }
+    exact = true;
+    same_structs = true;
+    check_converged(doc, session, true);
+    CHECK_MESSAGE(exact, "session " << session.seed << " is not byte-identical to yjs");
+    CHECK_MESSAGE(same_structs, "session " << session.seed << " has different structs");
+  }
 }
 
 TEST_CASE("random sessions converge from a shuffled delivery order") {

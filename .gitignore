@@ -5,3 +5,4 @@ subprojects/*/
 subprojects/packagecache/
 subprojects/.wraplock
 !subprojects/packagefiles/
+__pycache__/

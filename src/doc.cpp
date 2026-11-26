@@ -1,6 +1,8 @@
 // yjs/src/utils/Doc.js, with the apply path of yjs/src/utils/encoding.js applyUpdate
 #include "ycpp/doc.hpp"
 
+#include "ycpp/text.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -103,6 +105,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       transactions_(memory),
       state_pool_(memory),
       map_observers_(memory),
+      text_observers_(memory),
       observers_(memory) {}
 
 void Doc::remove_observer(std::uint64_t id) {
@@ -117,6 +120,13 @@ void Doc::remove_observer(std::uint64_t id) {
                                    });
   if (mapped != map_observers_.end()) {
     map_observers_.erase(mapped);
+  }
+  const auto textual = std::find_if(text_observers_.begin(), text_observers_.end(),
+                                    [id](const TextObserverEntry& observer) {
+                                      return observer.id == id;
+                                    });
+  if (textual != text_observers_.end()) {
+    text_observers_.erase(textual);
   }
 }
 
@@ -358,6 +368,7 @@ Doc::StatePointer Doc::take_state() {
   state_pool_.pop_back();
   state->before.clear();
   state->changed_keys.clear();
+  state->changed_texts.clear();
   state->deletes.clear();
   state->touched.clear();
   return state;
@@ -366,6 +377,7 @@ Doc::StatePointer Doc::take_state() {
 void Doc::recycle(StatePointer state) {
   state->before.clear();
   state->changed_keys.clear();
+  state->changed_texts.clear();
   state->deletes.clear();
   state->touched.clear();
   state_pool_.push_back(std::move(state));
@@ -432,7 +444,8 @@ void Doc::run_cleanup(TransactionState& state) {
   // A split alone changes no state and touches no key, but it leaves two halves that Yjs would
   // have merged again, so `touched` counts as a change.
   const bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
-                       !state.changed_keys.empty() || !state.touched.empty();
+                       !state.changed_keys.empty() || !state.changed_texts.empty() ||
+                       !state.touched.empty();
   if (!changed) {
     return;
   }
@@ -447,8 +460,11 @@ void Doc::run_cleanup(TransactionState& state) {
     update.assign(encoder.bytes().begin(), encoder.bytes().end());
   }
   dispatching_ = true;
-  // Map observers see the transaction before cleanup throws content away, as Yjs fires them.
+  // Observers see the transaction before cleanup throws content away, as Yjs fires them.
   dispatch_map_changes(state);
+  if (!text_observers_.empty()) {
+    dispatch_text_changes(state);
+  }
   // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
   if (gc_) {
     collect_garbage(state.deletes);
@@ -456,6 +472,27 @@ void Doc::run_cleanup(TransactionState& state) {
   merge_structs(state);
   notify(update);
   dispatching_ = false;
+}
+
+void Doc::dispatch_text_changes(const TransactionState& state) {
+  for (const TextChange& change : state.changed_texts) {
+    const Container* box = change.parent.has_value() ? find_container(change.parent, {})
+                                                     : find_root(change.name);
+    if (box == nullptr) {
+      continue;
+    }
+    const std::vector<Any> delta = TextRef::delta(*this, *box, state.before, state.deletes);
+    // A callback may observe or disconnect: dispatch over a snapshot, as Yjs does.
+    std::vector<std::pair<TextObserver, void*>> handlers;
+    for (const TextObserverEntry& entry : text_observers_) {
+      if (entry.parent == change.parent && entry.name == change.name && entry.handler != nullptr) {
+        handlers.emplace_back(entry.handler, entry.context);
+      }
+    }
+    for (const auto& handler : handlers) {
+      handler.first(handler.second, delta);
+    }
+  }
 }
 
 void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
@@ -508,6 +545,30 @@ std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view n
                                     MapObserver handler, void* context) {
   map_observers_.push_back(MapObserverEntry{++last_observer_, parent,
                                             std::pmr::string(name, memory_), handler, context});
+  return last_observer_;
+}
+
+std::pmr::vector<Doc::TextChange>& Doc::current_texts() {
+  return transactions_.back()->changed_texts;
+}
+
+void Doc::note_text_change(std::optional<ID> parent, std::string_view name) {
+  // Nothing observes this document, so the change set would only cost a string copy per write.
+  if (text_observers_.empty()) {
+    return;
+  }
+  for (const TextChange& change : current_texts()) {
+    if (change.parent == parent && change.name == name) {
+      return;
+    }
+  }
+  current_texts().push_back(TextChange{parent, std::pmr::string(name, memory_)});
+}
+
+std::uint64_t Doc::add_text_observer(std::optional<ID> parent, std::string_view name,
+                                     TextObserver handler, void* context) {
+  text_observers_.push_back(TextObserverEntry{++last_observer_, parent,
+                                              std::pmr::string(name, memory_), handler, context});
   return last_observer_;
 }
 

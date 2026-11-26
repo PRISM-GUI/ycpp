@@ -280,8 +280,19 @@ std::expected<Any, Error> Decoder::read_any() {
       return Any{};
     case 126:
       return Any{nullptr};
-    case 125:
-      return read_var_int().transform([](std::int64_t value) { return Any{value}; });
+    case 125: {
+      // lib0 writes -0 as the single byte 0x40 (sign bit, no magnitude); an int64 cannot carry the
+      // sign, so it comes back as the real -0, the way readVarInt's `sign * num` does in JS.
+      const std::size_t start = position_;
+      auto value = read_var_int();
+      if (!value) {
+        return std::unexpected(value.error());
+      }
+      if (*value == 0 && data_[start] == 0x40) {
+        return Any{-0.0};
+      }
+      return Any{*value};
+    }
     case 124:
       return read_float32().transform([](float value) { return Any{static_cast<double>(value)}; });
     case 123:

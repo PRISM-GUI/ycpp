@@ -14,7 +14,7 @@ foreach flag : ['-Wno-c2y-extensions', '-Wno-#warnings']
   endif
 endforeach
 
-foreach name, source : {
+test_sources = {
   'encoding': 'test_encoding.cpp',
   'any': 'test_any.cpp',
   'ids': 'test_ids.cpp',
@@ -24,6 +24,11 @@ foreach name, source : {
   'sequence': 'test_sequence.cpp',
   'differential': 'test_differential.cpp',
 }
+if get_option('text').enabled()
+  test_sources += {'text': 'test_text.cpp'}
+endif
+
+foreach name, source : test_sources
   test_exe = executable(
     'test_' + name,
     source,

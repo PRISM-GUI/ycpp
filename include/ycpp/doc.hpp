@@ -24,6 +24,7 @@ namespace ycpp {
 
 class Doc;
 class MapRef;
+class TextRef;
 
 // Handle to an update observer. disconnecting is idempotent, and a Connection that outlives its Doc
 // is inert.
@@ -37,6 +38,7 @@ public:
 private:
   friend class Doc;
   friend class MapRef;
+  friend class TextRef;
   Connection(Doc* doc, std::uint64_t id) : doc_(doc), id_(id) {}
 
   Doc* doc_ = nullptr;
@@ -59,6 +61,10 @@ struct MapChange {
 
 // Called once per transaction that changed an observed map, with every key that changed.
 using MapObserver = void (*)(void* context, std::span<const MapChange> changes);
+
+// Called once per transaction that changed an observed text, with Yjs's delta for it: a list of
+// `insert` / `retain` / `delete` operations, each optionally carrying `attributes`.
+using TextObserver = void (*)(void* context, std::span<const Any> delta);
 
 class Doc {
 public:
@@ -99,6 +105,10 @@ public:
                                   std::ptrdiff_t start, std::ptrdiff_t end) const;
 
   Connection on_update(UpdateHandler handler, void* context = nullptr);
+
+  // The shared text type: yjs/src/types/YText.js. Positions are UTF-16 code units. Built only when
+  // the `text` feature is on (it is by default).
+  TextRef text(std::string_view root_name);
 
 private:
   // A position already walked to: Yjs ArraySearchMarker. An item id rather than a pointer, because a
@@ -160,14 +170,30 @@ private:
     void* context = nullptr;
   };
 
+  // One text a transaction touched, so its observers can be handed a delta.
+  struct TextChange {
+    std::optional<ID> parent;
+    std::pmr::string name;
+  };
+
+  struct TextObserverEntry {
+    std::uint64_t id = 0;
+    std::optional<ID> parent;
+    std::pmr::string name;
+    TextObserver handler = nullptr;
+    void* context = nullptr;
+  };
+
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
   struct TransactionState {
     explicit TransactionState(std::pmr::memory_resource* memory)
-        : before(memory), changed_keys(memory), deletes(memory), touched(memory) {}
+        : before(memory), changed_keys(memory), changed_texts(memory), deletes(memory),
+          touched(memory) {}
 
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
+    std::pmr::vector<TextChange> changed_texts;
     DeleteSet deletes;
     // Clients a split, delete or integrate touched. Yjs merges whoever changed; a split leaves the
     // client's state alone, so it has to be remembered separately or the halves stay apart.
@@ -177,6 +203,7 @@ private:
 
   friend class Connection;
   friend class MapRef;
+  friend class TextRef;
 
   Container& container_root(std::string_view name);
   Container& container_item(ID parent);
@@ -250,6 +277,11 @@ private:
   void dispatch_map_changes(const TransactionState& state);
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
+  std::pmr::vector<TextChange>& current_texts();
+  void note_text_change(std::optional<ID> parent, std::string_view name);
+  void dispatch_text_changes(const TransactionState& state);
+  std::uint64_t add_text_observer(std::optional<ID> parent, std::string_view name,
+                                  TextObserver handler, void* context);
   std::optional<Any> content_any(const Content& content) const;
   std::optional<Any> item_any(const Item& item, std::uint32_t depth = 0) const;
   Any container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
@@ -297,6 +329,7 @@ private:
   std::pmr::vector<StatePointer> state_pool_;
   bool dispatching_ = false;
   std::pmr::vector<MapObserverEntry> map_observers_;
+  std::pmr::vector<TextObserverEntry> text_observers_;
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;
   // Yjs globalSearchMarkerTimestamp: markers are recycled newest-last, so an old one is overwritten

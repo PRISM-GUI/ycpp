@@ -1,15 +1,28 @@
 // Generates tests/fixtures/sessions.json: random map sessions driven by Yjs, replayed by
 // tests/test_differential.cpp. Usage: node gen_sessions.mjs [--seeds 50] [--peers 3] [--ops 200]
+//   [--seed-from N]  skip to seed N+1 (with --seeds K: the K seeds from N+1 on)
+//   [--only 81,311]  exactly these seeds, in this order
+//   [--out ../fixtures/sessions.json]
 import * as fs from 'node:fs'
 import * as Y from 'yjs'
 
 const options = { seeds: 50, peers: 3, ops: 200 }
+let only = null
+let out = new URL('../fixtures/sessions.json', import.meta.url)
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index].replace(/^--/, '')
-  if (!(key in options)) {
+  const argument = process.argv[index + 1]
+  if (key === 'out') {
+    out = new URL(argument, `file://${process.cwd()}/`)
+  } else if (key === 'only') {
+    only = argument.split(',').map(value => Number(value))
+  } else if (key === 'seed-from') {
+    options['seed-from'] = Number(argument)
+  } else if (key in options) {
+    options[key] = Number(argument)
+  } else {
     throw new Error(`unknown option ${process.argv[index]}`)
   }
-  options[key] = Number(process.argv[index + 1])
 }
 
 const hex = bytes => Buffer.from(bytes).toString('hex')
@@ -138,6 +151,7 @@ const session = seed => {
   }
 }
 
-const sessions = Array.from({ length: options.seeds }, (_, index) => session(index + 1))
+const seeds = only ?? Array.from({ length: options.seeds }, (_, index) => options['seed-from'] + index + 1)
+const sessions = seeds.map(seed => session(seed))
 const body = `{\n  "yjs": "13.6.33",\n  "sessions": [\n${sessions.map(s => JSON.stringify(s)).join(',\n')}\n  ]\n}\n`
-fs.writeFileSync(new URL('../fixtures/sessions.json', import.meta.url), body)
+fs.writeFileSync(out, body)
