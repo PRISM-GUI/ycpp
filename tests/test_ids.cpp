@@ -328,3 +328,46 @@ TEST_CASE("truncated ids bytes report truncated") {
   Decoder missing_count(client_without_count);
   CHECK(DeleteSet::decode(missing_count) == std::unexpected(Error::truncated));
 }
+
+TEST_CASE("state vector decodes many clients written in descending order") {
+  constexpr std::uint64_t clients = 50000;
+  Encoder encoder;
+  encoder.write_var_uint(clients);
+  for (std::uint64_t client = clients; client > 0; --client) {
+    encoder.write_var_uint(client);
+    encoder.write_var_uint(client);
+  }
+  const std::vector<byte> bytes(encoder.bytes().begin(), encoder.bytes().end());
+
+  Decoder decoder(bytes);
+  const auto state = StateVector::decode(decoder);
+  REQUIRE(state.has_value());
+  CHECK(decoder.done());
+  CHECK_EQ(state->size(), clients);
+  CHECK_EQ(state->get(1), 1u);
+  CHECK_EQ(state->get(clients), static_cast<std::uint32_t>(clients));
+  CHECK(encode(*state) == bytes);
+}
+
+TEST_CASE("delete set decodes many clients written in descending order") {
+  constexpr std::uint64_t clients = 50000;
+  Encoder encoder;
+  encoder.write_var_uint(clients);
+  for (std::uint64_t client = clients; client > 0; --client) {
+    encoder.write_var_uint(client);
+    encoder.write_var_uint(1);
+    encoder.write_var_uint(0);
+    encoder.write_var_uint(client);
+  }
+  const std::vector<byte> bytes(encoder.bytes().begin(), encoder.bytes().end());
+
+  Decoder decoder(bytes);
+  const auto set = DeleteSet::decode(decoder);
+  REQUIRE(set.has_value());
+  CHECK(decoder.done());
+  CHECK_EQ(set->client_count(), clients);
+  CHECK_EQ(set->ranges(1).size(), 1u);
+  CHECK(set->contains(ID{1, 0}));
+  CHECK(set->contains(ID{clients, static_cast<std::uint32_t>(clients) - 1}));
+  CHECK(encode(*set) == bytes);
+}

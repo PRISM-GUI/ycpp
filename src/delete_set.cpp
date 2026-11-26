@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace ycpp {
 
@@ -13,13 +14,19 @@ std::uint64_t range_end(const DeleteRange& range) {
   return static_cast<std::uint64_t>(range.clock) + range.len;
 }
 
-// Same rule as sortAndMergeDeleteSet: ranges merge when the left one ends at or after the right
-// one starts, so touching ranges become a single range.
+// sortAndMergeDeleteSet merges when the left range ends at or after the right one starts, so
+// touching ranges become a single range.
+bool mergeable(const DeleteRange& left, std::uint32_t clock) {
+  return range_end(left) >= clock;
+}
+
+// One range into an already sorted and merged list: O(log n) search plus the shift.
 void insert_range(std::pmr::vector<DeleteRange>& ranges, const DeleteRange& range) {
   const std::uint64_t end = range_end(range);
-  const auto first = std::lower_bound(
-      ranges.begin(), ranges.end(), range.clock,
-      [](const DeleteRange& entry, std::uint32_t clock) { return range_end(entry) < clock; });
+  const auto first = std::lower_bound(ranges.begin(), ranges.end(), range.clock,
+                                      [](const DeleteRange& entry, std::uint32_t clock) {
+                                        return !mergeable(entry, clock);
+                                      });
   if (first == ranges.end() || first->clock > end) {
     ranges.insert(first, range);
     return;
@@ -42,6 +49,28 @@ void insert_range(std::pmr::vector<DeleteRange>& ranges, const DeleteRange& rang
   *first = DeleteRange{static_cast<std::uint32_t>(start),
                        static_cast<std::uint32_t>(merged_end - start)};
   ranges.erase(first + 1, last);
+}
+
+// A whole list at once: sort, then merge in one pass. Decoding uses this because Yjs writes
+// clients in descending order, which makes one sorted insert per entry quadratic.
+void merge_ranges(std::pmr::vector<DeleteRange>& ranges) {
+  std::sort(ranges.begin(), ranges.end(),
+            [](const DeleteRange& lhs, const DeleteRange& rhs) { return lhs.clock < rhs.clock; });
+  std::size_t write = 0;
+  for (std::size_t read = 0; read < ranges.size(); ++read) {
+    const DeleteRange range = ranges[read];
+    if (range.len == 0) {
+      continue;
+    }
+    if (write > 0 && mergeable(ranges[write - 1], range.clock)) {
+      const DeleteRange& last = ranges[write - 1];
+      const std::uint64_t end = std::max(range_end(last), range_end(range));
+      ranges[write - 1].len = static_cast<std::uint32_t>(end - last.clock);
+      continue;
+    }
+    ranges[write++] = range;
+  }
+  ranges.resize(write);
 }
 
 }
@@ -79,10 +108,35 @@ void DeleteSet::merge(const DeleteSet& other) {
     return;
   }
   for (const ClientRanges& entry : other.clients_) {
-    for (const DeleteRange& range : entry.ranges) {
-      add(entry.client, range.clock, range.len);
-    }
+    clients_.push_back(ClientRanges{
+        entry.client,
+        std::pmr::vector<DeleteRange>(entry.ranges.begin(), entry.ranges.end(),
+                                      clients_.get_allocator().resource())});
   }
+  canonicalize();
+}
+
+void DeleteSet::canonicalize() {
+  std::sort(clients_.begin(), clients_.end(),
+            [](const ClientRanges& lhs, const ClientRanges& rhs) { return lhs.client < rhs.client; });
+  std::size_t write = 0;
+  for (std::size_t read = 0; read < clients_.size(); ++read) {
+    merge_ranges(clients_[read].ranges);
+    if (clients_[read].ranges.empty()) {
+      continue;
+    }
+    if (write > 0 && clients_[write - 1].client == clients_[read].client) {
+      auto& target = clients_[write - 1].ranges;
+      target.insert(target.end(), clients_[read].ranges.begin(), clients_[read].ranges.end());
+      merge_ranges(target);
+      continue;
+    }
+    if (write != read) {
+      clients_[write] = std::move(clients_[read]);
+    }
+    ++write;
+  }
+  clients_.resize(write);
 }
 
 std::span<const DeleteRange> DeleteSet::ranges(std::uint64_t client) const {
@@ -102,6 +156,12 @@ std::pmr::vector<DeleteRange>& DeleteSet::ranges_for(std::uint64_t client) {
       position,
       ClientRanges{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
   return inserted->ranges;
+}
+
+std::pmr::vector<DeleteRange>& DeleteSet::append_client(std::uint64_t client) {
+  clients_.push_back(
+      ClientRanges{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
+  return clients_.back().ranges;
 }
 
 void DeleteSet::encode(Encoder& encoder) const {
@@ -133,6 +193,7 @@ std::expected<DeleteSet, Error> DeleteSet::decode(Decoder& decoder) {
     if (!count) {
       return std::unexpected(count.error());
     }
+    std::pmr::vector<DeleteRange>& ranges = set.append_client(*client);
     for (std::uint64_t item = 0; item < *count; ++item) {
       const auto clock = decoder.read_var_uint();
       if (!clock) {
@@ -145,9 +206,11 @@ std::expected<DeleteSet, Error> DeleteSet::decode(Decoder& decoder) {
       if (*clock + *len > max_clock) {
         return std::unexpected(Error::malformed);
       }
-      set.add(*client, static_cast<std::uint32_t>(*clock), static_cast<std::uint32_t>(*len));
+      ranges.push_back(
+          DeleteRange{static_cast<std::uint32_t>(*clock), static_cast<std::uint32_t>(*len)});
     }
   }
+  set.canonicalize();
   return set;
 }
 

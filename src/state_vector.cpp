@@ -14,6 +14,24 @@ bool client_before(const std::pair<std::uint64_t, std::uint32_t>& entry, std::ui
   return entry.first < client;
 }
 
+// A later entry for the same client wins, as Map.set does in readStateVector.
+void sort_and_dedupe(std::pmr::vector<std::pair<std::uint64_t, std::uint32_t>>& entries) {
+  std::stable_sort(entries.begin(), entries.end(),
+                   [](const std::pair<std::uint64_t, std::uint32_t>& lhs,
+                      const std::pair<std::uint64_t, std::uint32_t>& rhs) {
+                     return lhs.first < rhs.first;
+                   });
+  std::size_t write = 0;
+  for (std::size_t read = 0; read < entries.size(); ++read) {
+    const bool last_of_client =
+        read + 1 == entries.size() || entries[read + 1].first != entries[read].first;
+    if (last_of_client) {
+      entries[write++] = entries[read];
+    }
+  }
+  entries.resize(write);
+}
+
 }
 
 StateVector::StateVector(std::pmr::memory_resource* memory) : entries_(memory) {}
@@ -58,8 +76,9 @@ std::expected<StateVector, Error> StateVector::decode(Decoder& decoder) {
     if (*clock > std::numeric_limits<std::uint32_t>::max()) {
       return std::unexpected(Error::malformed);
     }
-    state.set(*client, static_cast<std::uint32_t>(*clock));
+    state.entries_.emplace_back(*client, static_cast<std::uint32_t>(*clock));
   }
+  sort_and_dedupe(state.entries_);
   return state;
 }
 

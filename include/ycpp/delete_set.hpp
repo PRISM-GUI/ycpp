@@ -45,6 +45,8 @@ private:
 
   static bool client_before(const ClientRanges& entry, std::uint64_t client);
   std::pmr::vector<DeleteRange>& ranges_for(std::uint64_t client);
+  std::pmr::vector<DeleteRange>& append_client(std::uint64_t client);
+  void canonicalize();
 
   std::pmr::vector<ClientRanges> clients_;
 };
