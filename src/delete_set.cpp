@@ -76,7 +76,7 @@ void merge_ranges(std::pmr::vector<DeleteRange>& ranges) {
 
 }
 
-bool DeleteSet::client_before(const ClientRanges& entry, std::uint64_t client) {
+bool DeleteSet::client_before(const DeleteClient& entry, std::uint64_t client) {
   return entry.client < client;
 }
 
@@ -112,8 +112,8 @@ void DeleteSet::merge(const DeleteSet& other) {
   if (&other == this) {
     return;
   }
-  for (const ClientRanges& entry : other.clients_) {
-    clients_.push_back(ClientRanges{
+  for (const DeleteClient& entry : other.clients_) {
+    clients_.push_back(DeleteClient{
         entry.client,
         std::pmr::vector<DeleteRange>(entry.ranges.begin(), entry.ranges.end(),
                                       clients_.get_allocator().resource())});
@@ -123,7 +123,7 @@ void DeleteSet::merge(const DeleteSet& other) {
 
 void DeleteSet::canonicalize() {
   std::sort(clients_.begin(), clients_.end(),
-            [](const ClientRanges& lhs, const ClientRanges& rhs) { return lhs.client < rhs.client; });
+            [](const DeleteClient& lhs, const DeleteClient& rhs) { return lhs.client < rhs.client; });
   std::size_t write = 0;
   for (std::size_t read = 0; read < clients_.size(); ++read) {
     merge_ranges(clients_[read].ranges);
@@ -146,7 +146,7 @@ void DeleteSet::canonicalize() {
 
 std::size_t DeleteSet::range_count() const {
   std::size_t total = 0;
-  for (const ClientRanges& entry : clients_) {
+  for (const DeleteClient& entry : clients_) {
     total += entry.ranges.size();
   }
   return total;
@@ -167,20 +167,20 @@ std::pmr::vector<DeleteRange>& DeleteSet::ranges_for(std::uint64_t client) {
   }
   const auto inserted = clients_.insert(
       position,
-      ClientRanges{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
+      DeleteClient{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
   return inserted->ranges;
 }
 
 std::pmr::vector<DeleteRange>& DeleteSet::append_client(std::uint64_t client) {
   clients_.push_back(
-      ClientRanges{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
+      DeleteClient{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
   return clients_.back().ranges;
 }
 
 void DeleteSet::encode(Encoder& encoder) const {
   encoder.write_var_uint(clients_.size());
   for (std::size_t index = clients_.size(); index > 0; --index) {
-    const ClientRanges& entry = clients_[index - 1];
+    const DeleteClient& entry = clients_[index - 1];
     encoder.write_var_uint(entry.client);
     encoder.write_var_uint(entry.ranges.size());
     for (const DeleteRange& range : entry.ranges) {

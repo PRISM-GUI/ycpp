@@ -8,6 +8,7 @@
 #include <utility>
 #include <variant>
 
+#include "ycpp/content.hpp"
 #include "ycpp/utf8.hpp"
 
 namespace ycpp {
@@ -229,37 +230,38 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
 }
 
 // readClientsStructRefs keeps the last block for a client: its clientRefs Map overwrites.
-void store_client(StructStore& store, StructStore::ClientStructs entry) {
-  const std::uint64_t client = entry.client;
-  const auto existing =
-      std::find_if(store.clients.begin(), store.clients.end(),
-                   [client](const StructStore::ClientStructs& value) { return value.client == client; });
-  if (existing == store.clients.end()) {
-    store.clients.push_back(std::move(entry));
-  } else {
-    *existing = std::move(entry);
+// Appending every block and sorting once keeps that O(n log n) instead of a linear find per block.
+void keep_last_client_block(StructStore& store) {
+  std::stable_sort(store.clients.begin(), store.clients.end(),
+                   [](const StructStore::ClientStructs& lhs,
+                      const StructStore::ClientStructs& rhs) { return lhs.client < rhs.client; });
+  std::size_t write = 0;
+  for (std::size_t read = 0; read < store.clients.size(); ++read) {
+    const bool last_of_client = read + 1 == store.clients.size() ||
+                                store.clients[read + 1].client != store.clients[read].client;
+    if (last_of_client) {
+      // A self move-assignment empties a pmr vector, so only shift when a block was dropped.
+      if (write != read) {
+        store.clients[write] = std::move(store.clients[read]);
+      }
+      ++write;
+    }
   }
+  store.clients.resize(write);
 }
 
-std::uint32_t struct_clock(const Struct& value) {
-  if (const auto* item = std::get_if<Item>(&value)) {
-    return item->id.clock;
-  }
-  if (const auto* gc = std::get_if<Gc>(&value)) {
-    return gc->id.clock;
-  }
-  return std::get<Skip>(value).id.clock;
-}struct ContentWriter {
+struct ContentWriter {
   Encoder& encoder;
+  std::uint32_t offset;
 
   void operator()(const ContentDeleted& value) const {
-    encoder.write_var_uint(value.len);
+    encoder.write_var_uint(value.len - offset);
   }
 
   void operator()(const ContentJson& value) const {
-    encoder.write_var_uint(value.values.size());
-    for (const std::pmr::string& text : value.values) {
-      encoder.write_var_string(text);
+    encoder.write_var_uint(value.values.size() - offset);
+    for (std::size_t index = offset; index < value.values.size(); ++index) {
+      encoder.write_var_string(value.values[index]);
     }
   }
 
@@ -268,7 +270,8 @@ std::uint32_t struct_clock(const Struct& value) {
   }
 
   void operator()(const ContentString& value) const {
-    encoder.write_var_string(value.text);
+    encoder.write_var_string(offset == 0 ? std::string_view(value.text)
+                                         : utf16_tail(value.text, offset));
   }
 
   void operator()(const ContentEmbed& value) const {
@@ -288,9 +291,9 @@ std::uint32_t struct_clock(const Struct& value) {
   }
 
   void operator()(const ContentAny& value) const {
-    encoder.write_var_uint(value.values.size());
-    for (const Any& item : value.values) {
-      encoder.write_any(item);
+    encoder.write_var_uint(value.values.size() - offset);
+    for (std::size_t index = offset; index < value.values.size(); ++index) {
+      encoder.write_any(value.values[index]);
     }
   }
 
@@ -300,21 +303,27 @@ std::uint32_t struct_clock(const Struct& value) {
   }
 };
 
-void write_struct(Encoder& encoder, const Struct& value) {
+// Item.write, GC.write and Skip.write from a `clock` that may sit inside the struct: the origin and
+// the content both start at the offset.
+void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 0) {
   if (const auto* gc = std::get_if<Gc>(&value)) {
     encoder.write_uint8(gc_ref);
-    encoder.write_var_uint(gc->len);
+    encoder.write_var_uint(gc->len - offset);
     return;
   }
   if (const auto* skip = std::get_if<Skip>(&value)) {
     encoder.write_uint8(skip_ref);
-    encoder.write_var_uint(skip->len);
+    encoder.write_var_uint(skip->len - offset);
     return;
   }
 
   const Item& item = std::get<Item>(value);
+  const std::optional<ID> origin =
+      offset > 0 ? std::optional<ID>{ID{item.id.client, static_cast<std::uint32_t>(
+                                                       item.id.clock + offset - 1)}}
+                 : item.origin;
   std::uint8_t info = static_cast<std::uint8_t>(content_kind(item.content));
-  if (item.origin) {
+  if (origin) {
     info |= origin_bit;
   }
   if (item.right_origin) {
@@ -324,13 +333,13 @@ void write_struct(Encoder& encoder, const Struct& value) {
     info |= parent_sub_bit;
   }
   encoder.write_uint8(info);
-  if (item.origin) {
-    write_id(encoder, *item.origin);
+  if (origin) {
+    write_id(encoder, *origin);
   }
   if (item.right_origin) {
     write_id(encoder, *item.right_origin);
   }
-  if (!item.origin && !item.right_origin) {
+  if (!origin && !item.right_origin) {
     if (const auto* key = std::get_if<ParentKey>(&item.parent)) {
       encoder.write_var_uint(1);
       encoder.write_var_string(key->key);
@@ -342,7 +351,7 @@ void write_struct(Encoder& encoder, const Struct& value) {
       encoder.write_var_string(*item.parent_sub);
     }
   }
-  std::visit(ContentWriter{encoder}, item.content);
+  std::visit(ContentWriter{encoder, offset}, item.content);
 }
 
 }
@@ -387,9 +396,10 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
       *clock = end;
     }
     if (!entry.structs.empty()) {
-      store_client(update.store, std::move(entry));
+      update.store.clients.push_back(std::move(entry));
     }
   }
+  keep_last_client_block(update.store);
 
   auto deletes = DeleteSet::decode(decoder);
   if (!deletes) {
@@ -399,12 +409,18 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
   return update;
 }
 
-void encode_update(Encoder& encoder, const DecodedUpdate& update) {
+void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
+                           const StateVector& state) {
   // writeClientsStructs sends higher client ids first, whatever order the store holds them in.
   std::pmr::vector<const StructStore::ClientStructs*> order(encoder.memory());
-  order.reserve(update.store.clients.size());
-  for (const StructStore::ClientStructs& entry : update.store.clients) {
-    if (!entry.structs.empty()) {
+  order.reserve(store.clients.size());
+  for (const StructStore::ClientStructs& entry : store.clients) {
+    if (entry.structs.empty()) {
+      continue;
+    }
+    // The block's own last struct says the same as store.state_of without a sorted-clients lookup.
+    const Struct& last = entry.structs.back();
+    if (std::uint64_t{struct_clock(last)} + struct_length(last) > state.get(entry.client)) {
       order.push_back(&entry);
     }
   }
@@ -415,14 +431,29 @@ void encode_update(Encoder& encoder, const DecodedUpdate& update) {
 
   encoder.write_var_uint(order.size());
   for (const StructStore::ClientStructs* entry : order) {
-    encoder.write_var_uint(entry->structs.size());
+    // writeStructs: the peer's clock may sit inside the first struct that is sent, so that struct
+    // goes out with an offset instead of whole.
+    const std::uint32_t clock =
+        std::max(state.get(entry->client), struct_clock(entry->structs.front()));
+    std::size_t start = 0;
+    while (std::uint64_t{struct_clock(entry->structs[start])} +
+                   struct_length(entry->structs[start]) <=
+           clock) {
+      ++start;
+    }
+    encoder.write_var_uint(entry->structs.size() - start);
     encoder.write_var_uint(entry->client);
-    encoder.write_var_uint(struct_clock(entry->structs.front()));
-    for (const Struct& value : entry->structs) {
-      write_struct(encoder, value);
+    encoder.write_var_uint(clock);
+    write_struct(encoder, entry->structs[start], clock - struct_clock(entry->structs[start]));
+    for (std::size_t index = start + 1; index < entry->structs.size(); ++index) {
+      write_struct(encoder, entry->structs[index]);
     }
   }
-  update.deletes.encode(encoder);
+  deletes.encode(encoder);
+}
+
+void encode_update(Encoder& encoder, const DecodedUpdate& update) {
+  write_state_as_update(encoder, update.store, update.deletes, StateVector(encoder.memory()));
 }
 
 }

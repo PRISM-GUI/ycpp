@@ -103,4 +103,7 @@ inline bool operator==(const AnyMap& lhs, const AnyMap& rhs) {
 // undefined renders as null: JSON has no undefined.
 std::string to_json(const Any& value);
 
+// A JSON string literal, escaped as lib0's JSON output does.
+std::string to_json_string(std::string_view text);
+
 }

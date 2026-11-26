@@ -9,6 +9,7 @@
 #include "ycpp/delete_set.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
+#include "ycpp/state_vector.hpp"
 #include "ycpp/store.hpp"
 
 namespace ycpp {
@@ -23,5 +24,9 @@ std::expected<DecodedUpdate, Error> decode_update(
     std::span<const byte> data, std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
 
 void encode_update(Encoder& encoder, const DecodedUpdate& update);
+
+// writeStateAsUpdate: only what a peer that already has `state` is missing.
+void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
+                           const StateVector& state);
 
 }

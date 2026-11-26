@@ -391,3 +391,32 @@ TEST_CASE("decode_update rejects malformed utf-8 in a string") {
   REQUIRE(item != nullptr);
   CHECK_EQ(content_length(item->content), 4u);
 }
+
+TEST_CASE("decode_update keeps the last of many client blocks") {
+  constexpr std::uint64_t clients = 50000;
+  Encoder encoder;
+  encoder.write_var_uint(clients + 1);
+  for (std::uint64_t client = clients; client > 0; --client) {
+    encoder.write_var_uint(1);
+    encoder.write_var_uint(client);
+    encoder.write_var_uint(0);
+    encoder.write_uint8(0);
+    encoder.write_var_uint(1);
+  }
+  encoder.write_var_uint(1);
+  encoder.write_var_uint(25000);
+  encoder.write_var_uint(0);
+  encoder.write_uint8(0);
+  encoder.write_var_uint(7);
+  encoder.write_var_uint(0);
+
+  const auto update = decode_update(encoder.bytes());
+  REQUIRE(update.has_value());
+  CHECK_EQ(update->store.clients.size(), clients);
+  const auto* entry = update->store.find(25000);
+  REQUIRE(entry != nullptr);
+  REQUIRE_EQ(entry->structs.size(), 1u);
+  const auto* gc = std::get_if<Gc>(&entry->structs.front());
+  REQUIRE(gc != nullptr);
+  CHECK_EQ(gc->len, 7u);
+}

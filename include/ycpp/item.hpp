@@ -32,6 +32,11 @@ struct Item {
   Parent parent;
   std::optional<std::pmr::string> parent_sub;
   Content content;
+  // Neighbours are ids, not refs: a split inserts into the middle of a client's array and would
+  // move every struct after it.
+  std::optional<ID> left;
+  std::optional<ID> right;
+  bool deleted = false;
 };
 
 struct Gc {

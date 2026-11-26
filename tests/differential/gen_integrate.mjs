@@ -37,6 +37,7 @@ const sortedKeys = value => {
 
 const scenario = (name, updates, converged) => ({
   name,
+  gc: converged.gc,
   updates: updates.map(hex).join(','),
   state: hex(Y.encodeStateAsUpdate(converged)),
   state_vector: hex(Y.encodeStateVector(converged)),

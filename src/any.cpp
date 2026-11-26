@@ -238,6 +238,10 @@ std::string map_to_json(const AnyMap& map) {
 
 }
 
+std::string to_json_string(std::string_view text) {
+  return quoted(text);
+}
+
 Any::Any(std::nullptr_t) : value_(nullptr) {}
 
 Any::Any(bool value) : value_(value) {}

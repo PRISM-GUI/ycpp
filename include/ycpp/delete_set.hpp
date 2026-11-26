@@ -22,6 +22,12 @@ struct DeleteRange {
   std::uint32_t len = 0;
 };
 
+// A client's merged delete ranges, as DeleteSet::clients() hands them out.
+struct DeleteClient {
+  std::uint64_t client = 0;
+  std::pmr::vector<DeleteRange> ranges;
+};
+
 class DeleteSet {
 public:
   explicit DeleteSet(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
@@ -33,23 +39,19 @@ public:
 
   std::size_t client_count() const { return clients_.size(); }
   std::size_t range_count() const;
+  std::span<const DeleteClient> clients() const { return clients_; }
   std::span<const DeleteRange> ranges(std::uint64_t client) const;
 
   void encode(Encoder& encoder) const;
   static std::expected<DeleteSet, Error> decode(Decoder& decoder);
 
 private:
-  struct ClientRanges {
-    std::uint64_t client = 0;
-    std::pmr::vector<DeleteRange> ranges;
-  };
-
-  static bool client_before(const ClientRanges& entry, std::uint64_t client);
+  static bool client_before(const DeleteClient& entry, std::uint64_t client);
   std::pmr::vector<DeleteRange>& ranges_for(std::uint64_t client);
   std::pmr::vector<DeleteRange>& append_client(std::uint64_t client);
   void canonicalize();
 
-  std::pmr::vector<ClientRanges> clients_;
+  std::pmr::vector<DeleteClient> clients_;
 };
 
 }

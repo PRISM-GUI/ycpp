@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory_resource>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "ycpp/id.hpp"
@@ -21,15 +22,29 @@ struct StructStore {
   explicit StructStore(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
 
   const ClientStructs* find(std::uint64_t client) const;
+  ClientStructs* find(std::uint64_t client);
 
   // Next clock ycpp expects from a client, which is the end of its last struct.
   std::uint32_t state_of(std::uint64_t client) const;
 
   std::optional<ItemRef> locate(ID id) const;
 
+  // Inserts keeping both levels sorted. ItemRefs stay valid only until the next insert.
+  ItemRef insert(Struct value);
+
+  const Struct& at(ItemRef ref) const;
+  Struct& at(ItemRef ref);
+
+  // The item that starts exactly at id, or the one covering id.clock.
+  Item* item_at(ID id);
+  const Item* item_at(ID id) const;
+  Item* item_containing(ID id);
+
   std::pmr::vector<ClientStructs> clients;
 };
 
 std::uint32_t struct_length(const Struct& value);
+std::uint32_t struct_clock(const Struct& value);
+std::uint64_t struct_client(const Struct& value);
 
 }

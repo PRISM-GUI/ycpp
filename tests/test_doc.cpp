@@ -21,10 +21,18 @@ namespace {
 
 struct Scenario {
   std::string name;
+  bool gc = true;
   std::vector<std::vector<byte>> updates;
   std::vector<byte> state;
   std::vector<byte> state_vector;
   std::string json;
+};
+
+struct Partial {
+  std::string name;
+  std::vector<byte> base;
+  std::vector<byte> state;
+  std::vector<byte> expected;
 };
 
 std::string read_text_file(const std::string& path) {
@@ -112,6 +120,7 @@ std::vector<Scenario> load_scenarios() {
     }
     Scenario scenario;
     scenario.name = field(line, "\"name\"");
+    scenario.gc = field(line, "\"gc\"") != "false";
     scenario.updates = split_updates(field(line, "\"updates\""));
     scenario.state = decode_hex(field(line, "\"state\""));
     scenario.state_vector = decode_hex(field(line, "\"state_vector\""));
@@ -119,6 +128,28 @@ std::vector<Scenario> load_scenarios() {
     scenarios.push_back(std::move(scenario));
   }
   return scenarios;
+}
+
+std::vector<Partial> load_partials() {
+  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/partial.json");
+  std::vector<Partial> cases;
+  std::size_t position = 0;
+  while (position < text.size()) {
+    const std::size_t newline = text.find('\n', position);
+    const std::size_t length = (newline == std::string::npos ? text.size() : newline) - position;
+    const std::string_view line(text.data() + position, length);
+    position += length + 1;
+    if (line.find("\"name\"") == std::string_view::npos) {
+      continue;
+    }
+    Partial item;
+    item.name = field(line, "\"name\"");
+    item.base = decode_hex(field(line, "\"base\""));
+    item.state = decode_hex(field(line, "\"state\""));
+    item.expected = decode_hex(field(line, "\"expected\""));
+    cases.push_back(std::move(item));
+  }
+  return cases;
 }
 
 const Scenario& scenario_named(const std::vector<Scenario>& scenarios, std::string_view name) {
@@ -148,7 +179,7 @@ TEST_CASE("every scenario converges to the yjs state") {
 
   for (const Scenario& test : scenarios) {
     INFO(test.name);
-    Doc doc(1);
+    Doc doc(1, test.gc);
     apply_all(doc, test.updates);
     CHECK(doc.encode_state_as_update() == test.state);
     CHECK(encode_state_vector(doc) == test.state_vector);
@@ -158,10 +189,10 @@ TEST_CASE("every scenario converges to the yjs state") {
 
 TEST_CASE("updates merge the same way in any delivery order") {
   for (const Scenario& test : load_scenarios()) {
-    Doc forward(1);
+    Doc forward(1, test.gc);
     apply_all(forward, test.updates);
 
-    Doc backward(1);
+    Doc backward(1, test.gc);
     apply_all(backward, std::vector<std::vector<byte>>(test.updates.rbegin(), test.updates.rend()));
 
     INFO(test.name);
@@ -173,7 +204,7 @@ TEST_CASE("updates merge the same way in any delivery order") {
 
 TEST_CASE("applying an update twice changes nothing") {
   for (const Scenario& test : load_scenarios()) {
-    Doc doc(1);
+    Doc doc(1, test.gc);
     for (const std::vector<byte>& update : test.updates) {
       CHECK(doc.apply_update(update).has_value());
       CHECK(doc.apply_update(update).has_value());
@@ -189,7 +220,7 @@ TEST_CASE("the higher client id wins a concurrent set") {
   const auto scenarios = load_scenarios();
   const Scenario& test = scenario_named(scenarios, "concurrent_set");
 
-  Doc doc(1);
+  Doc doc(1, test.gc);
   apply_all(doc, test.updates);
   CHECK_EQ(doc.to_json("root"), std::string("{\"k\":\"from-22\"}"));
   CHECK_EQ(doc.to_json("root"), test.json);
@@ -197,7 +228,7 @@ TEST_CASE("the higher client id wins a concurrent set") {
 
 TEST_CASE("a corrupt update leaves the document untouched") {
   for (const Scenario& test : load_scenarios()) {
-    Doc doc(1);
+    Doc doc(1, test.gc);
     apply_all(doc, test.updates);
     const std::vector<byte> state = doc.encode_state_as_update();
     const std::vector<byte> vector = encode_state_vector(doc);
@@ -217,7 +248,7 @@ TEST_CASE("a pending update applies once its dependency arrives") {
   const Scenario& test = scenario_named(scenarios, "pending");
   REQUIRE_EQ(test.updates.size(), 2u);
 
-  Doc doc(1);
+  Doc doc(1, test.gc);
   CHECK(doc.apply_update(test.updates.front()).has_value());
   CHECK(doc.encode_state_as_update() != test.state);
   CHECK(doc.apply_update(test.updates.back()).has_value());
@@ -229,12 +260,14 @@ TEST_CASE("the emoji delete covers two utf-16 units") {
   const auto scenarios = load_scenarios();
   const Scenario& test = scenario_named(scenarios, "emoji_delete");
 
-  Doc doc(1);
+  Doc doc(1, test.gc);
   apply_all(doc, test.updates);
 
   const auto update = decode_update(doc.encode_state_as_update());
   REQUIRE(update.has_value());
-  const std::span<const DeleteRange> ranges = update->deletes.ranges(52);
+  // The range is keyed by the client that owns the deleted structs (51 inserted the text), which
+  // is what the fixture's delete set says: 01 33 01 01 02.
+  const std::span<const DeleteRange> ranges = update->deletes.ranges(51);
   REQUIRE_EQ(ranges.size(), 1u);
   CHECK_EQ(ranges.front().clock, 1u);
   CHECK_EQ(ranges.front().len, 2u);
@@ -244,7 +277,7 @@ TEST_CASE("on_update fires once per update that changed something") {
   const auto scenarios = load_scenarios();
   const Scenario& test = scenario_named(scenarios, "out_of_order");
 
-  Doc doc(1);
+  Doc doc(1, test.gc);
   std::vector<std::vector<byte>> received;
   Connection connection = doc.on_update(
       [](void* context, std::span<const byte> update) {
@@ -265,4 +298,24 @@ TEST_CASE("on_update fires once per update that changed something") {
   const Scenario& other = scenario_named(scenarios, "concurrent_set");
   CHECK(doc.apply_update(other.updates.front()).has_value());
   CHECK_EQ(received.size(), test.updates.size());
+}
+
+TEST_CASE("encode_state_as_update slices the first struct at the peer clock") {
+  const auto cases = load_partials();
+  REQUIRE(!cases.empty());
+
+  for (const Partial& test : cases) {
+    INFO(test.name);
+    Doc doc(1, true);
+    CHECK(doc.apply_update(test.base).has_value());
+
+    Decoder decoder(test.state);
+    const auto state = StateVector::decode(decoder);
+    REQUIRE(state.has_value());
+    CHECK(doc.encode_state_as_update(*state) == test.expected);
+
+    // The peer's clock only cuts structs on the wire; feeding the slice back changes nothing.
+    CHECK(doc.apply_update(test.expected).has_value());
+    CHECK(doc.encode_state_as_update() == test.base);
+  }
 }

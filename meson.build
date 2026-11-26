@@ -22,6 +22,7 @@ ycpp_sources = files(
   'src/utf8.cpp',
   'src/store.cpp',
   'src/update.cpp',
+  'src/integrate.cpp',
   'src/doc.cpp',
 )
 

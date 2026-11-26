@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory_resource>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -78,5 +79,15 @@ ContentKind content_kind(const Content& content);
 
 // Clock units the content occupies: one per value, per character in UTF-16 units, or a stored len.
 std::uint32_t content_length(const Content& content);
+
+// The first `len` clock units of content, and everything from clock unit `from` on. Splitting an
+// item needs both; strings are cut by UTF-16 unit on a code point boundary.
+Content content_prefix(const Content& content, std::uint32_t len,
+                       std::pmr::memory_resource* memory);
+Content content_suffix(const Content& content, std::uint32_t from,
+                       std::pmr::memory_resource* memory);
+
+// The tail of a UTF-8 string after `units` UTF-16 code units.
+std::string_view utf16_tail(std::string_view text, std::uint32_t units);
 
 }
