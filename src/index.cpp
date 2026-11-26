@@ -67,8 +67,7 @@ void KeyIndex::clear() {
 }
 
 KeyPool::KeyPool(std::pmr::memory_resource* memory)
-    : memory_(memory),
-      arena_(new std::pmr::monotonic_buffer_resource(memory)),
+    : arena_(new std::pmr::monotonic_buffer_resource(memory)),
       keys_(memory),
       table_(memory) {}
 

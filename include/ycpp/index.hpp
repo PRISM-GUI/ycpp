@@ -91,7 +91,6 @@ public:
   std::string_view intern(std::string_view key);
 
 private:
-  std::pmr::memory_resource* memory_;
   // Held by pointer so that moving the pool does not move the arena the keys live in.
   std::unique_ptr<std::pmr::monotonic_buffer_resource> arena_;
   std::pmr::vector<std::string_view> keys_;
