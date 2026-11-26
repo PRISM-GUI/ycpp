@@ -35,6 +35,9 @@ private:
   std::pmr::vector<byte> buffer_;
 };
 
+// Deeper Any nesting is refused: decoding recurses, and a board's stack is small.
+inline constexpr std::size_t max_any_depth = 256;
+
 class Decoder {
 public:
   explicit Decoder(std::span<const byte> data,
@@ -54,11 +57,14 @@ public:
 
 private:
   std::expected<std::span<const byte>, Error> take(std::size_t count);
+  // No reserve() from a count read off the wire: a forged count would make a tiny update allocate a lot.
+  std::expected<Any, Error> read_nested(std::expected<Any, Error> (Decoder::*read)());
   std::expected<Any, Error> read_array();
   std::expected<Any, Error> read_map();
 
   std::span<const byte> data_;
   std::size_t position_ = 0;
+  std::size_t depth_ = 0;
   std::pmr::memory_resource* memory_;
 };
 

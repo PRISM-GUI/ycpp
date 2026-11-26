@@ -214,13 +214,22 @@ std::expected<std::int64_t, Error> Decoder::read_big_int64() {
   return std::bit_cast<std::int64_t>(read_big_endian(*bytes));
 }
 
+std::expected<Any, Error> Decoder::read_nested(std::expected<Any, Error> (Decoder::*read)()) {
+  if (depth_ == max_any_depth) {
+    return std::unexpected(Error::malformed);
+  }
+  ++depth_;
+  auto value = (this->*read)();
+  --depth_;
+  return value;
+}
+
 std::expected<Any, Error> Decoder::read_array() {
   const auto count = read_var_uint();
   if (!count) {
     return std::unexpected(count.error());
   }
   AnyArray array{std::pmr::vector<Any>(memory_)};
-  array.items.reserve(std::min<std::uint64_t>(*count, data_.size() - position_));
   for (std::uint64_t index = 0; index < *count; ++index) {
     const auto item = read_any();
     if (!item) {
@@ -237,7 +246,6 @@ std::expected<Any, Error> Decoder::read_map() {
     return std::unexpected(count.error());
   }
   AnyMap map{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory_)};
-  map.entries.reserve(std::min<std::uint64_t>(*count, (data_.size() - position_) / 2));
   for (std::uint64_t index = 0; index < *count; ++index) {
     auto key = read_var_string();
     if (!key) {
@@ -277,9 +285,9 @@ std::expected<Any, Error> Decoder::read_any() {
     case 119:
       return read_var_string().transform([](std::pmr::string value) { return Any{std::move(value)}; });
     case 118:
-      return read_map();
+      return read_nested(&Decoder::read_map);
     case 117:
-      return read_array();
+      return read_nested(&Decoder::read_array);
     case 116:
       return read_var_uint8_array().transform(
           [](std::pmr::vector<byte> value) { return Any{Binary{std::move(value)}}; });

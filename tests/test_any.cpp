@@ -217,3 +217,28 @@ TEST_CASE("to_json renders Any as JSON") {
   CHECK_EQ(to_json(array_of({Any{std::int64_t{1}}, Any{"x"}})), "[1,\"x\"]");
   CHECK_EQ(to_json(map_of({{"a", Any{true}}})), "{\"a\":true}");
 }
+
+TEST_CASE("read_any refuses nesting deeper than max_any_depth instead of overflowing the stack") {
+  // 117 is lib0's array tag; each level is an array of one item.
+  std::vector<ycpp::byte> nested;
+  for (int level = 0; level < 100000; ++level) {
+    nested.push_back(ycpp::byte{117});
+    nested.push_back(ycpp::byte{1});
+  }
+  nested.push_back(ycpp::byte{126});   // undefined, the innermost item
+  ycpp::Decoder decoder(nested);
+  const auto value = decoder.read_any();
+  REQUIRE_FALSE(value.has_value());
+  CHECK(value.error() == ycpp::Error::malformed);
+}
+
+TEST_CASE("read_any accepts nesting up to max_any_depth") {
+  std::vector<ycpp::byte> nested;
+  for (std::size_t level = 0; level < ycpp::max_any_depth; ++level) {
+    nested.push_back(ycpp::byte{117});
+    nested.push_back(ycpp::byte{1});
+  }
+  nested.push_back(ycpp::byte{126});
+  ycpp::Decoder decoder(nested);
+  CHECK(decoder.read_any().has_value());
+}
