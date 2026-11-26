@@ -1,7 +1,9 @@
 // yjs/src/structs/Content{JSON,Embed,Format}.js: they read the wire text with JSON.parse.
 #include "ycpp/json.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory_resource>
@@ -121,7 +123,7 @@ struct Parser {
       if (!value) {
         return std::unexpected(value.error());
       }
-      insert(map, std::move(*key), std::move(*value));
+      map.entries.emplace_back(std::move(*key), std::move(*value));
       skip_whitespace();
       if (done()) {
         return std::unexpected(Error::malformed);
@@ -135,20 +137,52 @@ struct Parser {
       }
       --depth;
       ++position;
+      dedupe_keys(map, memory);
       return Any{std::move(map)};
     }
   }
 
-  // JSON.parse keeps the first position of a duplicated key and its last value.
-  // simplify: a linear scan per key; a hash index when an object has thousands of keys.
-  static void insert(AnyMap& map, std::pmr::string key, Any value) {
-    for (auto& entry : map.entries) {
-      if (entry.first == key) {
-        entry.second = std::move(value);
-        return;
-      }
+  // JSON.parse keeps the first position of a duplicated key and its last value, so every pair is
+  // appended and one sort restores both: sorting by key finds the runs, sorting by position puts
+  // the survivors back in first-appearance order.
+  static void dedupe_keys(AnyMap& map, std::pmr::memory_resource* memory) {
+    using Entry = std::pair<std::pmr::string, Any>;
+    std::pmr::vector<Entry>& entries = map.entries;
+    if (entries.size() < 2) {
+      return;
     }
-    map.entries.emplace_back(std::move(key), std::move(value));
+    std::pmr::vector<std::size_t> order(memory);
+    order.resize(entries.size());
+    for (std::size_t index = 0; index < order.size(); ++index) {
+      order[index] = index;
+    }
+    std::sort(order.begin(), order.end(), [&entries](std::size_t lhs, std::size_t rhs) {
+      const int compared = entries[lhs].first.compare(entries[rhs].first);
+      return compared < 0 || (compared == 0 && lhs < rhs);
+    });
+
+    struct Survivor {
+      std::size_t position = 0;
+      Entry entry;
+    };
+    std::pmr::vector<Survivor> survivors(memory);
+    for (std::size_t index = 0; index < order.size();) {
+      std::size_t last = index;
+      while (last + 1 < order.size() && entries[order[last + 1]].first == entries[order[index]].first) {
+        ++last;
+      }
+      survivors.push_back(Survivor{order[index],
+                                   Entry{std::move(entries[order[index]].first),
+                                         std::move(entries[order[last]].second)}});
+      index = last + 1;
+    }
+    std::sort(survivors.begin(), survivors.end(),
+              [](const Survivor& lhs, const Survivor& rhs) { return lhs.position < rhs.position; });
+
+    entries.clear();
+    for (Survivor& survivor : survivors) {
+      entries.push_back(std::move(survivor.entry));
+    }
   }
 
   std::expected<Any, Error> parse_array() {
@@ -164,6 +198,15 @@ struct Parser {
       return Any{std::move(array)};
     }
     while (true) {
+      skip_whitespace();
+      if (done()) {
+        return std::unexpected(Error::malformed);
+      }
+      if (peek() == ']') {
+        --depth;
+        ++position;
+        return Any{std::move(array)};
+      }
       auto value = parse_value();
       if (!value) {
         return std::unexpected(value.error());

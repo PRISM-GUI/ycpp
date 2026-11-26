@@ -24,6 +24,9 @@ public:
 
   std::size_t size() const;
   bool contains(std::string_view key) const;
+  // The value as an Any. A nested map arrives as a snapshot of its live entries, at most
+  // max_any_depth levels deep: past that the snapshot stops (an Any that deep would recurse in its
+  // own copy and destructor), and deeper maps are reached through map() instead.
   std::optional<Any> get(std::string_view key) const;
   void set(std::string_view key, const Any& value);
   bool erase(std::string_view key);
@@ -34,7 +37,7 @@ public:
   MapRef map(std::string_view key);
 
   // Visits every key whose value reads back as an Any. Nested maps are reached with map(), and
-  // binary, JSON and embed values keep their content opaque here.
+  // their snapshots stop at max_any_depth like get().
   using Visitor = void (*)(void* context, std::string_view key, const Any& value);
   void for_each(Visitor visitor, void* context) const;
 

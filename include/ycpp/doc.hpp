@@ -131,6 +131,9 @@ private:
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
     DeleteSet deletes;
+    // Clients a split, delete or integrate touched. Yjs merges whoever changed; a split leaves the
+    // client's state alone, so it has to be remembered separately or the halves stay apart.
+    std::pmr::vector<ID> touched;
   };
 
   friend class Connection;
@@ -158,7 +161,8 @@ private:
   void collect_garbage(const DeleteSet& deletes);
   void gc_item(ID id, bool parent_gc);
   void gc_children(ID parent);
-  void merge_structs(const DeleteSet& deletes, const StateVector& before);
+    void merge_structs();
+  void note_touched(ID id);
   std::size_t merge_with_lefts(StructStore::ClientStructs& block, std::size_t position);
   bool merge_pair(Struct& left, Struct& right);
   bool merge_content(Content& left, const Content& right);
@@ -184,8 +188,8 @@ private:
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
   std::optional<Any> content_any(const Content& content) const;
-  std::optional<Any> item_any(const Item& item) const;
-  Any container_any(std::optional<ID> parent, std::string_view name) const;
+  std::optional<Any> item_any(const Item& item, std::uint32_t depth = 0) const;
+  Any container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
   // Frames for the iterative JSON renderer: a nested type would otherwise recurse per level.
   struct JsonFrame {
     const Container* box = nullptr;

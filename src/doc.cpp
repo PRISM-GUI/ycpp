@@ -337,11 +337,17 @@ void Doc::begin_local() {
   for (const StructStore::ClientStructs& block : store_.clients) {
     before.set(block.client, store_.state_of(block.client));
   }
-  transactions_.push_back(
-      TransactionState{std::move(before), std::pmr::vector<KeyChange>(memory_), DeleteSet(memory_)});
+  transactions_.push_back(TransactionState{std::move(before), std::pmr::vector<KeyChange>(memory_),
+                                           DeleteSet(memory_), std::pmr::vector<ID>(memory_)});
 }
 
 DeleteSet& Doc::current_deletes() { return transactions_.back().deletes; }
+
+void Doc::note_touched(ID id) {
+  if (!transactions_.empty()) {
+    transactions_.back().touched.push_back(id);
+  }
+}
 
 std::pmr::vector<Doc::KeyChange>& Doc::current_keys() { return transactions_.back().changed_keys; }
 
@@ -382,8 +388,10 @@ ID last_id(const Item& item) {
 }
 
 void Doc::run_cleanup(TransactionState state) {
+  // A split alone changes no state and touches no key, but it leaves two halves that Yjs would
+  // have merged again, so `touched` counts as a change.
   const bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
-                       !state.changed_keys.empty();
+                       !state.changed_keys.empty() || !state.touched.empty();
   if (!changed) {
     return;
   }
@@ -397,7 +405,7 @@ void Doc::run_cleanup(TransactionState state) {
   if (gc_) {
     collect_garbage(state.deletes);
   }
-  merge_structs(state.deletes, state.before);
+  merge_structs();
   notify(update);
   dispatching_ = false;
 }
@@ -556,16 +564,21 @@ std::optional<Any> Doc::content_any(const Content& content) const {
   return std::nullopt;
 }
 
-std::optional<Any> Doc::item_any(const Item& item) const {
+std::optional<Any> Doc::item_any(const Item& item, std::uint32_t depth) const {
   // A nested type reads back as a snapshot of its live entries: Yjs hands out the live Y.Map, but a
   // replaced or deleted one has already lost its children, so the snapshot says the same thing.
-  if (content_kind(item.content) == ContentKind::type) {
-    return container_any(item.id, {});
+  // Past max_any_depth the snapshot stops, because an Any that deep would recurse in its own copy
+  // and destructor; a deeper map is still reachable through MapRef.
+  if (content_kind(item.content) != ContentKind::type) {
+    return content_any(item.content);
   }
-  return content_any(item.content);
+  if (depth >= max_any_depth) {
+    return std::nullopt;
+  }
+  return container_any(item.id, {}, depth + 1);
 }
 
-Any Doc::container_any(std::optional<ID> parent, std::string_view name) const {
+Any Doc::container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const {
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
   AnyMap entries{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory_)};
   if (box != nullptr) {
@@ -574,7 +587,7 @@ Any Doc::container_any(std::optional<ID> parent, std::string_view name) const {
       if (item == nullptr || item->deleted) {
         continue;
       }
-      std::optional<Any> value = item_any(*item);
+      std::optional<Any> value = item_any(*item, depth);
       if (value.has_value()) {
         entries.entries.emplace_back(entry.first, std::move(*value));
       }

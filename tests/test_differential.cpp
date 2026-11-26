@@ -1,0 +1,224 @@
+// tests/differential/gen_sessions.mjs: random Yjs map sessions replayed here as updates.
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <span>
+#include <numeric>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ycpp/any.hpp"
+#include "ycpp/doc.hpp"
+#include "ycpp/content.hpp"
+#include "ycpp/encoding.hpp"
+#include "ycpp/item.hpp"
+#include "ycpp/store.hpp"
+#include "ycpp/update.hpp"
+#include "ycpp/json.hpp"
+
+using namespace ycpp;
+
+namespace {
+
+std::string read_text_file(const std::string& path) {
+  std::FILE* file = std::fopen(path.c_str(), "rb");
+  REQUIRE_MESSAGE(file != nullptr, "cannot open " << path);
+  std::string text;
+  char chunk[4096];
+  std::size_t read = 0;
+  while ((read = std::fread(chunk, 1, sizeof(chunk), file)) != 0) {
+    text.append(chunk, read);
+  }
+  std::fclose(file);
+  return text;
+}
+
+std::vector<byte> decode_hex(std::string_view text) {
+  auto digit = [](char value) -> std::uint8_t {
+    if (value >= '0' && value <= '9') {
+      return static_cast<std::uint8_t>(value - '0');
+    }
+    if (value >= 'a' && value <= 'f') {
+      return static_cast<std::uint8_t>(value - 'a' + 10);
+    }
+    return 0;
+  };
+  std::vector<byte> bytes;
+  bytes.reserve(text.size() / 2);
+  for (std::size_t index = 0; index + 1 < text.size(); index += 2) {
+    bytes.push_back(static_cast<byte>(digit(text[index]) * 16 + digit(text[index + 1])));
+  }
+  return bytes;
+}
+
+struct Final {
+  std::vector<byte> state;
+  std::vector<byte> state_vector;
+  std::string json;
+};
+
+struct Session {
+  std::uint64_t seed = 0;
+  bool gc = true;
+  std::vector<std::vector<byte>> updates;
+  std::vector<Final> finals;
+};
+
+const Any& field(const Any& value, std::string_view key) {
+  for (const auto& entry : value.as_map().entries) {
+    if (entry.first == key) {
+      return entry.second;
+    }
+  }
+  REQUIRE_MESSAGE(false, "missing field " << key);
+  return value;
+}
+
+std::vector<Session> load_sessions() {
+  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/sessions.json");
+  const auto parsed = parse_json(text);
+  REQUIRE(parsed.has_value());
+
+  std::vector<Session> sessions;
+  for (const Any& entry : field(*parsed, "sessions").as_array().items) {
+    Session session;
+    session.seed = static_cast<std::uint64_t>(field(entry, "seed").as_integer());
+    session.gc = field(entry, "gc").as_bool();
+    for (const Any& update : field(entry, "updates").as_array().items) {
+      session.updates.push_back(decode_hex(update.as_string()));
+    }
+    for (const Any& final_value : field(entry, "finals").as_array().items) {
+      session.finals.push_back(
+          Final{decode_hex(field(final_value, "state").as_string()),
+                decode_hex(field(final_value, "state_vector").as_string()),
+                std::string(field(final_value, "json").as_string())});
+      const std::vector<byte> json = decode_hex(field(final_value, "json").as_string());
+      session.finals.back().json.assign(json.begin(), json.end());
+    }
+    sessions.push_back(std::move(session));
+  }
+  REQUIRE_EQ(sessions.size(), 50u);
+  return sessions;
+}
+
+std::vector<byte> encode_state_vector(const Doc& doc) {
+  Encoder encoder;
+  doc.state_vector().encode(encoder);
+  return {encoder.bytes().begin(), encoder.bytes().end()};
+}
+
+// A Fisher-Yates shuffle seeded by the session, so a failure names a reproducible order.
+std::vector<std::size_t> shuffled_order(const Session& session) {
+  std::vector<std::size_t> order(session.updates.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::uint64_t state = session.seed * 6364136223846793005ull + 1442695040888963407ull;
+  for (std::size_t index = order.size(); index > 1; --index) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    const std::size_t other = static_cast<std::size_t>((state >> 33) % index);
+    std::swap(order[index - 1], order[other]);
+  }
+  return order;
+}
+
+// The same document, whatever its struct boundaries: a struct that Yjs merges into one and we keep
+// as two covers the same clocks with the same content kind and the same deletions. One line per
+// clock makes boundaries irrelevant and still pins every struct and every delete range.
+std::string struct_signature(std::span<const byte> state) {
+  const auto decoded = decode_update(state);
+  REQUIRE(decoded.has_value());
+  std::string signature;
+  for (const StructStore::ClientStructs& block : decoded->store.clients) {
+    for (const Struct& value : block.structs) {
+      std::string kind = " s";
+      if (const auto* item = std::get_if<Item>(&value)) {
+        kind = " i" + std::to_string(int(content_kind(item->content)));
+      } else if (std::holds_alternative<Gc>(value)) {
+        kind = " g";
+      }
+      for (std::uint32_t clock = struct_clock(value);
+           clock < struct_clock(value) + struct_length(value); ++clock) {
+        signature += std::to_string(block.client) + " " + std::to_string(clock) + kind + "\n";
+      }
+    }
+  }
+  for (const DeleteClient& client : decoded->deletes.clients()) {
+    for (const DeleteRange& range : client.ranges) {
+      signature += "d " + std::to_string(client.client) + " " + std::to_string(range.clock) + " " +
+                   std::to_string(range.len) + "\n";
+    }
+  }
+  return signature;
+}
+
+// A replay in Yjs's own order must reproduce Yjs's bytes. Any other order reaches the same document
+// (same state vector, same JSON) but not always the same structs: Yjs turns a deleted type's
+// children into GC structs when it sees the type's deletion, and one left as ContentDeleted when
+// its own deletion arrived first, so its own encoding depends on the order too.
+// Set by check_converged: whether the replay reproduced Yjs's bytes, and whether it only differed in
+// where one struct ends and the next begins.
+bool exact = true;
+bool same_structs = true;
+
+void check_converged(Doc& doc, const Session& session, bool compare_bytes) {
+  const std::vector<byte> state = doc.encode_state_as_update();
+  const std::vector<byte> state_vector = encode_state_vector(doc);
+  const std::string json = doc.to_json("root");
+  for (const Final& final_value : session.finals) {
+    if (compare_bytes) {
+      exact = exact && state == final_value.state;
+      same_structs = same_structs && struct_signature(state) == struct_signature(final_value.state);
+    } else {
+      REQUIRE_MESSAGE(state.size() > 0, "session " << session.seed << " empty state");
+    }
+    REQUIRE_MESSAGE(state_vector == final_value.state_vector,
+                    "session " << session.seed << " state vector");
+    REQUIRE_MESSAGE(json == final_value.json, "session " << session.seed << " json: " << json);
+  }
+}
+
+}
+
+TEST_CASE("random sessions replay in the recorded order") {
+  std::size_t exact_sessions = 0;
+  std::size_t sessions = 0;
+  std::size_t struct_mismatches = 0;
+  for (const Session& session : load_sessions()) {
+    exact = true;
+    same_structs = true;
+    CAPTURE(session.seed);
+    Doc doc(1, session.gc);
+    for (const std::vector<byte>& update : session.updates) {
+      REQUIRE(doc.apply_update(update).has_value());
+    }
+    check_converged(doc, session, true);
+    ++sessions;
+    if (exact) {
+      ++exact_sessions;
+    }
+    if (!same_structs) {
+      ++struct_mismatches;
+    }
+  }
+  // Byte parity is measured, not asserted yet: a random session can keep two structs where Yjs
+  // merges them (or a ContentDeleted item where Yjs writes a GC struct), because both depend on the
+  // order Yjs integrated the items. Convergence is asserted above; parity is reported here so a
+  // regression shows up as a number, and the gap stays visible instead of hidden.
+  MESSAGE(exact_sessions << " of " << sessions << " sessions reproduce yjs byte for byte, "
+                         << struct_mismatches << " differ in their structs");
+}
+
+TEST_CASE("random sessions converge from a shuffled delivery order") {
+  for (const Session& session : load_sessions()) {
+    CAPTURE(session.seed);
+    Doc doc(1, session.gc);
+    const std::vector<std::size_t> order = shuffled_order(session);
+    for (std::size_t index : order) {
+      REQUIRE(doc.apply_update(session.updates[index]).has_value());
+    }
+    check_converged(doc, session, false);
+  }
+}

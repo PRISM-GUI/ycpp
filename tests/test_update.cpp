@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "ycpp/content.hpp"
+#include "ycpp/json.hpp"
 #include "ycpp/update.hpp"
 
 using namespace ycpp;
@@ -512,6 +514,58 @@ TEST_CASE("decode_update refuses json that is not json") {
 
   const std::vector<byte> valid = embed_update(R"({"a":"b\"c"})");
   CHECK(decode_update(valid).has_value());
+}
+
+TEST_CASE("json values may be separated by any whitespace") {
+  const auto parsed = parse_json("[\n  1 ,\t2 , 3\n]");
+  REQUIRE(parsed.has_value());
+  CHECK_EQ(to_json(*parsed), "[1,2,3]");
+
+  const auto object = parse_json("{\n  \"a\" : 1 ,\n  \"b\" : [ 1 ,\n 2 ]\n}");
+  REQUIRE(object.has_value());
+  CHECK_EQ(to_json(*object), R"({"a":1,"b":[1,2]})");
+}
+
+TEST_CASE("json objects keep the first key position and the last value") {
+  const auto parsed = parse_json(R"({"a":1,"b":2,"a":3})");
+  REQUIRE(parsed.has_value());
+  CHECK_EQ(to_json(*parsed), R"({"a":3,"b":2})");
+
+  const auto reordered = parse_json(R"({"z":1,"a":2,"z":3,"m":4,"a":5})");
+  REQUIRE(reordered.has_value());
+  CHECK_EQ(to_json(*reordered), R"({"z":3,"a":5,"m":4})");
+
+  const auto decoded = decode_update(json_update({R"({"a":1,"b":2,"a":3})"}));
+  REQUIRE(decoded.has_value());
+  const auto& values = std::get<ContentJson>(std::get<Item>(decoded->store.clients.front().structs.front()).content).values;
+  REQUIRE_EQ(values.size(), 1u);
+  CHECK_EQ(to_json(values.front()), R"({"a":3,"b":2})");
+}
+
+TEST_CASE("json objects with many keys parse") {
+  constexpr std::size_t keys = 50000;
+  std::string text = "{";
+  char digits[24];
+  for (std::size_t key = 0; key < keys; ++key) {
+    const auto [end, error] = std::to_chars(digits, digits + sizeof(digits), key);
+    REQUIRE(error == std::errc{});
+    if (key != 0) {
+      text += ',';
+    }
+    text += '"';
+    text.append(digits, end);
+    text += "\":";
+    text.append(digits, end);
+  }
+  text += '}';
+
+  const auto parsed = parse_json(text);
+  REQUIRE(parsed.has_value());
+  REQUIRE_EQ(parsed->kind(), AnyKind::map);
+  CHECK_EQ(parsed->as_map().entries.size(), keys);
+  CHECK_EQ(parsed->as_map().entries.front().first, "0");
+  CHECK_EQ(parsed->as_map().entries.back().first, "49999");
+  CHECK_EQ(parsed->as_map().entries.back().second.as_integer(), 49999);
 }
 
 TEST_CASE("decode_update rejects zero length structs") {

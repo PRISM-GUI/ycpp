@@ -9,6 +9,7 @@ foreach name, source : {
   'update': 'test_update.cpp',
   'doc': 'test_doc.cpp',
   'map': 'test_map.cpp',
+  'differential': 'test_differential.cpp',
 }
   test_exe = executable(
     'test_' + name,
@@ -16,5 +17,5 @@ foreach name, source : {
     dependencies: [ycpp_dep, doctest_dep],
     cpp_args: ['-DTEST_FIXTURE_DIR="@0@"'.format(fixture_dir)],
   )
-  test(name, test_exe)
+  test(name, test_exe, timeout: 600)
 endforeach

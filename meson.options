@@ -5,3 +5,4 @@ option('subdoc', type: 'feature', value: 'disabled', description: 'Subdocuments'
 option('undo', type: 'feature', value: 'disabled', description: 'Undo manager')
 option('v2', type: 'feature', value: 'disabled', description: 'Update encoding v2')
 option('max_any_depth', type: 'integer', value: 32, description: 'Nesting depth accepted when decoding an Any value')
+option('fuzz', type: 'boolean', value: false, description: 'Build the libFuzzer target for apply_update (needs clang)')

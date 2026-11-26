@@ -1,4 +1,6 @@
 // yjs/src/structs/Item.js (getMissing, integrate, delete) and yjs/src/utils/encoding.js integrateStructs
+#include "ycpp/doc.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -9,7 +11,6 @@
 #include <utility>
 
 #include "ycpp/content.hpp"
-#include "ycpp/doc.hpp"
 #include "ycpp/item.hpp"
 #include "ycpp/store.hpp"
 #include "ycpp/utf8.hpp"
@@ -18,20 +19,29 @@ namespace ycpp {
 
 namespace {
 
-// simplify: a position holds few concurrent items, so a linear scan beats a hash set. Switch to one
-// if a single position ever carries hundreds of conflicting items.
 bool holds(const std::pmr::vector<ID>& ids, ID id) {
   return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
-// simplify: splits land on code point boundaries. Yjs slices JS strings by UTF-16 unit and can cut
-// a surrogate pair in half, which UTF-8 cannot represent.
+// Yjs asks `itemsBeforeOrigin.has(getItem(store, o.origin))`: the struct that *contains* the
+// origin clock, which is not always one that starts there once structs have merged.
+bool holds_covering(const StructStore& store, const std::pmr::vector<ID>& ids, ID clock) {
+  const std::optional<ItemRef> ref = store.locate(clock);
+  if (!ref.has_value()) {
+    return false;
+  }
+  return std::visit([&ids](const auto& node) { return holds(ids, node.id); }, store.at(*ref));
+}
+
 std::size_t utf8_prefix(std::string_view text, std::uint32_t units) {
   std::size_t index = 0;
-  std::uint32_t used = 0;
-  while (index < text.size() && used < units) {
+  std::uint32_t seen = 0;
+  while (index < text.size() && seen < units) {
     const utf8::Decoded decoded = utf8::next(text, index);
-    used += decoded.code_point > 0xFFFF ? 2 : 1;
+    if (decoded.width == 0) {
+      break;
+    }
+    seen += decoded.code_point > 0xFFFF ? 2 : 1;
     index += decoded.width;
   }
   return index;
@@ -40,14 +50,16 @@ std::size_t utf8_prefix(std::string_view text, std::uint32_t units) {
 template <class T>
 std::pmr::vector<T> copy_head(const std::pmr::vector<T>& values, std::size_t count,
                               std::pmr::memory_resource* memory) {
-  return std::pmr::vector<T>(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(count),
+  const std::size_t end = std::min(count, values.size());
+  return std::pmr::vector<T>(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(end),
                              memory);
 }
 
 template <class T>
 std::pmr::vector<T> copy_tail(const std::pmr::vector<T>& values, std::size_t from,
                               std::pmr::memory_resource* memory) {
-  return std::pmr::vector<T>(values.begin() + static_cast<std::ptrdiff_t>(from), values.end(),
+  const std::size_t start = std::min(from, values.size());
+  return std::pmr::vector<T>(values.begin() + static_cast<std::ptrdiff_t>(start), values.end(),
                              memory);
 }
 
@@ -59,19 +71,20 @@ std::optional<ID> item_parent_id(const Item& item) {
 }
 
 std::string_view item_root_key(const Item& item) {
-  if (const auto* key = std::get_if<ParentKey>(&item.parent)) {
-    return key->key;
+  if (const auto* parent = std::get_if<ParentKey>(&item.parent)) {
+    return parent->key;
   }
   return {};
 }
 
 ID last_id(const Item& item) {
   const std::uint32_t length = content_length(item.content);
-  return length == 1 ? item.id
-                     : ID{item.id.client, static_cast<std::uint32_t>(item.id.clock + length - 1)};
+  if (length <= 1) {
+    return item.id;
+  }
+  return ID{item.id.client, static_cast<std::uint32_t>(item.id.clock + length - 1)};
 }
 
-// findIndexSS: the struct whose clock range holds `clock`.
 std::size_t index_of_clock(const StructStore::ClientStructs& block, std::uint32_t clock) {
   std::size_t low = 0;
   std::size_t high = block.structs.size();
@@ -88,41 +101,43 @@ std::size_t index_of_clock(const StructStore::ClientStructs& block, std::uint32_
 
 }
 
-Content content_prefix(const Content& content, std::uint32_t len,
-                       std::pmr::memory_resource* memory) {
-  if (std::holds_alternative<ContentDeleted>(content)) {
-    return ContentDeleted{len};
+Content content_prefix(const Content& content, std::uint32_t len, std::pmr::memory_resource* memory) {
+  switch (content_kind(content)) {
+    case ContentKind::deleted:
+      return Content{ContentDeleted{len}};
+    case ContentKind::string: {
+      const auto& value = std::get<ContentString>(content);
+      const std::size_t bytes = utf8_prefix(value.text, len);
+      ContentString head{std::pmr::string(value.text.substr(0, bytes), memory), len};
+      return Content{std::move(head)};
+    }
+    case ContentKind::json:
+      return Content{ContentJson{copy_head(std::get<ContentJson>(content).values, len, memory)}};
+    case ContentKind::any:
+      return Content{ContentAny{copy_head(std::get<ContentAny>(content).values, len, memory)}};
+    default:
+      return content;
   }
-  if (const auto* string = std::get_if<ContentString>(&content)) {
-    return ContentString{
-        std::pmr::string(string->text.substr(0, utf8_prefix(string->text, len)), memory), len};
-  }
-  if (const auto* json = std::get_if<ContentJson>(&content)) {
-    return ContentJson{copy_head(json->values, len, memory)};
-  }
-  if (const auto* any = std::get_if<ContentAny>(&content)) {
-    return ContentAny{copy_head(any->values, len, memory)};
-  }
-  return content;
 }
 
-Content content_suffix(const Content& content, std::uint32_t from,
-                       std::pmr::memory_resource* memory) {
-  if (const auto* deleted = std::get_if<ContentDeleted>(&content)) {
-    return ContentDeleted{deleted->len - from};
+Content content_suffix(const Content& content, std::uint32_t from, std::pmr::memory_resource* memory) {
+  switch (content_kind(content)) {
+    case ContentKind::deleted:
+      return Content{ContentDeleted{std::get<ContentDeleted>(content).len - from}};
+    case ContentKind::string: {
+      const auto& value = std::get<ContentString>(content);
+      const std::size_t bytes = utf8_prefix(value.text, from);
+      ContentString tail{std::pmr::string(value.text.substr(bytes), memory),
+                         value.utf16_length - from};
+      return Content{std::move(tail)};
+    }
+    case ContentKind::json:
+      return Content{ContentJson{copy_tail(std::get<ContentJson>(content).values, from, memory)}};
+    case ContentKind::any:
+      return Content{ContentAny{copy_tail(std::get<ContentAny>(content).values, from, memory)}};
+    default:
+      return content;
   }
-  if (const auto* string = std::get_if<ContentString>(&content)) {
-    return ContentString{
-        std::pmr::string(string->text.substr(utf8_prefix(string->text, from)), memory),
-        string->utf16_length - from};
-  }
-  if (const auto* json = std::get_if<ContentJson>(&content)) {
-    return ContentJson{copy_tail(json->values, from, memory)};
-  }
-  if (const auto* any = std::get_if<ContentAny>(&content)) {
-    return ContentAny{copy_tail(any->values, from, memory)};
-  }
-  return content;
 }
 
 std::string_view utf16_tail(std::string_view text, std::uint32_t units) {
@@ -133,8 +148,9 @@ Doc::Container& Doc::container_root(std::string_view name) {
   if (Container* existing = find_container(std::nullopt, name)) {
     return *existing;
   }
-  containers_.push_back(Container{std::nullopt, std::pmr::string(name, memory_), std::nullopt,
-                                  std::pmr::vector<std::pair<std::pmr::string, ID>>(memory_)});
+  Container fresh{std::nullopt, std::pmr::string(name, memory_), std::nullopt,
+                  std::pmr::vector<std::pair<std::pmr::string, ID>>(memory_)};
+  containers_.push_back(std::move(fresh));
   return containers_.back();
 }
 
@@ -142,13 +158,14 @@ Doc::Container& Doc::container_item(ID parent) {
   if (Container* existing = find_container(parent, {})) {
     return *existing;
   }
-  containers_.push_back(Container{parent, std::pmr::string(memory_), std::nullopt,
-                                  std::pmr::vector<std::pair<std::pmr::string, ID>>(memory_)});
+  Container fresh{parent, std::pmr::string(memory_), std::nullopt,
+                  std::pmr::vector<std::pair<std::pmr::string, ID>>(memory_)};
+  containers_.push_back(std::move(fresh));
   return containers_.back();
 }
 
-// simplify: one scan per container lookup. A doc holds few types, so a map from key to container
-// would cost more than it saves; revisit if deep trees ever show up here.
+// simplify: one scan per container lookup; a hash map keyed by parent id once a document holds
+// thousands of nested types.
 Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) {
   for (Container& box : containers_) {
     if (parent.has_value() ? box.parent == parent : (!box.parent.has_value() && box.name == name)) {
@@ -160,8 +177,7 @@ Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view n
 
 const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) const {
   for (const Container& box : containers_) {
-    if (parent.has_value() ? box.parent == parent
-                           : (!box.parent.has_value() && box.name == name)) {
+    if (parent.has_value() ? box.parent == parent : (!box.parent.has_value() && box.name == name)) {
       return &box;
     }
   }
@@ -169,16 +185,10 @@ const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_
 }
 
 const Doc::Container* Doc::find_root(std::string_view name) const {
-  for (const Container& box : containers_) {
-    if (!box.parent.has_value() && box.name == name) {
-      return &box;
-    }
-  }
-  return nullptr;
+  return find_container(std::nullopt, name);
 }
 
-// simplify: one scan per key write. A map holds few keys, so a hash map would cost more than it
-// saves; revisit if a type with thousands of keys ever shows up in profiles.
+// simplify: a scan per key write; a flat map once a type holds thousands of keys.
 void Doc::set_key(Container& box, std::string_view key, ID id) {
   note_key_change(box.parent, box.name, key);
   for (auto& entry : box.keys) {
@@ -188,6 +198,25 @@ void Doc::set_key(Container& box, std::string_view key, ID id) {
     }
   }
   box.keys.emplace_back(std::pmr::string(key, memory_), id);
+}
+
+// The leftmost item of the run holding `key`: Yjs's `parent._map.get(key)` then `while (o.left)`.
+// simplify: a scan of the key index then a walk left; a flat map when many peers write one key.
+std::optional<ID> Doc::key_head(const Container& box, std::string_view key) const {
+  std::optional<ID> head;
+  for (const auto& entry : box.keys) {
+    if (entry.first == key) {
+      head = entry.second;
+    }
+  }
+  while (head.has_value()) {
+    const Item* node = store_.item_at(*head);
+    if (node == nullptr || !node->left.has_value()) {
+      break;
+    }
+    head = node->left;
+  }
+  return head;
 }
 
 std::optional<std::uint64_t> Doc::missing_client(const Item& item) const {
@@ -222,6 +251,7 @@ std::optional<ID> Doc::split_at(ID id) {
     return std::nullopt;
   }
 
+  note_touched(ID{item->id.client, id.clock});
   const std::optional<ID> parent = item_parent_id(*item);
   const std::string_view name = item_root_key(*item);
   const std::optional<ID> next = item->right;
@@ -270,25 +300,6 @@ void Doc::integrate_gc(Item item) {
   store_.insert(Gc{item.id, content_length(item.content)});
 }
 
-// simplify: scans the container's keys, then walks left through the key's items. A flat map from key
-// to its current item would make this O(1); add one when a doc carries many concurrent writers.
-std::optional<ID> Doc::key_head(const Container& box, std::string_view key) const {
-  std::optional<ID> head;
-  for (const auto& entry : box.keys) {
-    if (entry.first == key) {
-      head = entry.second;
-    }
-  }
-  while (head.has_value()) {
-    const Item* node = store_.item_at(*head);
-    if (node == nullptr || !node->left.has_value()) {
-      break;
-    }
-    head = node->left;
-  }
-  return head;
-}
-
 void Doc::integrate(Item item) {
   std::optional<ID> left;
   std::optional<ID> right;
@@ -334,7 +345,6 @@ void Doc::integrate(Item item) {
   }
 
   const bool is_key_value = item.parent_sub.has_value();
-  // The list head Yjs starts from: the key's current value walked to the left, or the type's start.
   const std::optional<ID> head =
       is_key_value ? key_head(*box, *item.parent_sub) : std::optional<ID>(box->start);
 
@@ -361,8 +371,9 @@ void Doc::integrate(Item item) {
         } else if (item.right_origin == other->right_origin) {
           break;
         }
-      } else if (other->origin.has_value() && holds(before_origin, *other->origin)) {
-        if (!holds(conflicting, *other->origin)) {
+      } else if (other->origin.has_value() &&
+                 holds_covering(store_, before_origin, *other->origin)) {
+        if (!holds_covering(store_, conflicting, *other->origin)) {
           left = other->id;
           conflicting.clear();
         }
@@ -393,8 +404,7 @@ void Doc::integrate(Item item) {
     set_key(*box, *item.parent_sub, item.id);
     if (left.has_value()) {
       const Item* loser = store_.item_at(*left);
-      const std::uint32_t loser_length =
-          loser != nullptr ? content_length(loser->content) : 1;
+      const std::uint32_t loser_length = loser != nullptr ? content_length(loser->content) : 1;
       delete_range(*left, loser_length);
     }
   }
@@ -411,79 +421,6 @@ void Doc::integrate(Item item) {
   }
 }
 
-bool Doc::delete_range(ID id, std::uint32_t len) {
-  // Deleting a type deletes its children, which may be types of their own: a worklist keeps that
-  // from using the stack, so a deeply nested document cannot blow it.
-  std::pmr::vector<std::pair<ID, std::uint32_t>> pending(memory_);
-  pending.emplace_back(id, len);
-  bool changed = false;
-  while (!pending.empty()) {
-    const std::pair<ID, std::uint32_t> span = pending.back();
-    pending.pop_back();
-    changed = delete_span(span.first, span.second, pending) || changed;
-  }
-  return changed;
-}
-
-bool Doc::delete_span(ID id, std::uint32_t len,
-                      std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
-  const std::uint64_t end = std::uint64_t{id.clock} + len;
-  std::uint64_t position = id.clock;
-  bool changed = false;
-  while (position < end) {
-    const std::optional<ItemRef> ref =
-        store_.locate(ID{id.client, static_cast<std::uint32_t>(position)});
-    if (!ref.has_value()) {
-      break;
-    }
-    const std::uint32_t clock = struct_clock(store_.at(*ref));
-    const std::uint32_t length = struct_length(store_.at(*ref));
-    if (clock < position) {
-      if (std::holds_alternative<Item>(store_.at(*ref))) {
-        split_at(ID{id.client, static_cast<std::uint32_t>(position)});
-        continue;
-      }
-      // A GC or Skip struct is already gone; nothing to split.
-      position = std::uint64_t{clock} + length;
-      continue;
-    }
-    std::uint32_t covered = length;
-    if (std::uint64_t{clock} + covered > end) {
-      split_at(ID{id.client, static_cast<std::uint32_t>(end)});
-      covered = static_cast<std::uint32_t>(end - clock);
-    }
-    if (Item* item = std::get_if<Item>(&store_.at(*ref)); item != nullptr && !item->deleted) {
-      item->deleted = true;
-      current_deletes().add(id.client, clock, covered);
-      changed = true;
-      if (item->parent_sub.has_value()) {
-        if (const auto* root_key = std::get_if<ParentKey>(&item->parent)) {
-          note_key_change(std::nullopt, root_key->key, *item->parent_sub);
-        } else if (const auto* parent_item = std::get_if<ParentItem>(&item->parent)) {
-          note_key_change(parent_item->id, {}, *item->parent_sub);
-        }
-      }
-      if (content_kind(item->content) == ContentKind::type) {
-        append_children(item->id, pending);
-      }
-    }
-    position = std::uint64_t{clock} + covered;
-  }
-  return changed;
-}
-
-void Doc::append_children(ID parent, std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
-  std::pmr::vector<ID> ids(memory_);
-  collect_children(parent, ids);
-  for (const ID& child : ids) {
-    if (const Item* item = store_.item_at(child)) {
-      pending.emplace_back(child, content_length(item->content));
-    }
-  }
-}
-
-// ContentType.delete and ContentType.gc walk a type the same way: its list from the start, then each
-// key's chain from the current value leftwards.
 void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
   const Container* box = find_container(parent, {});
   if (box == nullptr) {
@@ -495,20 +432,88 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
     if (item == nullptr) {
       break;
     }
-    ids.push_back(*cursor);
+    ids.push_back(item->id);
     cursor = item->right;
   }
   for (const auto& entry : box->keys) {
-    std::optional<ID> key = entry.second;
-    while (key.has_value()) {
-      const Item* item = store_.item_at(*key);
+    std::optional<ID> value = entry.second;
+    while (value.has_value()) {
+      const Item* item = store_.item_at(*value);
       if (item == nullptr) {
         break;
       }
-      ids.push_back(*key);
-      key = item->left;
+      ids.push_back(item->id);
+      value = item->left;
     }
   }
+}
+
+void Doc::append_children(ID parent, std::pmr::vector<std::pair<ID, std::uint32_t>>& spans) {
+  std::pmr::vector<ID> ids(memory_);
+  collect_children(parent, ids);
+  for (const ID& id : ids) {
+    const Item* item = store_.item_at(id);
+    if (item != nullptr) {
+      spans.emplace_back(id, content_length(item->content));
+    }
+  }
+}
+
+void Doc::clear_container(ID parent) {
+  if (Container* box = find_container(parent, {})) {
+    box->start = std::nullopt;
+    box->keys.clear();
+  }
+}
+
+bool Doc::delete_span(ID id, std::uint32_t len,
+                      std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
+  bool changed = false;
+  std::uint64_t position = id.clock;
+  const std::uint64_t end = std::uint64_t{id.clock} + len;
+  while (position < end) {
+    std::optional<ItemRef> ref = store_.locate(ID{id.client, static_cast<std::uint32_t>(position)});
+    if (!ref.has_value()) {
+      break;
+    }
+    const ID start = std::visit([](const auto& node) { return node.id; }, store_.at(*ref));
+    if (start.clock < position) {
+      if (!split_at(ID{id.client, static_cast<std::uint32_t>(position)}).has_value()) {
+        break;
+      }
+      continue;
+    }
+    const std::uint32_t length = struct_length(store_.at(*ref));
+    if (position + length > end) {
+      split_at(ID{id.client, static_cast<std::uint32_t>(end)});
+    }
+    if (Item* item = std::get_if<Item>(&store_.at(*ref))) {
+      if (!item->deleted) {
+        item->deleted = true;
+        changed = true;
+        current_deletes().add(id.client, item->id.clock, content_length(item->content));
+        if (item->parent_sub.has_value()) {
+          note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
+        }
+        if (content_kind(item->content) == ContentKind::type) {
+          append_children(item->id, pending);
+        }
+      }
+    }
+    position = std::uint64_t{start.clock} + length;
+  }
+  return changed;
+}
+
+bool Doc::delete_range(ID id, std::uint32_t len) {
+  std::pmr::vector<std::pair<ID, std::uint32_t>> pending(memory_);
+  bool changed = delete_span(id, len, pending);
+  while (!pending.empty()) {
+    const std::pair<ID, std::uint32_t> next = pending.back();
+    pending.pop_back();
+    changed = delete_span(next.first, next.second, pending) || changed;
+  }
+  return changed;
 }
 
 void Doc::gc_item(ID id, bool parent_gc) {
@@ -520,27 +525,26 @@ void Doc::gc_item(ID id, bool parent_gc) {
   if (item == nullptr || !item->deleted) {
     return;
   }
+  const std::uint32_t length = content_length(item->content);
   if (content_kind(item->content) == ContentKind::type) {
     gc_children(item->id);
   }
   if (parent_gc) {
     store_.at(*ref) = Gc{id, struct_length(store_.at(*ref))};
-    return;
-  }
-  if (!std::holds_alternative<ContentDeleted>(item->content)) {
-    item->content = ContentDeleted{content_length(item->content)};
+  } else {
+    item->content = Content{ContentDeleted{length}};
   }
 }
 
+// A deleted type takes its whole subtree with it, so the walk is a worklist rather than recursion:
+// a document can nest far deeper than the stack.
 void Doc::gc_children(ID parent) {
-  // Same worklist reason as delete_range: the children of a type may be types many levels deep.
-  std::pmr::vector<ID> pending(memory_);
-  collect_children(parent, pending);
-  clear_container(parent);
-  while (!pending.empty()) {
-    const ID child = pending.back();
-    pending.pop_back();
-    const std::optional<ItemRef> ref = store_.locate(child);
+  std::pmr::vector<ID> ids(memory_);
+  collect_children(parent, ids);
+  while (!ids.empty()) {
+    const ID id = ids.back();
+    ids.pop_back();
+    const std::optional<ItemRef> ref = store_.locate(id);
     if (!ref.has_value()) {
       continue;
     }
@@ -548,39 +552,30 @@ void Doc::gc_children(ID parent) {
     if (item == nullptr || !item->deleted) {
       continue;
     }
+    const std::uint32_t length = struct_length(store_.at(*ref));
     if (content_kind(item->content) == ContentKind::type) {
-      collect_children(child, pending);
-      clear_container(child);
+      collect_children(item->id, ids);
+      clear_container(item->id);
     }
-    store_.at(*ref) = Gc{child, struct_length(store_.at(*ref))};
+    store_.at(*ref) = Gc{id, length};
   }
-}
-
-void Doc::clear_container(ID parent) {
-  if (Container* box = find_container(parent, {})) {
-    box->start.reset();
-    box->keys.clear();
-  }
+  clear_container(parent);
 }
 
 void Doc::collect_garbage(const DeleteSet& deletes) {
   for (const DeleteClient& entry : deletes.clients()) {
     for (const DeleteRange& range : entry.ranges) {
-      const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       std::uint64_t position = range.clock;
+      const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       while (position < end) {
-        const std::optional<ItemRef> ref =
-            store_.locate(ID{entry.client, static_cast<std::uint32_t>(position)});
+        const std::optional<ItemRef> ref = store_.locate(ID{entry.client, static_cast<std::uint32_t>(position)});
         if (!ref.has_value()) {
           break;
         }
-        const std::uint32_t clock = struct_clock(store_.at(*ref));
+        const ID start = std::visit([](const auto& node) { return node.id; }, store_.at(*ref));
         const std::uint32_t length = struct_length(store_.at(*ref));
-        if (Item* item = std::get_if<Item>(&store_.at(*ref));
-            item != nullptr && item->deleted) {
-          gc_item(item->id, false);
-        }
-        position = std::uint64_t{clock} + length;
+        gc_item(start, false);
+        position = std::uint64_t{start.clock} + length;
       }
     }
   }
@@ -678,35 +673,17 @@ std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t
   return merged;
 }
 
-void Doc::merge_structs(const DeleteSet& deletes, const StateVector& before) {
-  for (const DeleteClient& entry : deletes.clients()) {
-    StructStore::ClientStructs* block = store_.find(entry.client);
-    if (block == nullptr || block->structs.empty()) {
-      continue;
-    }
-    for (const DeleteRange& range : entry.ranges) {
-      const std::uint32_t last = static_cast<std::uint32_t>(std::min<std::uint64_t>(
-          std::uint64_t{range.clock} + range.len - 1, std::numeric_limits<std::uint32_t>::max()));
-      std::size_t most_right = std::min(block->structs.size() - 1,
-                                       index_of_clock(*block, last) + 1);
-      std::size_t index = most_right;
-      while (index > 0 && struct_clock(block->structs[index]) >= range.clock) {
-        const std::size_t step = 1 + merge_with_lefts(*block, index);
-        if (index < step) {
-          break;
-        }
-        index -= step;
-      }
-    }
-  }
+// Yjs merges the clients whose state moved and the ranges its delete set covers. Sweeping every
+// client reaches the same fixpoint without tracking who moved, and a split of one client's struct
+// can come from another client's integration, which the narrower rule used to miss.
+// simplify: O(structs) per transaction; track the changed clocks when a document grows large.
+void Doc::merge_structs() {
   for (StructStore::ClientStructs& block : store_.clients) {
-    const std::uint32_t clock = before.get(block.client);
-    if (block.structs.empty() || store_.state_of(block.client) == clock) {
+    if (block.structs.size() < 2) {
       continue;
     }
-    const std::size_t first = std::max<std::size_t>(1, index_of_clock(block, clock));
     std::size_t index = block.structs.size() - 1;
-    while (index >= first) {
+    while (index >= 1) {
       const std::size_t step = 1 + merge_with_lefts(block, index);
       if (index < step) {
         break;
@@ -715,5 +692,4 @@ void Doc::merge_structs(const DeleteSet& deletes, const StateVector& before) {
     }
   }
 }
-
 }

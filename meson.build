@@ -43,4 +43,16 @@ ycpp_dep = declare_dependency(
   compile_args: [ycpp_depth_arg],
 )
 
+if get_option('fuzz')
+  # Not registered as a test: run it by hand, e.g.
+  #   builddir-fuzz/fuzz_apply_update -max_total_time=300
+  executable(
+    'fuzz_apply_update',
+    'tests/fuzz_apply_update.cpp',
+    dependencies: ycpp_dep,
+    cpp_args: ['-fsanitize=fuzzer,address'],
+    link_args: ['-fsanitize=fuzzer,address'],
+  )
+endif
+
 subdir('tests')

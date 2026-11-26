@@ -393,6 +393,31 @@ TEST_CASE("rendering a deeply nested map does not recurse") {
   CHECK_EQ(std::count(json.begin(), json.end(), '{'), std::count(json.begin(), json.end(), '}'));
 }
 
+TEST_CASE("a nested map snapshot stops at the any depth cap") {
+  constexpr std::uint32_t depth = 10000;
+  Doc doc(1);
+  REQUIRE(doc.apply_update(deep_map_update(depth)).has_value());
+
+  const std::optional<Any> value = doc.map("root").get("m");
+  REQUIRE(value.has_value());
+
+  // Walk the snapshot down until it ends: it must stop at the cap instead of copying 10000 levels.
+  std::vector<Any> chain;
+  chain.push_back(*value);
+  while (true) {
+    REQUIRE_EQ(chain.back().kind(), AnyKind::map);
+    const AnyMap& entries = chain.back().as_map();
+    if (entries.entries.empty()) {
+      break;
+    }
+    REQUIRE_EQ(entries.entries.size(), 1u);
+    chain.push_back(entries.entries.front().second);
+    REQUIRE_LT(chain.size(), 1000u);
+  }
+  CHECK_LE(chain.size(), static_cast<std::size_t>(max_any_depth) + 1);
+  CHECK_GT(chain.size(), static_cast<std::size_t>(max_any_depth) - 1);
+}
+
 namespace {
 
 struct LateUpdateListener {
