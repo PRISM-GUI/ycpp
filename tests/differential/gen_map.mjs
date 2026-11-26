@@ -132,8 +132,20 @@ const nestedDelete = () => {
   return { name: 'nested_delete', ...stateOf(document), events: events() }
 }
 
+const deepSmall = () => {
+  const document = doc(93)
+  const map = document.getMap('root')
+  const events = recordEvents(map)
+  const outer = new Y.Map()
+  map.set('m', outer)
+  const middle = new Y.Map()
+  outer.set('m', middle)
+  middle.set('m', 1)
+  return { name: 'deep_small', ...stateOf(document), events: events() }
+}
+
 const cases = [localOps(), nestedMap(), concurrentSet(), remoteEvents(), gcOffDelete(), binaryValue(),
-  nestedReplace(), nestedDelete()]
+  nestedReplace(), nestedDelete(), deepSmall()]
 
 const lines = cases.map(value => JSON.stringify(value))
 const body = `{\n  "yjs": "13.6.33",\n  "cases": [\n${lines.join('\n')}\n  ]\n}\n`

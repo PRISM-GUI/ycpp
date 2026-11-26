@@ -437,3 +437,159 @@ TEST_CASE("a disconnected map handle stays inert") {
   map.set("m", Any{2});
   CHECK(transactions.empty());
 }
+
+TEST_CASE("maps nested three deep render as yjs does") {
+  const Case& test = case_named("deep_small");
+  Doc doc(93, test.gc);
+  MapRef map = doc.map("root");
+  std::vector<std::string> transactions;
+  map.observe(record, &transactions);
+
+  MapRef outer = map.map("m");
+  MapRef middle = outer.map("m");
+  middle.set("m", Any{1});
+
+  CHECK_EQ(map.to_json(), test.json);
+  CHECK_EQ(joined(transactions), test.events);
+  CHECK_EQ(encode_state_vector(doc), test.state_vector);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
+}
+
+struct SelfDisconnecting {
+  Connection* connection = nullptr;
+  std::vector<std::string>* log = nullptr;
+};
+
+void disconnect_self(void* context, std::span<const MapChange> changes) {
+  SelfDisconnecting& state = *static_cast<SelfDisconnecting*>(context);
+  record(state.log, changes);
+  state.connection->disconnect();
+}
+
+TEST_CASE("an observer that disconnects itself is not called again") {
+  Doc doc(45);
+  MapRef map = doc.map("root");
+  std::vector<std::string> log;
+  Connection connection;
+  SelfDisconnecting state{&connection, &log};
+  connection = map.observe(disconnect_self, &state);
+
+  map.set("a", Any{1});
+  map.set("b", Any{2});
+
+  REQUIRE_EQ(log.size(), 1u);
+  CHECK_EQ(log.front(), "a:add");
+  CHECK_EQ(map.to_json(), R"({"a":1,"b":2})");
+}
+
+struct AddingObserver {
+  MapRef* map = nullptr;
+  std::vector<std::string>* first = nullptr;
+  std::vector<std::string>* late = nullptr;
+  Connection* added = nullptr;
+};
+
+void add_late_observer(void* context, std::span<const MapChange> changes) {
+  AddingObserver& state = *static_cast<AddingObserver*>(context);
+  record(state.first, changes);
+  if (!state.added->connected()) {
+    *state.added = state.map->observe(record, state.late);
+  }
+}
+
+TEST_CASE("an observer added during dispatch hears only later transactions") {
+  Doc doc(46);
+  MapRef map = doc.map("root");
+  std::vector<std::string> first;
+  std::vector<std::string> second;
+  std::vector<std::string> late;
+  Connection added;
+  AddingObserver state{&map, &first, &late, &added};
+  Connection watcher = map.observe(add_late_observer, &state);
+  Connection other = map.observe(record, &second);
+
+  map.set("a", Any{1});
+  CHECK_EQ(joined(first), "a:add");
+  CHECK_EQ(joined(second), "a:add");
+  CHECK(late.empty());
+
+  map.set("b", Any{2});
+  CHECK_EQ(joined(first), "a:add/b:add");
+  CHECK_EQ(joined(second), "a:add/b:add");
+  CHECK_EQ(joined(late), "b:add");
+}
+
+struct SelfRemoving {
+  Connection* connection = nullptr;
+  std::vector<std::string>* log = nullptr;
+};
+
+void remove_self(void* context, std::span<const MapChange> changes) {
+  SelfRemoving& state = *static_cast<SelfRemoving*>(context);
+  record(state.log, changes);
+  state.connection->disconnect();
+}
+
+TEST_CASE("an observer that removes itself does not stop the ones after it") {
+  Doc doc(50);
+  MapRef map = doc.map("root");
+  std::vector<std::string> before;
+  std::vector<std::string> middle;
+  std::vector<std::string> after;
+  Connection middle_connection;
+  SelfRemoving state{&middle_connection, &middle};
+  map.observe(record, &before);
+  middle_connection = map.observe(remove_self, &state);
+  map.observe(record, &after);
+
+  map.set("a", Any{1});
+
+  CHECK_EQ(joined(before), "a:add");
+  CHECK_EQ(joined(middle), "a:add");
+  CHECK_EQ(joined(after), "a:add");
+}
+
+struct EchoObserver {
+  MapRef* map = nullptr;
+  bool done = false;
+};
+
+void echo_once(void* context, std::span<const MapChange>) {
+  EchoObserver& state = *static_cast<EchoObserver*>(context);
+  if (state.done) {
+    return;
+  }
+  state.done = true;
+  state.map->set("echo", Any{1});
+}
+
+TEST_CASE("a transaction opened by an observer runs after the current one") {
+  Doc doc(47);
+  MapRef map = doc.map("root");
+  std::vector<std::string> log;
+  EchoObserver echo{&map};
+  map.observe(record, &log);
+  map.observe(echo_once, &echo);
+
+  std::size_t updates = 0;
+  doc.on_update([](void* context, std::span<const byte>) {
+    ++*static_cast<std::size_t*>(context);
+  }, &updates);
+
+  map.set("a", Any{1});
+
+  CHECK_EQ(joined(log), "a:add/echo:add");
+  CHECK_EQ(map.to_json(), R"({"a":1,"echo":1})");
+  CHECK_EQ(updates, 2u);
+}
+
+TEST_CASE("an update listener may apply an update while being notified") {
+  Doc doc(49);
+  doc.on_update([](void* context, std::span<const byte> update) {
+    static_cast<Doc*>(context)->apply_update(update);
+  }, &doc);
+  MapRef map = doc.map("root");
+  map.set("a", Any{1});
+  CHECK_EQ(map.to_json(), R"({"a":1})");
+}
+

@@ -125,6 +125,14 @@ private:
     void* context = nullptr;
   };
 
+  // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
+  // transaction opened from an observer callback is queued here and cleaned up afterwards.
+  struct TransactionState {
+    StateVector before;
+    std::pmr::vector<KeyChange> changed_keys;
+    DeleteSet deletes;
+  };
+
   friend class Connection;
   friend class MapRef;
 
@@ -164,17 +172,31 @@ private:
   void local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
                  Content content);
   void local_erase(std::optional<ID> parent, std::string_view name, std::string_view key);
-  StateVector begin_local();
-  void finish_local(const StateVector& before);
+  void begin_local();
+  void finish_local();
+  void cancel_local();
+  void run_cleanup(TransactionState state);
+  DeleteSet& current_deletes();
+  std::pmr::vector<KeyChange>& current_keys();
+  bool observer_registered(std::uint64_t id) const;
   void note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key);
-  void fire_map_changes(const StateVector& before);
+  void dispatch_map_changes(const TransactionState& state);
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
   std::optional<Any> content_any(const Content& content) const;
   std::optional<Any> item_any(const Item& item) const;
   Any container_any(std::optional<ID> parent, std::string_view name) const;
+  // Frames for the iterative JSON renderer: a nested type would otherwise recurse per level.
+  struct JsonFrame {
+    const Container* box = nullptr;
+    std::vector<std::pair<std::string, ID>> entries;
+    std::size_t index = 0;
+  };
+  std::vector<std::pair<std::string, ID>> live_entries(const Container& box) const;
+  void open_json_frame(std::vector<JsonFrame>& stack, std::string& json, std::optional<ID> parent,
+                       std::string_view name) const;
   std::string container_json(std::optional<ID> parent, std::string_view name) const;
-  std::string item_json(const Item& item) const;
+  std::string scalar_json(const Item& item) const;
 
   std::uint64_t client_id_;
   bool gc_;
@@ -183,10 +205,10 @@ private:
   std::pmr::vector<Container> containers_;
   std::pmr::vector<DecodedUpdate> pending_;
   std::pmr::vector<PendingDelete> pending_deletes_;
-  // Delete ranges this transaction marked, the equivalent of Yjs transaction.deleteSet: cleanup
-  // collects garbage and merges structs only inside them.
-  DeleteSet applied_deletes_;
-  std::pmr::vector<KeyChange> changed_keys_;
+  // Open transactions, oldest first. A transaction opened from an observer callback is queued and
+  // cleaned up once the dispatch that opened it has finished, as Yjs's transaction cleanup queue.
+  std::pmr::vector<TransactionState> transactions_;
+  bool dispatching_ = false;
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;

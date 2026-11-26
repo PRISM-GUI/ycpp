@@ -86,8 +86,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       containers_(memory),
       pending_(memory),
       pending_deletes_(memory),
-      applied_deletes_(memory),
-      changed_keys_(memory),
+      transactions_(memory),
       map_observers_(memory),
       observers_(memory) {}
 
@@ -106,9 +105,28 @@ void Doc::remove_observer(std::uint64_t id) {
   }
 }
 
+bool Doc::observer_registered(std::uint64_t id) const {
+  const auto found = std::find_if(observers_.begin(), observers_.end(),
+                                  [id](const Observer& observer) { return observer.id == id; });
+  if (found != observers_.end()) {
+    return true;
+  }
+  const auto mapped = std::find_if(map_observers_.begin(), map_observers_.end(),
+                                   [id](const MapObserverEntry& observer) {
+                                     return observer.id == id;
+                                   });
+  return mapped != map_observers_.end();
+}
+
 void Doc::notify(std::span<const byte> update) {
-  for (const Observer& observer : observers_) {
-    if (observer.handler != nullptr) {
+  if (observers_.empty()) {
+    return;
+  }
+  // Dispatch over a snapshot: a handler may add or remove listeners, and the vector must not move
+  // under the loop. A listener removed before its turn is skipped, as Yjs's array copy does.
+  const std::pmr::vector<Observer> snapshot(observers_.begin(), observers_.end(), memory_);
+  for (const Observer& observer : snapshot) {
+    if (observer.handler != nullptr && observer_registered(observer.id)) {
       observer.handler(observer.context, update);
     }
   }
@@ -124,7 +142,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   if (!decoded) {
     return std::unexpected(decoded.error());
   }
-  StateVector before = begin_local();
+  begin_local();
   bool changed = false;
   bool queued = false;
   for (const StructStore::ClientStructs& block : decoded->store.clients) {
@@ -165,17 +183,11 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   if (apply_pending()) {
     changed = true;
   }
-  if (changed) {
-    // Map observers see the transaction before cleanup throws content away, as Yjs fires them.
-    fire_map_changes(before);
-    // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
-    if (gc_) {
-      collect_garbage(applied_deletes_);
-    }
-    merge_structs(applied_deletes_, before);
-    notify(update);
+  if (!changed) {
+    cancel_local();
+    return {};
   }
-  changed_keys_.clear();
+  finish_local();
   return {};
 }
 
@@ -320,14 +332,36 @@ std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
 
 std::string Doc::to_json(std::string_view root) const { return container_json(std::nullopt, root); }
 
-StateVector Doc::begin_local() {
-  applied_deletes_ = DeleteSet(memory_);
-  changed_keys_.clear();
+void Doc::begin_local() {
   StateVector before(memory_);
   for (const StructStore::ClientStructs& block : store_.clients) {
     before.set(block.client, store_.state_of(block.client));
   }
-  return before;
+  transactions_.push_back(
+      TransactionState{std::move(before), std::pmr::vector<KeyChange>(memory_), DeleteSet(memory_)});
+}
+
+DeleteSet& Doc::current_deletes() { return transactions_.back().deletes; }
+
+std::pmr::vector<Doc::KeyChange>& Doc::current_keys() { return transactions_.back().changed_keys; }
+
+void Doc::cancel_local() {
+  if (!transactions_.empty()) {
+    transactions_.pop_back();
+  }
+}
+
+// Cleanup runs oldest first, and a transaction opened while this one dispatches waits its turn, so
+// an observer that edits the document sees its own changes as the next transaction.
+void Doc::finish_local() {
+  if (dispatching_) {
+    return;
+  }
+  while (!transactions_.empty()) {
+    TransactionState state = std::move(transactions_.front());
+    transactions_.erase(transactions_.begin());
+    run_cleanup(std::move(state));
+  }
 }
 
 namespace {
@@ -347,26 +381,30 @@ ID last_id(const Item& item) {
 
 }
 
-void Doc::finish_local(const StateVector& before) {
-  const bool changed = state_advanced(store_, before) || applied_deletes_.client_count() != 0;
+void Doc::run_cleanup(TransactionState state) {
+  const bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
+                       !state.changed_keys.empty();
   if (!changed) {
-    changed_keys_.clear();
     return;
   }
-  fire_map_changes(before);
-  if (gc_) {
-    collect_garbage(applied_deletes_);
-  }
-  merge_structs(applied_deletes_, before);
   Encoder encoder(memory_);
-  write_state_as_update(encoder, store_, delete_set_from_store(store_, memory_), before);
-  changed_keys_.clear();
-  notify(encoder.bytes());
+  write_state_as_update(encoder, store_, delete_set_from_store(store_, memory_), state.before);
+  const std::vector<byte> update(encoder.bytes().begin(), encoder.bytes().end());
+  dispatching_ = true;
+  // Map observers see the transaction before cleanup throws content away, as Yjs fires them.
+  dispatch_map_changes(state);
+  // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
+  if (gc_) {
+    collect_garbage(state.deletes);
+  }
+  merge_structs(state.deletes, state.before);
+  notify(update);
+  dispatching_ = false;
 }
 
 void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
                     Content content) {
-  const StateVector before = begin_local();
+  begin_local();
   Container& box = parent.has_value() ? container_item(*parent) : container_root(name);
   std::optional<ID> origin;
   for (const auto& entry : box.keys) {
@@ -386,11 +424,11 @@ void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string
   item.parent_sub = std::pmr::string(key, memory_);
   item.content = std::move(content);
   integrate(std::move(item));
-  finish_local(before);
+  finish_local();
 }
 
 void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::string_view key) {
-  const StateVector before = begin_local();
+  begin_local();
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
   if (box != nullptr) {
     for (const auto& entry : box->keys) {
@@ -402,12 +440,12 @@ void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::stri
       }
     }
   }
-  finish_local(before);
+  finish_local();
 }
 
 void Doc::note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key) {
-  changed_keys_.push_back(KeyChange{parent, std::pmr::string(name, memory_),
-                                    std::pmr::string(key, memory_)});
+  current_keys().push_back(KeyChange{parent, std::pmr::string(name, memory_),
+                                     std::pmr::string(key, memory_)});
 }
 
 std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view name,
@@ -419,9 +457,15 @@ std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view n
 
 // YEvent.keys: an item added by this transaction counts as an update when the value it replaced was
 // deleted by the same transaction, and an add when nothing was replaced.
-void Doc::fire_map_changes(const StateVector& before) {
-  for (const MapObserverEntry& observer : map_observers_) {
-    if (observer.handler == nullptr) {
+void Doc::dispatch_map_changes(const TransactionState& state) {
+  if (map_observers_.empty()) {
+    return;
+  }
+  // Same snapshot rule as notify: an observer may observe or unobserve during its own callback.
+  const std::pmr::vector<MapObserverEntry> snapshot(map_observers_.begin(), map_observers_.end(),
+                                                    memory_);
+  for (const MapObserverEntry& observer : snapshot) {
+    if (observer.handler == nullptr || !observer_registered(observer.id)) {
       continue;
     }
     const Container* box = observer.parent.has_value() ? find_container(observer.parent, {})
@@ -433,7 +477,7 @@ void Doc::fire_map_changes(const StateVector& before) {
     // keys and many observers would want the changed set built once.
     std::pmr::vector<MapChange> changes(memory_);
     for (const auto& entry : box->keys) {
-      if (!std::any_of(changed_keys_.begin(), changed_keys_.end(), [&](const KeyChange& change) {
+      if (!std::any_of(state.changed_keys.begin(), state.changed_keys.end(), [&](const KeyChange& change) {
             return change.parent == observer.parent &&
                    (observer.parent.has_value() || change.name == observer.name) &&
                    change.key == entry.first;
@@ -444,15 +488,15 @@ void Doc::fire_map_changes(const StateVector& before) {
       if (item == nullptr) {
         continue;
       }
-      const bool added = item->id.clock >= before.get(item->id.client);
-      const bool deleted_now = applied_deletes_.contains(item->id);
+      const bool added = item->id.clock >= state.before.get(item->id.client);
+      const bool deleted_now = state.deletes.contains(item->id);
       MapChange change{std::pmr::string(entry.first, memory_), MapAction::added, std::nullopt};
       if (added) {
         const Item* previous = item->left.has_value() ? store_.item_at(*item->left) : nullptr;
-        while (previous != nullptr && previous->id.clock >= before.get(previous->id.client)) {
+        while (previous != nullptr && previous->id.clock >= state.before.get(previous->id.client)) {
           previous = previous->left.has_value() ? store_.item_at(*previous->left) : nullptr;
         }
-        const bool replaced = previous != nullptr && applied_deletes_.contains(previous->id);
+        const bool replaced = previous != nullptr && state.deletes.contains(previous->id);
         if (deleted_now) {
           if (!replaced) {
             continue;
@@ -539,7 +583,7 @@ Any Doc::container_any(std::optional<ID> parent, std::string_view name) const {
   return Any{std::move(entries)};
 }
 
-std::string Doc::item_json(const Item& item) const {
+std::string Doc::scalar_json(const Item& item) const {
   switch (content_kind(item.content)) {
     case ContentKind::any: {
       const auto& values = std::get<ContentAny>(item.content).values;
@@ -553,13 +597,12 @@ std::string Doc::item_json(const Item& item) const {
     }
     case ContentKind::embed:
       return ycpp::to_json(std::get<ContentEmbed>(item.content).embed);
-    case ContentKind::type:
-      return container_json(item.id, {});
     case ContentKind::binary: {
       // JSON.stringify of a Uint8Array is an object keyed by index, which is what to_json does.
       const auto& bytes = std::get<ContentBinary>(item.content).bytes;
       return ycpp::to_json(Any{Binary{std::pmr::vector<byte>(bytes.begin(), bytes.end())}});
     }
+    case ContentKind::type:
     case ContentKind::deleted:
     case ContentKind::format:
     case ContentKind::doc:
@@ -568,31 +611,63 @@ std::string Doc::item_json(const Item& item) const {
   return "null";
 }
 
-std::string Doc::container_json(std::optional<ID> parent, std::string_view name) const {
-  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
-  if (box == nullptr) {
-    return "{}";
-  }
-  std::vector<std::pair<std::string, std::string>> entries;
-  for (const auto& entry : box->keys) {
+std::vector<std::pair<std::string, ID>> Doc::live_entries(const Container& box) const {
+  std::vector<std::pair<std::string, ID>> entries;
+  for (const auto& entry : box.keys) {
     const Item* item = store_.item_at(entry.second);
     if (item == nullptr || item->deleted) {
       continue;
     }
-    entries.emplace_back(std::string(entry.first), item_json(*item));
+    entries.emplace_back(std::string(entry.first), entry.second);
   }
   std::sort(entries.begin(), entries.end(),
             [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
-  std::string json = "{";
-  for (std::size_t index = 0; index < entries.size(); ++index) {
-    if (index != 0) {
+  return entries;
+}
+
+// Opens one object: "{}" when it holds nothing live, otherwise '{' and a frame on the stack.
+void Doc::open_json_frame(std::vector<JsonFrame>& stack, std::string& json,
+                          std::optional<ID> parent, std::string_view name) const {
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  JsonFrame frame;
+  if (box != nullptr) {
+    frame.box = box;
+    frame.entries = live_entries(*box);
+  }
+  if (frame.entries.empty()) {
+    json += "{}";
+    return;
+  }
+  json += '{';
+  stack.push_back(std::move(frame));
+}
+
+// An explicit stack instead of a call per nested type: a document may nest as deep as a peer
+// writes it, and recursion would run out of stack long before the wire does.
+std::string Doc::container_json(std::optional<ID> parent, std::string_view name) const {
+  std::string json;
+  std::vector<JsonFrame> stack;
+  open_json_frame(stack, json, parent, name);
+  while (!stack.empty()) {
+    JsonFrame& frame = stack.back();
+    if (frame.index == frame.entries.size()) {
+      json += '}';
+      stack.pop_back();
+      continue;
+    }
+    if (frame.index != 0) {
       json += ',';
     }
-    json += to_json_string(entries[index].first);
+    const std::pair<std::string, ID>& entry = frame.entries[frame.index++];
+    json += to_json_string(entry.first);
     json += ':';
-    json += entries[index].second;
+    const Item* item = store_.item_at(entry.second);
+    if (item != nullptr && content_kind(item->content) == ContentKind::type) {
+      open_json_frame(stack, json, item->id, {});
+      continue;
+    }
+    json += item != nullptr ? scalar_json(*item) : "null";
   }
-  json += '}';
   return json;
 }
 

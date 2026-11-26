@@ -339,8 +339,10 @@ TEST_CASE("a state vector past the client state encodes no structs") {
   }
 }
 
-TEST_CASE("deleting a deeply nested map does not recurse") {
-  constexpr std::uint32_t depth = 10000;
+namespace {
+
+// `depth` maps nested one inside the next under the key "m", the top one under the root map.
+std::vector<byte> deep_map_update(std::uint32_t depth) {
   Encoder encoder;
   encoder.write_var_uint(1);
   encoder.write_var_uint(depth);
@@ -360,9 +362,15 @@ TEST_CASE("deleting a deeply nested map does not recurse") {
     encoder.write_var_uint(map_ref);
   }
   encoder.write_var_uint(0);
+  return {encoder.bytes().begin(), encoder.bytes().end()};
+}
 
+}
+
+TEST_CASE("deleting a deeply nested map does not recurse") {
+  constexpr std::uint32_t depth = 10000;
   Doc doc(1);
-  REQUIRE(doc.apply_update(encoder.bytes()).has_value());
+  REQUIRE(doc.apply_update(deep_map_update(depth)).has_value());
   MapRef top = doc.map("root");
   REQUIRE(top.contains("m"));
 
@@ -371,5 +379,62 @@ TEST_CASE("deleting a deeply nested map does not recurse") {
   CHECK_EQ(top.size(), 0u);
   // The 9999 nested maps are one merged GC run, so a deep document still encodes small.
   CHECK(doc.encode_state_as_update().size() < 64);
+}
+
+TEST_CASE("rendering a deeply nested map does not recurse") {
+  constexpr std::uint32_t depth = 10000;
+  Doc doc(1);
+  REQUIRE(doc.apply_update(deep_map_update(depth)).has_value());
+
+  const std::string json = doc.to_json("root");
+  // Every level is {"m": ...} and the innermost map has no keys.
+  CHECK_EQ(json.size(), 6u * depth + 2u);
+  CHECK_EQ(json.compare(0, 5, "{\"m\":"), 0);
+  CHECK_EQ(std::count(json.begin(), json.end(), '{'), std::count(json.begin(), json.end(), '}'));
+}
+
+namespace {
+
+struct LateUpdateListener {
+  Doc* doc = nullptr;
+  std::vector<std::size_t>* watcher_log = nullptr;
+  std::vector<std::size_t>* added_log = nullptr;
+  Connection* watcher = nullptr;
+  Connection* added = nullptr;
+};
+
+void count_bytes(void* context, std::span<const byte> update) {
+  static_cast<std::vector<std::size_t>*>(context)->push_back(update.size());
+}
+
+void watch_once(void* context, std::span<const byte> update) {
+  LateUpdateListener& state = *static_cast<LateUpdateListener*>(context);
+  state.watcher_log->push_back(update.size());
+  state.watcher->disconnect();
+  if (!state.added->connected()) {
+    *state.added = state.doc->on_update(count_bytes, state.added_log);
+  }
+}
+
+}
+
+TEST_CASE("update listeners survive being added and removed from a handler") {
+  Doc doc(48);
+  std::vector<std::size_t> first;
+  std::vector<std::size_t> second;
+  Connection added;
+  Connection watcher;
+  LateUpdateListener state{&doc, &first, &second, &watcher, &added};
+  watcher = doc.on_update(watch_once, &state);
+  MapRef map = doc.map("root");
+
+  map.set("a", Any{1});
+  CHECK_EQ(first.size(), 1u);
+  CHECK(second.empty());
+
+  map.set("b", Any{2});
+  REQUIRE_EQ(first.size(), 1u);
+  REQUIRE_EQ(second.size(), 1u);
+  CHECK(second.front() > 0u);
 }
 

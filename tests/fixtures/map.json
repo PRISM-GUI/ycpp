@@ -9,5 +9,6 @@
 {"name":"binary_value","json":"7b226279746573223a7b2230223a312c2231223a322c2232223a3235357d7d","state":"01015900230104726f6f74056279746573030102ff00","state_vector":"015901"}
 {"name":"nested_replace","json":"7b226d223a22666c6174227d","state":"01035b00210104726f6f74016d010001a85b00017704666c6174015b010002","state_vector":"015b03","events":"m:add/m:update:{}"}
 {"name":"nested_delete","json":"7b7d","state":"01025c00210104726f6f74016d010001015c010002","state_vector":"015c02","events":"m:add/m:delete:{}"}
+{"name":"deep_small","json":"7b226d223a7b226d223a7b226d223a317d7d7d","state":"01035d00270104726f6f74016d0127005d00016d0128005d01016d017d0100","state_vector":"015d03","events":"m:add"}
   ]
 }

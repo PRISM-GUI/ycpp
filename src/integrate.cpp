@@ -454,7 +454,7 @@ bool Doc::delete_span(ID id, std::uint32_t len,
     }
     if (Item* item = std::get_if<Item>(&store_.at(*ref)); item != nullptr && !item->deleted) {
       item->deleted = true;
-      applied_deletes_.add(id.client, clock, covered);
+      current_deletes().add(id.client, clock, covered);
       changed = true;
       if (item->parent_sub.has_value()) {
         if (const auto* root_key = std::get_if<ParentKey>(&item->parent)) {

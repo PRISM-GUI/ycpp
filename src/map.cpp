@@ -99,7 +99,7 @@ void MapRef::clear() {
   if (doc_ == nullptr) {
     return;
   }
-  const StateVector before = doc_->begin_local();
+  doc_->begin_local();
   const Doc::Container* box =
       parent_.has_value() ? doc_->find_container(parent_, {}) : doc_->find_root(name_);
   if (box != nullptr) {
@@ -110,7 +110,7 @@ void MapRef::clear() {
       }
     }
   }
-  doc_->finish_local(before);
+  doc_->finish_local();
 }
 
 MapRef MapRef::map(std::string_view key) {
