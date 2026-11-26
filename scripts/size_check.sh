@@ -10,7 +10,7 @@ set -eu
 limit_kb=${1:-100}
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(mktemp -d)
-trap 'rm -rf "$build"' EXIT
+trap '[ -n "${KEEP:-}" ] && echo "kept $build" || rm -rf "$build"' EXIT
 
 cxx=${CXX:-arm-none-eabi-g++}
 size=${SIZE:-arm-none-eabi-size}
@@ -30,9 +30,12 @@ cat > "$build/main.cpp" <<'EOF'
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
 
-extern "C" void board_sink(const unsigned char*, unsigned long);
+// A sink the optimizer cannot see through, so the encoded bytes and the JSON are really produced.
+extern "C" [[gnu::noinline]] void board_sink(const unsigned char* data, unsigned long size) {
+  asm volatile("" : : "r"(data), "r"(size) : "memory");
+}
 
-int run() {
+extern "C" int run() {
   ycpp::Doc doc(1, true);
   ycpp::MapRef map = doc.map("root");
   map.set("a", ycpp::Any{std::int64_t{1}});
@@ -47,7 +50,7 @@ int run() {
 EOF
 
 flags="-std=c++23 -Os -mcpu=cortex-m7 -mthumb -fno-exceptions -fno-rtti -fno-threadsafe-statics \
-  -ffunction-sections -fdata-sections -I$root/include -DYCPP_MAX_ANY_DEPTH=8"
+  -ffunction-sections -fdata-sections -Wno-psabi -I$root/include -DYCPP_MAX_ANY_DEPTH=8"
 
 # shellcheck disable=SC2086
 "$cxx" $flags -c "$build/main.cpp" -o "$build/main.o"
@@ -60,10 +63,21 @@ for source in "$root"/src/*.cpp; do
 done
 
 # shellcheck disable=SC2086
-"$cxx" $flags -nostartfiles -Wl,--gc-sections "$build/main.o" $objects -o "$build/size_check.elf"
+# run() is the entry point, so --gc-sections keeps exactly what it reaches; nosys.specs stubs the syscalls.
+"$cxx" $flags --specs=nosys.specs -nostartfiles -Wl,--gc-sections -Wl,-e,run -Wl,-Map,"$build/size_check.map" \
+  "$build/main.o" $objects -o "$build/size_check.elf"
 "$size" "$build/size_check.elf"
 
 text=$("$size" "$build/size_check.elf" | awk 'NR == 2 { print $1 }')
+# ycpp's own share: the .text and .rodata input sections the linker kept from ycpp's objects.
+own=$(awk -v dir="$build/" '
+  /^Linker script and memory map/ { kept = 1; next }
+  !kept { next }
+  /^ \.(text|rodata)/ { if (NF >= 4 && index($4, dir) == 1) { sum += strtonum($3) } else { pending = 1 } next }
+  pending && NF >= 3 && $1 ~ /^0x/ { if (index($3, dir) == 1) sum += strtonum($2); pending = 0; next }
+  { pending = 0 }
+  END { print sum + 0 }' "$build/size_check.map")
+echo "size_check: ycpp objects ${own} bytes of text+rodata (the rest is libstdc++ and newlib)"
 limit=$((limit_kb * 1024))
 echo "size_check: text ${text} bytes, limit ${limit} bytes (${limit_kb} KB)"
 if [ "$text" -gt "$limit" ]; then
