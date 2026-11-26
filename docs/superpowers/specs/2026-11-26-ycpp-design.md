@@ -134,6 +134,20 @@ Each phase ships and is checked against Yjs.
 4. Xml types, subdocuments, the v2 encoding, snapshots and the undo manager.
 5. The sync and awareness protocol helpers, which PRISM's `SyncSession` moves onto.
 
+## UTF-8 speed (phase 3, Text)
+
+Decided with the user on 2026-11-26: memory layout and fewer allocations come first, on every
+target. For UTF-8 validation and UTF-16 counting:
+
+1. An ASCII fast path that tests 8 bytes at a time in a `uint64_t` against `0x8080808080808080`. It
+   needs no ISA or dependency and works on Cortex-M too. Most keys and text are ASCII.
+2. Only if text benchmarks still show validation as hot: xsimd with a fixed ISA chosen at build
+   time, no per-call dynamic dispatch. Inputs are mostly short, so a per-call dispatch would cost
+   more than it saves.
+   - A Meson option `simd` (`none` / `sse4.2` / `avx2` / `native`).
+   - Python wheels: SSE4.2 (x86-64-v2) as the baseline, since pip cannot pick a wheel by CPU
+     level. An AVX2 path would need a check of the CPU, once per process.
+
 ## Left to the builder
 
 - Internal file layout, and the names of internal helpers.
