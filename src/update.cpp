@@ -127,7 +127,8 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!json) {
         return std::unexpected(json.error());
       }
-      return Content{ContentFormat{std::move(*key), std::move(*json)}};
+      return Content{Boxed<ContentFormat>(ContentFormat{std::move(*key), std::move(*json)},
+                                          decoder.memory())};
     }
     case 7: {
       const auto type_ref = read_u32(decoder);
@@ -168,7 +169,8 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!options) {
         return std::unexpected(options.error());
       }
-      return Content{ContentDoc{std::move(*guid), std::move(*options)}};
+      return Content{Boxed<ContentDoc>(ContentDoc{std::move(*guid), std::move(*options)},
+                                       decoder.memory())};
     }
     default:
       return std::unexpected(Error::malformed);
@@ -315,9 +317,9 @@ struct ContentWriter {
 
   void operator()(const ContentEmbed& value) const { encoder.write_var_string(to_json(value.embed)); }
 
-  void operator()(const ContentFormat& value) const {
-    encoder.write_var_string(value.key);
-    encoder.write_var_string(to_json(value.value));
+  void operator()(const Boxed<ContentFormat>& value) const {
+    encoder.write_var_string((*value).key);
+    encoder.write_var_string(to_json((*value).value));
   }
 
   void operator()(const ContentType& value) const {
@@ -334,9 +336,9 @@ struct ContentWriter {
     }
   }
 
-  void operator()(const ContentDoc& value) const {
-    encoder.write_var_string(value.guid);
-    encoder.write_any(value.options);
+  void operator()(const Boxed<ContentDoc>& value) const {
+    encoder.write_var_string((*value).guid);
+    encoder.write_any((*value).options);
   }
 };
 
@@ -393,11 +395,14 @@ void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 
 
 }
 
-std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
-                                                  std::pmr::memory_resource* memory) {
-  Decoder decoder(data, memory);
-  DecodedUpdate update{StructStore(memory), DeleteSet(memory), KeyPool(memory)};
+namespace {
 
+// One read of the whole update. With a sink every struct is handed over as it is read, straight
+// from the decoder, so the caller never holds a store-sized copy of it.
+std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
+                                            std::pmr::memory_resource* memory, KeyPool& keys,
+                                            StructSink sink, void* context) {
+  Decoder decoder(data, memory);
   const auto client_count = decoder.read_var_uint();
   if (!client_count) {
     return std::unexpected(client_count.error());
@@ -418,15 +423,12 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
     if (*clock > max_clock) {
       return std::unexpected(Error::malformed);
     }
-
-    StructStore::ClientStructs entry{*client, std::pmr::vector<Struct>(memory)};
     for (std::uint64_t struct_index = 0; struct_index < *struct_count; ++struct_index) {
-      auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock), update.keys);
+      auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock), keys);
       if (!value) {
         return std::unexpected(value.error());
       }
-      entry.structs.push_back(std::move(*value));
-      const std::uint32_t length = struct_length(entry.structs.back());
+      const std::uint32_t length = struct_length(*value);
       if (length == 0) {
         // A struct that owns no clock never advances the state, so an update full of them would
         // never converge; Yjs never writes one.
@@ -437,19 +439,52 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
         return std::unexpected(Error::malformed);
       }
       *clock = end;
-    }
-    if (!entry.structs.empty()) {
-      update.store.clients.push_back(std::move(entry));
+      if (sink != nullptr) {
+        sink(context, *value, struct_index == 0);
+      }
     }
   }
-  keep_last_client_block(update.store);
-
   auto deletes = DeleteSet::decode(decoder);
   if (!deletes) {
     return std::unexpected(deletes.error());
   }
+  return std::move(*deletes);
+}
+
+// Consecutive structs of one client arrive together; the blocks are sorted once at the end.
+void collect_struct(void* context, Struct& value, bool first_of_block) {
+  StructStore& store = *static_cast<StructStore*>(context);
+  if (first_of_block) {
+    store.clients.push_back(StructStore::ClientStructs{
+        struct_client(value), StructArray(store.clients.get_allocator().resource())});
+  }
+  store.clients.back().structs.push_back(std::move(value));
+}
+
+}
+
+std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
+                                                  std::pmr::memory_resource* memory) {
+  DecodedUpdate update{StructStore(memory), DeleteSet(memory), KeyPool(memory)};
+  auto deletes = read_update(data, memory, update.keys, collect_struct, &update.store);
+  if (!deletes) {
+    return std::unexpected(deletes.error());
+  }
   update.deletes = std::move(*deletes);
+  keep_last_client_block(update.store);
   return update;
+}
+
+std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
+                                              std::pmr::memory_resource* memory, StructSink sink,
+                                              void* context) {
+  KeyPool keys(memory);
+  auto checked = read_update(data, memory, keys, nullptr, nullptr);
+  if (!checked) {
+    return std::unexpected(checked.error());
+  }
+  // The second read interns the same key strings, so the pool is filled once.
+  return read_update(data, memory, keys, sink, context);
 }
 
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,

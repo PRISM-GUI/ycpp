@@ -12,10 +12,6 @@ bool same_client(const StructStore::ClientStructs& entry, std::uint64_t client) 
   return entry.client < client;
 }
 
-bool same_clock(const Struct& entry, std::uint32_t clock) {
-  return struct_clock(entry) < clock;
-}
-
 }
 
 std::uint32_t struct_length(const Struct& value) {
@@ -87,18 +83,26 @@ std::optional<ItemRef> StructStore::locate(ID id) const {
   if (entry == nullptr || entry->structs.empty()) {
     return std::nullopt;
   }
-  const auto after =
-      std::upper_bound(entry->structs.begin(), entry->structs.end(), id.clock,
-                       [](std::uint32_t clock, const Struct& value) { return clock < struct_clock(value); });
-  if (after == entry->structs.begin()) {
+  // The first struct starting after id.clock, then the one before it.
+  std::size_t low = 0;
+  std::size_t high = entry->structs.size();
+  while (low < high) {
+    const std::size_t middle = low + (high - low) / 2;
+    if (struct_clock(entry->structs[middle]) <= id.clock) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  if (low == 0) {
     return std::nullopt;
   }
-  const auto match = after - 1;
-  if (id.clock >= struct_clock(*match) + struct_length(*match)) {
+  const std::size_t match = low - 1;
+  if (id.clock >= struct_clock(entry->structs[match]) + struct_length(entry->structs[match])) {
     return std::nullopt;
   }
   return ItemRef{static_cast<std::uint32_t>(entry - clients.data()),
-                 static_cast<std::uint32_t>(match - entry->structs.begin())};
+                 static_cast<std::uint32_t>(match)};
 }
 
 ItemRef StructStore::insert(Struct value) {
@@ -106,14 +110,28 @@ ItemRef StructStore::insert(Struct value) {
   const std::uint32_t clock = struct_clock(value);
   auto position = std::lower_bound(clients.begin(), clients.end(), client, same_client);
   if (position == clients.end() || position->client != client) {
-    position = clients.insert(
-        position, ClientStructs{client, std::pmr::vector<Struct>(clients.get_allocator().resource())});
+    position = clients.insert(position,
+                              ClientStructs{client, StructArray(clients.get_allocator().resource())});
   }
-  std::pmr::vector<Struct>& structs = position->structs;
-  const auto where = std::lower_bound(structs.begin(), structs.end(), clock, same_clock);
-  const std::uint32_t struct_index = static_cast<std::uint32_t>(where - structs.begin());
+  StructArray& structs = position->structs;
+  // A decoded block arrives in clock order, so appending is the common case; a split or a late
+  // struct searches.
+  std::size_t where = structs.size();
+  if (where > 0 && struct_clock(structs[where - 1]) > clock) {
+    std::size_t low = 0;
+    while (low < where) {
+      const std::size_t middle = low + (where - low) / 2;
+      if (struct_clock(structs[middle]) <= clock) {
+        low = middle + 1;
+      } else {
+        where = middle;
+      }
+    }
+    where = low;
+  }
   structs.insert(where, std::move(value));
-  return ItemRef{static_cast<std::uint32_t>(position - clients.begin()), struct_index};
+  return ItemRef{static_cast<std::uint32_t>(position - clients.begin()),
+                 static_cast<std::uint32_t>(where)};
 }
 
 const Struct& StructStore::at(ItemRef ref) const {

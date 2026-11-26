@@ -320,6 +320,7 @@ std::optional<ID> Doc::clean_end(ID id) {
 
 void Doc::integrate_gc(Item item) {
   store_.insert(Gc{item.id, content_length(item.content)});
+  invalidate_deletes();
 }
 
 // An item read off the wire points at its update's key pool, which dies with the update; a stored
@@ -330,6 +331,12 @@ void Doc::adopt_keys(Item& item) {
   }
   if (item.parent_sub.has_value()) {
     item.parent_sub = keys_.intern(*item.parent_sub);
+  }
+}
+
+void Doc::adopt_keys(Struct& value) {
+  if (Item* item = std::get_if<Item>(&value)) {
+    adopt_keys(*item);
   }
 }
 
@@ -560,6 +567,7 @@ bool Doc::delete_span(ID id, std::uint32_t len,
 }
 
 bool Doc::delete_range(ID id, std::uint32_t len) {
+  invalidate_deletes();
   std::pmr::vector<std::pair<ID, std::uint32_t>> pending(memory_);
   bool changed = delete_span(id, len, pending);
   while (!pending.empty()) {
@@ -588,6 +596,7 @@ void Doc::gc_item(ID id, bool parent_gc) {
   } else {
     item->content = Content{ContentDeleted{length}};
   }
+  invalidate_deletes();
 }
 
 // A deleted type takes its whole subtree with it, so the walk is a worklist rather than recursion:
@@ -719,9 +728,7 @@ std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t
   }
   const std::size_t merged = position - index;
   if (merged != 0) {
-    const auto from = block.structs.begin() + static_cast<std::ptrdiff_t>(position + 1 - merged);
-    const auto to = block.structs.begin() + static_cast<std::ptrdiff_t>(position + 1);
-    block.structs.erase(from, to);
+    block.structs.erase(position + 1 - merged, position + 1);
   }
   return merged;
 }

@@ -154,8 +154,11 @@ private:
   std::optional<ID> clean_end(ID id);
   void integrate(Item item);
   void adopt_keys(Item& item);
+  void adopt_keys(Struct& value);
   void integrate_gc(Item item);
   bool delete_range(ID id, std::uint32_t len);
+  const DeleteSet& deletes() const;
+  void invalidate_deletes() const;
   bool delete_span(ID id, std::uint32_t len,
                    std::pmr::vector<std::pair<ID, std::uint32_t>>& pending);
   void collect_children(ID parent, std::pmr::vector<ID>& ids);
@@ -164,15 +167,15 @@ private:
   void collect_garbage(const DeleteSet& deletes);
   void gc_item(ID id, bool parent_gc);
   void gc_children(ID parent);
-    void merge_structs(const TransactionState& state);
-    void merge_delete_ranges(const DeleteSet& deletes);
-    void merge_state_ranges(const StateVector& before);
-    void merge_touched(const std::pmr::vector<ID>& touched);
+  void merge_structs(const TransactionState& state);
+  void merge_delete_ranges(const DeleteSet& deletes);
+  void merge_state_ranges(const StateVector& before);
+  void merge_touched(const std::pmr::vector<ID>& touched);
   void note_touched(ID id);
   std::size_t merge_with_lefts(StructStore::ClientStructs& block, std::size_t position);
   bool merge_pair(Struct& left, Struct& right);
   bool merge_content(Content& left, const Content& right);
-  Take take_struct(const Struct& value);
+  Take take_struct(Struct& value);
   bool apply_pending();
   bool apply_pending_structs();
   bool apply_pending_deletes();
@@ -197,12 +200,18 @@ private:
   std::optional<Any> item_any(const Item& item, std::uint32_t depth = 0) const;
   Any container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
   // Frames for the iterative JSON renderer: a nested type would otherwise recurse per level.
+  // A key view, not a copy: rendering a 10k-key map must not allocate a string per key.
+  struct JsonEntry {
+    std::string_view key;
+    ID id;
+  };
+
   struct JsonFrame {
     const Container* box = nullptr;
-    std::vector<std::pair<std::string, ID>> entries;
+    std::vector<JsonEntry> entries;
     std::size_t index = 0;
   };
-  std::vector<std::pair<std::string, ID>> live_entries(const Container& box) const;
+  std::vector<JsonEntry> live_entries(const Container& box) const;
   void open_json_frame(std::vector<JsonFrame>& stack, std::string& json, std::optional<ID> parent,
                        std::string_view name) const;
   std::string container_json(std::optional<ID> parent, std::string_view name) const;
@@ -218,7 +227,11 @@ private:
   // Which container holds a root name or a type item's children: reaching a nested type by id is a
   // probe, not a scan over every type in the document.
   IndexTable container_table_;
-  std::pmr::vector<DecodedUpdate> pending_;
+  std::pmr::vector<Struct> pending_structs_;
+  // A full state's delete set is a function of the store, and a sync stream asks for one encoding
+  // per update: derive it once and rebuild only when a range of clocks changes its deletedness.
+  mutable DeleteSet deletes_cache_;
+  mutable bool deletes_valid_ = false;
   std::pmr::vector<PendingDelete> pending_deletes_;
   // Open transactions, oldest first. A transaction opened from an observer callback is queued and
   // cleaned up once the dispatch that opened it has finished, as Yjs's transaction cleanup queue.

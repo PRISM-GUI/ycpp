@@ -71,6 +71,17 @@ DeleteSet delete_set_from_store(const StructStore& store, std::pmr::memory_resou
 
 }
 
+// The delete set of the whole store, derived at most once per change to the deleted clocks.
+const DeleteSet& Doc::deletes() const {
+  if (!deletes_valid_) {
+    deletes_cache_ = delete_set_from_store(store_, memory_);
+    deletes_valid_ = true;
+  }
+  return deletes_cache_;
+}
+
+void Doc::invalidate_deletes() const { deletes_valid_ = false; }
+
 void Connection::disconnect() {
   if (doc_ != nullptr) {
     doc_->remove_observer(id_);
@@ -86,7 +97,8 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       containers_(memory),
       keys_(memory),
       container_table_(memory),
-      pending_(memory),
+      pending_structs_(memory),
+      deletes_cache_(memory),
       pending_deletes_(memory),
       transactions_(memory),
       map_observers_(memory),
@@ -139,29 +151,45 @@ Connection Doc::on_update(UpdateHandler handler, void* context) {
   return Connection{this, last_observer_};
 }
 
-std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
-  auto decoded = decode_update(update, memory_);
-  if (!decoded) {
-    return std::unexpected(decoded.error());
-  }
-  begin_local();
+namespace {
+
+// What the streaming apply accumulates: the document, and whether any struct landed.
+struct StreamedApply {
+  Doc* doc;
   bool changed = false;
-  bool queued = false;
-  for (const StructStore::ClientStructs& block : decoded->store.clients) {
-    for (const Struct& value : block.structs) {
-      switch (take_struct(value)) {
-        case Take::integrated:
-          changed = true;
-          break;
-        case Take::known:
-          break;
-        case Take::pending:
-          queued = true;
-          break;
-      }
-    }
+};
+
+}
+
+std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
+  begin_local();
+  StreamedApply streamed{this, false};
+  auto deletes = stream_update(
+      update, memory_,
+      // The structs are integrated as they are read: a full state never sits in a second store.
+      +[](void* raw, Struct& value, bool) {
+        auto* state = static_cast<StreamedApply*>(raw);
+        switch (state->doc->take_struct(value)) {
+          case Take::integrated:
+            state->changed = true;
+            break;
+          case Take::known:
+            break;
+          case Take::pending:
+            // The struct still points into the update's key pool, which dies with it.
+            state->doc->adopt_keys(value);
+            state->doc->pending_structs_.push_back(std::move(value));
+            break;
+        }
+      },
+      &streamed);
+  if (!deletes) {
+    // stream_update validated the bytes before handing over any struct, so nothing was applied.
+    cancel_local();
+    return std::unexpected(deletes.error());
   }
-  for (const DeleteClient& entry : decoded->deletes.clients()) {
+  bool changed = streamed.changed;
+  for (const DeleteClient& entry : deletes->clients()) {
     const std::uint32_t state = store_.state_of(entry.client);
     for (const DeleteRange& range : entry.ranges) {
       const std::uint64_t end = std::uint64_t{range.clock} + range.len;
@@ -179,9 +207,6 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
       }
     }
   }
-  if (queued) {
-    pending_.push_back(std::move(*decoded));
-  }
   if (apply_pending()) {
     changed = true;
   }
@@ -193,7 +218,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   return {};
 }
 
-Doc::Take Doc::take_struct(const Struct& value) {
+Doc::Take Doc::take_struct(Struct& value) {
   const ID id = struct_id(value);
   const std::uint32_t length = struct_length(value);
   const std::uint32_t state = store_.state_of(id.client);
@@ -205,16 +230,17 @@ Doc::Take Doc::take_struct(const Struct& value) {
     return Take::pending;
   }
   const auto offset = static_cast<std::uint32_t>(state - id.clock);
-  const auto* item = std::get_if<Item>(&value);
+  auto* item = std::get_if<Item>(&value);
   if (offset == 0) {
     if (item == nullptr) {
-      store_.insert(value);
+      store_.insert(std::move(value));
+      invalidate_deletes();
       return Take::integrated;
     }
     if (missing_client(*item)) {
       return Take::pending;
     }
-    integrate(*item);
+    integrate(std::move(*item));
     return Take::integrated;
   }
   if (item != nullptr) {
@@ -227,10 +253,12 @@ Doc::Take Doc::take_struct(const Struct& value) {
   }
   if (const auto* gc = std::get_if<Gc>(&value)) {
     store_.insert(Gc{ID{id.client, state}, gc->len - offset});
+    invalidate_deletes();
     return Take::integrated;
   }
   const auto* skip = std::get_if<Skip>(&value);
   store_.insert(Skip{ID{id.client, state}, skip->len - offset});
+  invalidate_deletes();
   return Take::integrated;
 }
 
@@ -247,50 +275,24 @@ bool Doc::apply_pending() {
 
 bool Doc::apply_pending_structs() {
   bool integrated = false;
-  std::size_t write = 0;
-  for (std::size_t read = 0; read < pending_.size(); ++read) {
-    DecodedUpdate& update = pending_[read];
-    bool still_pending = false;
-    for (StructStore::ClientStructs& block : update.store.clients) {
-      std::size_t keep = 0;
-      for (std::size_t index = 0; index < block.structs.size(); ++index) {
-        switch (take_struct(block.structs[index])) {
-          case Take::integrated:
-            integrated = true;
-            break;
-          case Take::known:
-            break;
-          case Take::pending:
-            // A self move-assignment empties a pmr vector, so only shift when a slot was freed.
-            if (keep != index) {
-              block.structs[keep] = std::move(block.structs[index]);
-            }
-            ++keep;
-            still_pending = true;
-            break;
+  std::size_t keep = 0;
+  for (std::size_t index = 0; index < pending_structs_.size(); ++index) {
+    switch (take_struct(pending_structs_[index])) {
+      case Take::integrated:
+        integrated = true;
+        break;
+      case Take::known:
+        break;
+      case Take::pending:
+        // A self move-assignment empties a pmr vector, so only shift when a slot was freed.
+        if (keep != index) {
+          pending_structs_[keep] = std::move(pending_structs_[index]);
         }
-      }
-      block.structs.resize(keep);
-    }
-    std::size_t blocks = 0;
-    for (std::size_t index = 0; index < update.store.clients.size(); ++index) {
-      if (update.store.clients[index].structs.empty()) {
-        continue;
-      }
-      if (blocks != index) {
-        update.store.clients[blocks] = std::move(update.store.clients[index]);
-      }
-      ++blocks;
-    }
-    update.store.clients.resize(blocks);
-    if (still_pending) {
-      if (write != read) {
-        pending_[write] = std::move(update);
-      }
-      ++write;
+        ++keep;
+        break;
     }
   }
-  pending_.resize(write);
+  pending_structs_.resize(keep);
   return integrated;
 }
 
@@ -321,14 +323,17 @@ bool Doc::apply_pending_deletes() {
 StateVector Doc::state_vector() const {
   StateVector vector(memory_);
   for (const StructStore::ClientStructs& block : store_.clients) {
-    vector.set(block.client, store_.state_of(block.client));
+    // A block reserved for a pending update has no structs yet and no clock to report.
+    if (!block.structs.empty()) {
+      vector.set(block.client, store_.state_of(block.client));
+    }
   }
   return vector;
 }
 
 std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
   Encoder encoder(memory_);
-  write_state_as_update(encoder, store_, delete_set_from_store(store_, memory_), state);
+  write_state_as_update(encoder, store_, deletes(), state);
   return {encoder.bytes().begin(), encoder.bytes().end()};
 }
 
@@ -404,11 +409,16 @@ void Doc::run_cleanup(TransactionState state) {
   if (!changed) {
     return;
   }
-  Encoder encoder(memory_);
-  // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
-  // transaction's own delete set, never the store's.
-  write_state_as_update(encoder, store_, state.deletes, state.before);
-  const std::vector<byte> update(encoder.bytes().begin(), encoder.bytes().end());
+  // Encoding the transaction's update is only worth it for an observer: a document nobody listens
+  // to still runs the cleanup below.
+  std::vector<byte> update;
+  if (!observers_.empty()) {
+    Encoder encoder(memory_);
+    // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
+    // transaction's own delete set, never the store's.
+    write_state_as_update(encoder, store_, state.deletes, state.before);
+    update.assign(encoder.bytes().begin(), encoder.bytes().end());
+  }
   dispatching_ = true;
   // Map observers see the transaction before cleanup throws content away, as Yjs fires them.
   dispatch_map_changes(state);
@@ -458,6 +468,10 @@ void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::stri
 }
 
 void Doc::note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key) {
+  // Nothing observes this document, so the change set would only cost a string copy per write.
+  if (map_observers_.empty()) {
+    return;
+  }
   current_keys().push_back(KeyChange{parent, std::pmr::string(name, memory_),
                                      std::pmr::string(key, memory_)});
 }
@@ -636,17 +650,18 @@ std::string Doc::scalar_json(const Item& item) const {
   return "null";
 }
 
-std::vector<std::pair<std::string, ID>> Doc::live_entries(const Container& box) const {
-  std::vector<std::pair<std::string, ID>> entries;
+std::vector<Doc::JsonEntry> Doc::live_entries(const Container& box) const {
+  std::vector<JsonEntry> entries;
+  entries.reserve(box.keys.size());
   for (const KeyIndex::Entry& entry : box.keys.entries()) {
     const Item* item = store_.item_at(entry.id);
     if (item == nullptr || item->deleted) {
       continue;
     }
-    entries.emplace_back(std::string(entry.key), entry.id);
+    entries.push_back(JsonEntry{entry.key, entry.id});
   }
   std::sort(entries.begin(), entries.end(),
-            [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+            [](const JsonEntry& lhs, const JsonEntry& rhs) { return lhs.key < rhs.key; });
   return entries;
 }
 
@@ -683,10 +698,10 @@ std::string Doc::container_json(std::optional<ID> parent, std::string_view name)
     if (frame.index != 0) {
       json += ',';
     }
-    const std::pair<std::string, ID>& entry = frame.entries[frame.index++];
-    json += to_json_string(entry.first);
+    const JsonEntry& entry = frame.entries[frame.index++];
+    json += to_json_string(entry.key);
     json += ':';
-    const Item* item = store_.item_at(entry.second);
+    const Item* item = store_.item_at(entry.id);
     if (item != nullptr && content_kind(item->content) == ContentKind::type) {
       open_json_frame(stack, json, item->id, {});
       continue;

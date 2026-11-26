@@ -9,6 +9,7 @@
 
 #include "ycpp/id.hpp"
 #include "ycpp/item.hpp"
+#include "ycpp/struct_array.hpp"
 
 namespace ycpp {
 
@@ -16,7 +17,7 @@ namespace ycpp {
 struct StructStore {
   struct ClientStructs {
     std::uint64_t client = 0;
-    std::pmr::vector<Struct> structs;
+    StructArray structs;
   };
 
   explicit StructStore(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());

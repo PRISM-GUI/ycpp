@@ -29,6 +29,16 @@ std::expected<DecodedUpdate, Error> decode_update(
 
 void encode_update(Encoder& encoder, const DecodedUpdate& update);
 
+// Hands each struct of an update to `sink` as it is read: applying a full state then never holds a
+// second copy of the document. `first_of_block` is true for the first struct of a client block,
+// since one client may appear twice and Yjs keeps only its last block. The bytes are proved well
+// formed by a first pass, so a corrupt update reaches no struct at all. Returns the delete set.
+using StructSink = void (*)(void* context, Struct& value, bool first_of_block);
+
+std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
+                                              std::pmr::memory_resource* memory, StructSink sink,
+                                              void* context);
+
 // writeStateAsUpdate: only what a peer that already has `state` is missing.
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
                            const StateVector& state);

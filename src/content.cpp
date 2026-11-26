@@ -33,4 +33,14 @@ std::uint32_t content_length(const Content& content) {
   return 1;
 }
 
+const ContentFormat* as_format(const Content& content) {
+  const auto* boxed = std::get_if<Boxed<ContentFormat>>(&content);
+  return boxed != nullptr && boxed->has_value() ? &**boxed : nullptr;
+}
+
+const ContentDoc* as_doc(const Content& content) {
+  const auto* boxed = std::get_if<Boxed<ContentDoc>>(&content);
+  return boxed != nullptr && boxed->has_value() ? &**boxed : nullptr;
+}
+
 }

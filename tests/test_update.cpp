@@ -302,8 +302,9 @@ TEST_CASE("encode_update writes higher client ids first") {
   for (const std::uint64_t client : {12u, 13u, 11u}) {
     const Item item{ID{client, 0}, ID{1, 0}, std::nullopt, std::monostate{}, std::nullopt,
                     Content{ContentDeleted{1}}};
-    update.store.clients.push_back(
-        StructStore::ClientStructs{client, std::pmr::vector<Struct>{Struct{item}}});
+    StructArray structs;
+    structs.push_back(Struct{item});
+    update.store.clients.push_back(StructStore::ClientStructs{client, std::move(structs)});
   }
 
   Encoder encoder;
@@ -486,10 +487,11 @@ TEST_CASE("decode_update parses embed and format json") {
   REQUIRE(formatted.has_value());
   const auto* format_item = std::get_if<Item>(&formatted->store.clients.front().structs.front());
   REQUIRE(format_item != nullptr);
-  REQUIRE(std::holds_alternative<ContentFormat>(format_item->content));
-  const auto& value = std::get<ContentFormat>(format_item->content);
-  CHECK_EQ(std::string_view(value.key), "bold");
-  CHECK_EQ(to_json(value.value), R"({"bold":true})");
+  REQUIRE(std::holds_alternative<Boxed<ContentFormat>>(format_item->content));
+  const ContentFormat* value = as_format(format_item->content);
+  REQUIRE(value != nullptr);
+  CHECK_EQ(std::string_view(value->key), "bold");
+  CHECK_EQ(to_json(value->value), R"({"bold":true})");
   CHECK_EQ(encode(*formatted), format);
 }
 

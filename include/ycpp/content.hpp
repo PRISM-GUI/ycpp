@@ -74,11 +74,40 @@ struct ContentDoc {
   Any options;
 };
 
+// A payload that is rare in practice but would set the size of the whole variant otherwise. One
+// element when present; a copy (a split) copies the payload, a move steals the allocation.
+template <class T>
+class Boxed {
+public:
+  Boxed() = default;
+  explicit Boxed(std::pmr::memory_resource* memory) : held_(memory) {}
+  Boxed(T value, std::pmr::memory_resource* memory)
+      : held_(std::pmr::vector<T>(1, std::move(value), memory)) {}
+  Boxed(const Boxed&) = default;
+  Boxed(Boxed&&) noexcept = default;
+  Boxed& operator=(const Boxed&) = default;
+  Boxed& operator=(Boxed&&) noexcept = default;
+  ~Boxed() = default;
+
+  T& operator*() { return held_.front(); }
+  const T& operator*() const { return held_.front(); }
+  T* operator->() { return &held_.front(); }
+  const T* operator->() const { return &held_.front(); }
+  bool has_value() const { return !held_.empty(); }
+
+private:
+  std::pmr::vector<T> held_;
+};
+
 using Content =
-    std::variant<ContentDeleted, ContentJson, ContentBinary, ContentString, ContentEmbed, ContentFormat,
-                 ContentType, ContentAny, ContentDoc>;
+    std::variant<ContentDeleted, ContentJson, ContentBinary, ContentString, ContentEmbed,
+                 Boxed<ContentFormat>, ContentType, ContentAny, Boxed<ContentDoc>>;
 
 ContentKind content_kind(const Content& content);
+
+// The payload behind a boxed content kind, or nullptr when the content is another kind.
+const ContentFormat* as_format(const Content& content);
+const ContentDoc* as_doc(const Content& content);
 
 // Clock units the content occupies: one per value, per character in UTF-16 units, or a stored len.
 std::uint32_t content_length(const Content& content);
