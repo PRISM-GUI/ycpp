@@ -19,18 +19,14 @@ namespace ycpp {
 
 namespace {
 
-bool holds(const std::pmr::vector<ID>& ids, ID id) {
-  return std::find(ids.begin(), ids.end(), id) != ids.end();
-}
-
 // Yjs asks `itemsBeforeOrigin.has(getItem(store, o.origin))`: the struct that *contains* the
 // origin clock, which is not always one that starts there once structs have merged.
-bool holds_covering(const StructStore& store, const std::pmr::vector<ID>& ids, ID clock) {
+bool holds_covering(const StructStore& store, const IdSet& ids, ID clock) {
   const std::optional<ItemRef> ref = store.locate(clock);
   if (!ref.has_value()) {
     return false;
   }
-  return std::visit([&ids](const auto& node) { return holds(ids, node.id); }, store.at(*ref));
+  return std::visit([&ids](const auto& node) { return ids.contains(node.id); }, store.at(*ref));
 }
 
 struct Utf16Cut {
@@ -106,20 +102,6 @@ ID last_id(const Item& item) {
   return ID{item.id.client, static_cast<std::uint32_t>(item.id.clock + length - 1)};
 }
 
-std::size_t index_of_clock(const StructStore::ClientStructs& block, std::uint32_t clock) {
-  std::size_t low = 0;
-  std::size_t high = block.structs.size();
-  while (low < high) {
-    const std::size_t middle = (low + high) / 2;
-    if (struct_clock(block.structs[middle]) <= clock) {
-      low = middle + 1;
-    } else {
-      high = middle;
-    }
-  }
-  return low == 0 ? 0 : low - 1;
-}
-
 }
 
 Content content_prefix(const Content& content, std::uint32_t len, std::pmr::memory_resource* memory) {
@@ -181,9 +163,7 @@ Doc::Container& Doc::container_root(std::string_view name) {
   if (Container* existing = find_container(std::nullopt, name)) {
     return *existing;
   }
-  Container fresh{std::nullopt, std::pmr::string(name, memory_), std::nullopt,
-                  std::pmr::vector<std::pair<std::pmr::string, ID>>(memory_)};
-  containers_.push_back(std::move(fresh));
+  add_container(std::nullopt, name);
   return containers_.back();
 }
 
@@ -191,57 +171,67 @@ Doc::Container& Doc::container_item(ID parent) {
   if (Container* existing = find_container(parent, {})) {
     return *existing;
   }
-  Container fresh{parent, std::pmr::string(memory_), std::nullopt,
-                  std::pmr::vector<std::pair<std::pmr::string, ID>>(memory_)};
-  containers_.push_back(std::move(fresh));
+  add_container(parent, {});
   return containers_.back();
 }
 
-// simplify: one scan per container lookup; a hash map keyed by parent id once a document holds
-// thousands of nested types.
+void Doc::add_container(std::optional<ID> parent, std::string_view name) {
+  containers_.push_back(
+      Container{parent, std::pmr::string(name, memory_), std::nullopt, KeyIndex(memory_)});
+  // The table holds container indices, so it survives containers_ moving; a rehash asks each
+  // container for its own key again.
+  container_table_.reserve(containers_.size(), [this](std::size_t index) {
+    const Container& box = containers_[index];
+    return box.parent.has_value() ? hash_id(*box.parent) : hash_text(box.name);
+  });
+  container_table_.insert(parent.has_value() ? hash_id(*parent) : hash_text(name),
+                          containers_.size() - 1);
+}
+
+namespace {
+
+std::uint64_t container_hash(std::optional<ID> parent, std::string_view name) {
+  return parent.has_value() ? hash_id(*parent) : hash_text(name);
+}
+
+}
+
 Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) {
-  for (Container& box : containers_) {
-    if (parent.has_value() ? box.parent == parent : (!box.parent.has_value() && box.name == name)) {
-      return &box;
-    }
-  }
-  return nullptr;
+  const std::optional<std::size_t> index =
+      container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
+        const Container& box = containers_[candidate];
+        return parent.has_value() ? box.parent == parent
+                                  : (!box.parent.has_value() && box.name == name);
+      });
+  return index.has_value() ? &containers_[*index] : nullptr;
 }
 
 const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) const {
-  for (const Container& box : containers_) {
-    if (parent.has_value() ? box.parent == parent : (!box.parent.has_value() && box.name == name)) {
-      return &box;
-    }
-  }
-  return nullptr;
+  const std::optional<std::size_t> index =
+      container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
+        const Container& box = containers_[candidate];
+        return parent.has_value() ? box.parent == parent
+                                  : (!box.parent.has_value() && box.name == name);
+      });
+  return index.has_value() ? &containers_[*index] : nullptr;
 }
 
 const Doc::Container* Doc::find_root(std::string_view name) const {
   return find_container(std::nullopt, name);
 }
 
-// simplify: a scan per key write; a flat map once a type holds thousands of keys.
 void Doc::set_key(Container& box, std::string_view key, ID id) {
   note_key_change(box.parent, box.name, key);
-  for (auto& entry : box.keys) {
-    if (entry.first == key) {
-      entry.second = id;
-      return;
-    }
-  }
-  box.keys.emplace_back(std::pmr::string(key, memory_), id);
+  box.keys.assign(key, id);
 }
 
 // The leftmost item of the run holding `key`: Yjs's `parent._map.get(key)` then `while (o.left)`.
-// simplify: a scan of the key index then a walk left; a flat map when many peers write one key.
 std::optional<ID> Doc::key_head(const Container& box, std::string_view key) const {
-  std::optional<ID> head;
-  for (const auto& entry : box.keys) {
-    if (entry.first == key) {
-      head = entry.second;
-    }
+  const ID* current = box.keys.find(key);
+  if (current == nullptr) {
+    return std::nullopt;
   }
+  std::optional<ID> head = *current;
   while (head.has_value()) {
     const Item* node = store_.item_at(*head);
     if (node == nullptr || !node->left.has_value()) {
@@ -308,10 +298,9 @@ std::optional<ID> Doc::split_at(ID id) {
   }
   if (is_key_value) {
     if (Container* box = find_container(parent, name)) {
-      for (auto& entry : box->keys) {
-        if (entry.second == left_id) {
-          entry.second = right.id;
-        }
+      if (const ID* current = box->keys.find(*item->parent_sub);
+          current != nullptr && *current == left_id) {
+        box->keys.assign(*item->parent_sub, right.id);
       }
     }
   }
@@ -333,7 +322,19 @@ void Doc::integrate_gc(Item item) {
   store_.insert(Gc{item.id, content_length(item.content)});
 }
 
+// An item read off the wire points at its update's key pool, which dies with the update; a stored
+// item has to point at the document's own.
+void Doc::adopt_keys(Item& item) {
+  if (auto* key = std::get_if<ParentKey>(&item.parent)) {
+    key->key = keys_.intern(key->key);
+  }
+  if (item.parent_sub.has_value()) {
+    item.parent_sub = keys_.intern(*item.parent_sub);
+  }
+}
+
 void Doc::integrate(Item item) {
+  adopt_keys(item);
   std::optional<ID> left;
   std::optional<ID> right;
   if (item.origin.has_value()) {
@@ -398,15 +399,15 @@ void Doc::integrate(Item item) {
       (cursor_left != nullptr && cursor_left->right != right);
   if (misplaced) {
     std::optional<ID> cursor = cursor_left != nullptr ? cursor_left->right : head;
-    std::pmr::vector<ID> before_origin(memory_);
-    std::pmr::vector<ID> conflicting(memory_);
+    IdSet before_origin(memory_);
+    IdSet conflicting(memory_);
     while (cursor.has_value() && cursor != right) {
       const Item* other = store_.item_at(*cursor);
       if (other == nullptr) {
         break;
       }
-      before_origin.push_back(other->id);
-      conflicting.push_back(other->id);
+      before_origin.add(other->id);
+      conflicting.add(other->id);
       if (item.origin == other->origin) {
         if (other->id.client < item.id.client) {
           left = other->id;
@@ -480,8 +481,8 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
     ids.push_back(item->id);
     cursor = item->right;
   }
-  for (const auto& entry : box->keys) {
-    std::optional<ID> value = entry.second;
+  for (const KeyIndex::Entry& entry : box->keys.entries()) {
+    std::optional<ID> value = entry.id;
     while (value.has_value()) {
       const Item* item = store_.item_at(*value);
       if (item == nullptr) {
@@ -702,10 +703,9 @@ bool Doc::merge_pair(Struct& left, Struct& right) {
   }
   if (tail->parent_sub.has_value()) {
     if (Container* box = find_container(item_parent_id(*tail), item_root_key(*tail))) {
-      for (auto& entry : box->keys) {
-        if (entry.first == *tail->parent_sub && entry.second == tail->id) {
-          entry.second = head->id;
-        }
+      if (const ID* current = box->keys.find(*tail->parent_sub);
+          current != nullptr && *current == tail->id) {
+        box->keys.assign(*tail->parent_sub, head->id);
       }
     }
   }
@@ -748,7 +748,7 @@ void Doc::merge_delete_ranges(const DeleteSet& deletes) {
       const std::uint64_t last = std::uint64_t{range->clock} + range->len - 1;
       const std::uint32_t capped =
           static_cast<std::uint32_t>(std::min<std::uint64_t>(last, UINT32_MAX));
-      std::size_t index = std::min(block->structs.size() - 1, index_of_clock(*block, capped) + 1);
+      std::size_t index = std::min(block->structs.size() - 1, struct_index_at(*block, capped) + 1);
       while (index > 0 && struct_clock(block->structs[index]) >= range->clock) {
         const std::size_t step = 1 + merge_with_lefts(*block, index);
         if (index < step) {
@@ -771,7 +771,7 @@ void Doc::merge_state_ranges(const StateVector& before) {
       continue;
     }
     std::size_t index = block.structs.size() - 1;
-    const std::size_t first = std::max<std::size_t>(index_of_clock(block, first_change), 1);
+    const std::size_t first = std::max<std::size_t>(struct_index_at(block, first_change), 1);
     while (index >= first) {
       const std::size_t step = 1 + merge_with_lefts(block, index);
       if (index < step) {
@@ -789,7 +789,7 @@ void Doc::merge_touched(const std::pmr::vector<ID>& touched) {
     if (block == nullptr || block->structs.empty()) {
       continue;
     }
-    const std::size_t position = index_of_clock(*block, entry->clock);
+    const std::size_t position = struct_index_at(*block, entry->clock);
     if (position + 1 < block->structs.size() &&
         merge_with_lefts(*block, position + 1) > 1) {
       continue;

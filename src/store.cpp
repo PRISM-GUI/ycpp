@@ -48,6 +48,20 @@ std::uint64_t struct_client(const Struct& value) {
   return std::get<Skip>(value).id.client;
 }
 
+std::size_t struct_index_at(const StructStore::ClientStructs& block, std::uint32_t clock) {
+  std::size_t low = 0;
+  std::size_t high = block.structs.size();
+  while (low < high) {
+    const std::size_t middle = (low + high) / 2;
+    if (struct_clock(block.structs[middle]) <= clock) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low == 0 ? 0 : low - 1;
+}
+
 StructStore::StructStore(std::pmr::memory_resource* memory) : clients(memory) {}
 
 const StructStore::ClientStructs* StructStore::find(std::uint64_t client) const {

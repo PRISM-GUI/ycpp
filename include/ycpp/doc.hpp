@@ -14,6 +14,7 @@
 #include "ycpp/any.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
+#include "ycpp/index.hpp"
 #include "ycpp/state_vector.hpp"
 #include "ycpp/store.hpp"
 #include "ycpp/update.hpp"
@@ -91,7 +92,7 @@ private:
     std::optional<ID> parent;
     std::pmr::string name;
     std::optional<ID> start;
-    std::pmr::vector<std::pair<std::pmr::string, ID>> keys;
+    KeyIndex keys;
   };
 
   struct Observer {
@@ -144,6 +145,7 @@ private:
   Container* find_container(std::optional<ID> parent, std::string_view name);
   const Container* find_container(std::optional<ID> parent, std::string_view name) const;
   const Container* find_root(std::string_view name) const;
+  void add_container(std::optional<ID> parent, std::string_view name);
   void set_key(Container& box, std::string_view key, ID id);
   std::optional<ID> key_head(const Container& box, std::string_view key) const;
 
@@ -151,6 +153,7 @@ private:
   std::optional<ID> split_at(ID id);
   std::optional<ID> clean_end(ID id);
   void integrate(Item item);
+  void adopt_keys(Item& item);
   void integrate_gc(Item item);
   bool delete_range(ID id, std::uint32_t len);
   bool delete_span(ID id, std::uint32_t len,
@@ -210,6 +213,11 @@ private:
   std::pmr::memory_resource* memory_;
   StructStore store_;
   std::pmr::vector<Container> containers_;
+  // Every key string the document's items name, stored once.
+  KeyPool keys_;
+  // Which container holds a root name or a type item's children: reaching a nested type by id is a
+  // probe, not a scan over every type in the document.
+  IndexTable container_table_;
   std::pmr::vector<DecodedUpdate> pending_;
   std::pmr::vector<PendingDelete> pending_deletes_;
   // Open transactions, oldest first. A transaction opened from an observer callback is queued and

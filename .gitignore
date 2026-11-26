@@ -4,3 +4,4 @@ build*/
 subprojects/*/
 subprojects/packagecache/
 subprojects/.wraplock
+!subprojects/packagefiles/

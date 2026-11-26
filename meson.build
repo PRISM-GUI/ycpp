@@ -15,7 +15,8 @@ ycpp_include = include_directories('include')
 
 # Floating point formatting/parsing without libstdc++'s floating charconv, which costs ~200 KB of
 # text on Cortex-M (see scripts/size_check.sh).
-dragonbox_dep = dependency('dragonbox', fallback: ['dragonbox', 'dragonbox_dep'])
+# Static always: a board has no shared libraries, and the two are small.
+dragonbox_dep = dependency('dragonbox', fallback: ['dragonbox', 'dragonbox_dep'], default_options: ['default_library=static'])
 fast_float_dep = dependency('FastFloat', fallback: ['fast_float', 'fast_float_dep'])
 
 ycpp_sources = files(
@@ -25,6 +26,7 @@ ycpp_sources = files(
   'src/delete_set.cpp',
   'src/content.cpp',
   'src/utf8.cpp',
+  'src/index.cpp',
   'src/store.cpp',
   'src/update.cpp',
   'src/integrate.cpp',
@@ -50,16 +52,26 @@ ycpp_dep = declare_dependency(
   compile_args: [ycpp_depth_arg],
 )
 
-if get_option('fuzz')
-  # Not registered as a test: run it by hand, e.g.
-  #   builddir-fuzz/fuzz_apply_update -max_total_time=300
-  executable(
-    'fuzz_apply_update',
-    'tests/fuzz_apply_update.cpp',
-    dependencies: ycpp_dep,
-    cpp_args: ['-fsanitize=fuzzer,address'],
-    link_args: ['-fsanitize=fuzzer,address'],
-  )
-endif
+meson.override_dependency('ycpp', ycpp_dep)
 
-subdir('tests')
+# A subproject user (PRISM) wants the library and nothing else: its tests, fuzzer and benchmarks
+# are not a consumer's business, and a board build has no host to run them on.
+if not meson.is_subproject()
+  if get_option('fuzz')
+    # Not registered as a test: run it by hand, e.g.
+    #   builddir-fuzz/fuzz_apply_update -max_total_time=300
+    executable(
+      'fuzz_apply_update',
+      'tests/fuzz_apply_update.cpp',
+      dependencies: ycpp_dep,
+      cpp_args: ['-fsanitize=fuzzer,address'],
+      link_args: ['-fsanitize=fuzzer,address'],
+    )
+  endif
+
+  subdir('tests')
+
+  if get_option('benchmarks')
+    subdir('benchmarks')
+  endif
+endif

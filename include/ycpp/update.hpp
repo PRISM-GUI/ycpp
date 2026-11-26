@@ -9,6 +9,7 @@
 #include "ycpp/delete_set.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
+#include "ycpp/index.hpp"
 #include "ycpp/state_vector.hpp"
 #include "ycpp/store.hpp"
 
@@ -18,6 +19,9 @@ namespace ycpp {
 struct DecodedUpdate {
   StructStore store;
   DeleteSet deletes;
+  // The key strings the decoded items point at, so that a struct read off the wire owns its keys
+  // without a string per item.
+  KeyPool keys;
 };
 
 std::expected<DecodedUpdate, Error> decode_update(

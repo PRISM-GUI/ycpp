@@ -47,4 +47,8 @@ std::uint32_t struct_length(const Struct& value);
 std::uint32_t struct_clock(const Struct& value);
 std::uint64_t struct_client(const Struct& value);
 
+// Yjs findIndexSS: the index of the struct holding `clock`, which is the last one starting at or
+// before it. A clock past every struct yields the last index.
+std::size_t struct_index_at(const StructStore::ClientStructs& block, std::uint32_t clock);
+
 }

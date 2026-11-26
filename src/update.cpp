@@ -175,7 +175,8 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
   }
 }
 
-std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client, std::uint32_t clock) {
+std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client, std::uint32_t clock,
+                                         KeyPool& keys) {
   const auto info = decoder.read_uint8();
   if (!info) {
     return std::unexpected(info.error());
@@ -211,7 +212,7 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
   }
 
   Parent parent;
-  std::optional<std::pmr::string> parent_sub;
+  std::optional<std::string_view> parent_sub;
   if ((*info & (origin_bit | right_origin_bit)) == 0) {
     const auto parent_info = decoder.read_var_uint();
     if (!parent_info) {
@@ -222,7 +223,7 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
       if (!key) {
         return std::unexpected(key.error());
       }
-      parent = ParentKey{std::move(*key)};
+      parent = ParentKey{keys.intern(*key)};
     } else {
       auto id = read_id(decoder);
       if (!id) {
@@ -235,7 +236,7 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
       if (!sub) {
         return std::unexpected(sub.error());
       }
-      parent_sub = std::move(*sub);
+      parent_sub = keys.intern(*sub);
     }
   }
 
@@ -395,7 +396,7 @@ void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 
 std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
                                                   std::pmr::memory_resource* memory) {
   Decoder decoder(data, memory);
-  DecodedUpdate update{StructStore(memory), DeleteSet(memory)};
+  DecodedUpdate update{StructStore(memory), DeleteSet(memory), KeyPool(memory)};
 
   const auto client_count = decoder.read_var_uint();
   if (!client_count) {
@@ -420,7 +421,7 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
 
     StructStore::ClientStructs entry{*client, std::pmr::vector<Struct>(memory)};
     for (std::uint64_t struct_index = 0; struct_index < *struct_count; ++struct_index) {
-      auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock));
+      auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock), update.keys);
       if (!value) {
         return std::unexpected(value.error());
       }
@@ -467,15 +468,11 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
       continue;
     }
     // writeStructs: the peer's clock may sit inside the first struct that is sent, so that struct
-    // goes out with an offset instead of whole.
+    // goes out with an offset instead of whole. findIndexSS bisects: a sync stream sends a diff per
+    // update, so a walk from the first struct would be quadratic in the document's size.
     const std::uint32_t clock =
         std::max(state.get(entry.client), struct_clock(entry.structs.front()));
-    std::size_t start = 0;
-    while (start < entry.structs.size() &&
-           std::uint64_t{struct_clock(entry.structs[start])} + struct_length(entry.structs[start]) <=
-               clock) {
-      ++start;
-    }
+    const std::size_t start = struct_index_at(entry, clock);
     if (start < entry.structs.size()) {
       blocks.emplace_back(&entry, start);
     }

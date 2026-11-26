@@ -40,12 +40,8 @@ const Item* MapRef::value_item(std::string_view key) const {
   if (box == nullptr) {
     return nullptr;
   }
-  for (const auto& entry : box->keys) {
-    if (entry.first == key) {
-      return doc_->store_.item_at(entry.second);
-    }
-  }
-  return nullptr;
+  const ID* value = box->keys.find(key);
+  return value == nullptr ? nullptr : doc_->store_.item_at(*value);
 }
 
 std::size_t MapRef::size() const {
@@ -58,8 +54,8 @@ std::size_t MapRef::size() const {
     return 0;
   }
   std::size_t count = 0;
-  for (const auto& entry : box->keys) {
-    const Item* item = doc_->store_.item_at(entry.second);
+  for (const KeyIndex::Entry& entry : box->keys.entries()) {
+    const Item* item = doc_->store_.item_at(entry.id);
     if (item != nullptr && !item->deleted) {
       ++count;
     }
@@ -103,8 +99,8 @@ void MapRef::clear() {
   const Doc::Container* box =
       parent_.has_value() ? doc_->find_container(parent_, {}) : doc_->find_root(name_);
   if (box != nullptr) {
-    for (const auto& entry : box->keys) {
-      Item* item = doc_->store_.item_at(entry.second);
+    for (const KeyIndex::Entry& entry : box->keys.entries()) {
+      Item* item = doc_->store_.item_at(entry.id);
       if (item != nullptr && !item->deleted) {
         doc_->delete_range(item->id, content_length(item->content));
       }
@@ -142,14 +138,14 @@ void MapRef::for_each(Visitor visitor, void* context) const {
   if (box == nullptr) {
     return;
   }
-  for (const auto& entry : box->keys) {
-    const Item* item = doc_->store_.item_at(entry.second);
+  for (const KeyIndex::Entry& entry : box->keys.entries()) {
+    const Item* item = doc_->store_.item_at(entry.id);
     if (item == nullptr || item->deleted) {
       continue;
     }
     const std::optional<Any> value = doc_->item_any(*item);
     if (value.has_value()) {
-      visitor(context, entry.first, *value);
+      visitor(context, entry.key, *value);
     }
   }
 }

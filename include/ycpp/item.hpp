@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <memory_resource>
 #include <optional>
-#include <string>
+#include <string_view>
 #include <variant>
 
 #include "ycpp/content.hpp"
@@ -14,9 +14,10 @@ namespace ycpp {
 
 // Where an item lives: a root type key, or the ID of the item holding a nested type. Yjs leaves
 // the parent out of the wire when the origin or right origin already tells it, which the
-// monostate records.
+// monostate records. The key is a view into the document's KeyPool: item keys repeat, and a
+// 40-byte string per item would be the largest field of an Item.
 struct ParentKey {
-  std::pmr::string key;
+  std::string_view key;
 };
 
 struct ParentItem {
@@ -30,7 +31,7 @@ struct Item {
   std::optional<ID> origin;
   std::optional<ID> right_origin;
   Parent parent;
-  std::optional<std::pmr::string> parent_sub;
+  std::optional<std::string_view> parent_sub;
   Content content;
   // Neighbours are ids, not refs: a split inserts into the middle of a client's array and would
   // move every struct after it.

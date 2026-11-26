@@ -298,7 +298,7 @@ TEST_CASE("every fixture update re-encodes byte for byte") {
 
 TEST_CASE("encode_update writes higher client ids first") {
   // The store holds the clients in a deliberately unsorted order: the wire order must not depend on it.
-  DecodedUpdate update{StructStore(), DeleteSet()};
+  DecodedUpdate update{StructStore(), DeleteSet(), KeyPool()};
   for (const std::uint64_t client : {12u, 13u, 11u}) {
     const Item item{ID{client, 0}, ID{1, 0}, std::nullopt, std::monostate{}, std::nullopt,
                     Content{ContentDeleted{1}}};

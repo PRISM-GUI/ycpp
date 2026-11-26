@@ -84,6 +84,8 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       memory_(memory),
       store_(memory),
       containers_(memory),
+      keys_(memory),
+      container_table_(memory),
       pending_(memory),
       pending_deletes_(memory),
       transactions_(memory),
@@ -424,21 +426,19 @@ void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string
   begin_local();
   Container& box = parent.has_value() ? container_item(*parent) : container_root(name);
   std::optional<ID> origin;
-  for (const auto& entry : box.keys) {
-    if (entry.first == key) {
-      if (const Item* current = store_.item_at(entry.second)) {
-        origin = last_id(*current);
-      }
+  if (const ID* current = box.keys.find(key)) {
+    if (const Item* item = store_.item_at(*current)) {
+      origin = last_id(*item);
     }
   }
   const Parent target = parent.has_value()
                             ? Parent{ParentItem{*parent}}
-                            : Parent{ParentKey{std::pmr::string(name, memory_)}};
+                            : Parent{ParentKey{keys_.intern(name)}};
   Item item{};
   item.id = ID{client_id_, store_.state_of(client_id_)};
   item.origin = origin;
   item.parent = target;
-  item.parent_sub = std::pmr::string(key, memory_);
+  item.parent_sub = keys_.intern(key);
   item.content = std::move(content);
   integrate(std::move(item));
   finish_local();
@@ -448,11 +448,8 @@ void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::stri
   begin_local();
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
   if (box != nullptr) {
-    for (const auto& entry : box->keys) {
-      if (entry.first != key) {
-        continue;
-      }
-      if (Item* item = store_.item_at(entry.second); item != nullptr && !item->deleted) {
+    if (const ID* current = box->keys.find(key)) {
+      if (Item* item = store_.item_at(*current); item != nullptr && !item->deleted) {
         delete_range(item->id, content_length(item->content));
       }
     }
@@ -490,24 +487,30 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
     if (box == nullptr) {
       continue;
     }
-    // simplify: one scan of the changed keys per key and per observer; a type with thousands of
-    // keys and many observers would want the changed set built once.
+    // YEvent.keys walks the changed set of the transaction, not every key of the type: a type with
+    // thousands of keys would otherwise pay for all of them per observer.
     std::pmr::vector<MapChange> changes(memory_);
-    for (const auto& entry : box->keys) {
-      if (!std::any_of(state.changed_keys.begin(), state.changed_keys.end(), [&](const KeyChange& change) {
-            return change.parent == observer.parent &&
-                   (observer.parent.has_value() || change.name == observer.name) &&
-                   change.key == entry.first;
-          })) {
+    for (const KeyChange& change : state.changed_keys) {
+      if (change.parent != observer.parent ||
+          (!observer.parent.has_value() && change.name != observer.name)) {
         continue;
       }
-      const Item* item = store_.item_at(entry.second);
+      // A key written twice in one transaction is one change.
+      if (std::any_of(changes.begin(), changes.end(),
+                      [&](const MapChange& seen) { return seen.key == change.key; })) {
+        continue;
+      }
+      const ID* value = box->keys.find(change.key);
+      if (value == nullptr) {
+        continue;
+      }
+      const Item* item = store_.item_at(*value);
       if (item == nullptr) {
         continue;
       }
       const bool added = item->id.clock >= state.before.get(item->id.client);
       const bool deleted_now = state.deletes.contains(item->id);
-      MapChange change{std::pmr::string(entry.first, memory_), MapAction::added, std::nullopt};
+      MapChange entry{std::pmr::string(change.key, memory_), MapAction::added, std::nullopt};
       if (added) {
         const Item* previous = item->left.has_value() ? store_.item_at(*item->left) : nullptr;
         while (previous != nullptr && previous->id.clock >= state.before.get(previous->id.client)) {
@@ -518,21 +521,21 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
           if (!replaced) {
             continue;
           }
-          change.action = MapAction::removed;
+          entry.action = MapAction::removed;
         } else {
-          change.action = replaced ? MapAction::updated : MapAction::added;
+          entry.action = replaced ? MapAction::updated : MapAction::added;
         }
         if (replaced) {
-          change.old_value = item_any(*previous);
+          entry.old_value = item_any(*previous);
         }
       } else {
         if (!deleted_now) {
           continue;
         }
-        change.action = MapAction::removed;
-        change.old_value = item_any(*item);
+        entry.action = MapAction::removed;
+        entry.old_value = item_any(*item);
       }
-      changes.push_back(std::move(change));
+      changes.push_back(std::move(entry));
     }
     if (!changes.empty()) {
       observer.handler(observer.context, changes);
@@ -591,14 +594,14 @@ Any Doc::container_any(std::optional<ID> parent, std::string_view name, std::uin
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
   AnyMap entries{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory_)};
   if (box != nullptr) {
-    for (const auto& entry : box->keys) {
-      const Item* item = store_.item_at(entry.second);
+    for (const KeyIndex::Entry& entry : box->keys.entries()) {
+      const Item* item = store_.item_at(entry.id);
       if (item == nullptr || item->deleted) {
         continue;
       }
       std::optional<Any> value = item_any(*item, depth);
       if (value.has_value()) {
-        entries.entries.emplace_back(entry.first, std::move(*value));
+        entries.entries.emplace_back(entry.key, std::move(*value));
       }
     }
   }
@@ -635,12 +638,12 @@ std::string Doc::scalar_json(const Item& item) const {
 
 std::vector<std::pair<std::string, ID>> Doc::live_entries(const Container& box) const {
   std::vector<std::pair<std::string, ID>> entries;
-  for (const auto& entry : box.keys) {
-    const Item* item = store_.item_at(entry.second);
+  for (const KeyIndex::Entry& entry : box.keys.entries()) {
+    const Item* item = store_.item_at(entry.id);
     if (item == nullptr || item->deleted) {
       continue;
     }
-    entries.emplace_back(std::string(entry.first), entry.second);
+    entries.emplace_back(std::string(entry.key), entry.id);
   }
   std::sort(entries.begin(), entries.end(),
             [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
