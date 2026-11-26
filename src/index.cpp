@@ -106,7 +106,9 @@ std::string_view KeyPool::intern(std::string_view key) {
     return keys_[*existing].text;
   }
   auto* const copy = static_cast<char*>(arena_->allocate(key.empty() ? 1 : key.size(), 1));
-  std::memcpy(copy, key.data(), key.size());
+  if (!key.empty()) {
+    std::memcpy(copy, key.data(), key.size());   // an empty view may hold a null data(): UB in memcpy
+  }
   keys_.push_back(Key{std::string_view(copy, key.size()), hash});
   table_.reserve(keys_.size(), [this](std::size_t index) { return keys_[index].hash; });
   table_.insert(hash, keys_.size() - 1);
