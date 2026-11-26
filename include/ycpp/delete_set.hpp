@@ -1,0 +1,52 @@
+// yjs/src/utils/DeleteSet.js
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory_resource>
+#include <span>
+#include <vector>
+
+#include "ycpp/encoding.hpp"
+#include "ycpp/error.hpp"
+#include "ycpp/id.hpp"
+
+namespace ycpp {
+
+// A clock interval [clock, clock + len) that a client deleted. Yjs calls this DeleteItem.
+struct DeleteRange {
+  constexpr bool operator==(const DeleteRange&) const = default;
+
+  std::uint32_t clock = 0;
+  std::uint32_t len = 0;
+};
+
+class DeleteSet {
+public:
+  explicit DeleteSet(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
+
+  // Ranges are kept sorted and merged per client, which is what writeDeleteSet sends.
+  void add(std::uint64_t client, std::uint32_t clock, std::uint32_t len);
+  bool contains(ID id) const;
+  void merge(const DeleteSet& other);
+
+  std::size_t client_count() const { return clients_.size(); }
+  std::span<const DeleteRange> ranges(std::uint64_t client) const;
+
+  void encode(Encoder& encoder) const;
+  static std::expected<DeleteSet, Error> decode(Decoder& decoder);
+
+private:
+  struct ClientRanges {
+    std::uint64_t client = 0;
+    std::pmr::vector<DeleteRange> ranges;
+  };
+
+  static bool client_before(const ClientRanges& entry, std::uint64_t client);
+  std::pmr::vector<DeleteRange>& ranges_for(std::uint64_t client);
+
+  std::pmr::vector<ClientRanges> clients_;
+};
+
+}

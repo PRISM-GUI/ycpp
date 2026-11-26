@@ -1,0 +1,63 @@
+{
+  "yjs": "13.6.33",
+  "state_vectors": [
+    {
+      "name": "empty",
+      "hex": "00"
+    },
+    {
+      "name": "single",
+      "hex": "010100"
+    },
+    {
+      "name": "unsorted_insertion",
+      "hex": "03050203000107"
+    },
+    {
+      "name": "large_values",
+      "hex": "02cb89ec8ff723ffffffff0f018001"
+    }
+  ],
+  "delete_sets": [
+    {
+      "name": "empty",
+      "hex": "00"
+    },
+    {
+      "name": "single",
+      "hex": "0101010005"
+    },
+    {
+      "name": "adjacent",
+      "hex": "0101010008"
+    },
+    {
+      "name": "overlap",
+      "hex": "0101010006"
+    },
+    {
+      "name": "disjoint",
+      "hex": "01010200030a02"
+    },
+    {
+      "name": "same_clock",
+      "hex": "0101010405"
+    },
+    {
+      "name": "contained",
+      "hex": "010101000a"
+    },
+    {
+      "name": "two_clients",
+      "hex": "0207010a0203010001"
+    },
+    {
+      "name": "merged_sets",
+      "hex": "020201050101010005"
+    },
+    {
+      "name": "high_clocks",
+      "hex": "010101faffffff0f05"
+    }
+  ]
+}

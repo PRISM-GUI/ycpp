@@ -5,6 +5,7 @@ fixture_dir = join_paths(meson.project_source_root(), 'tests', 'fixtures')
 foreach name, source : {
   'encoding': 'test_encoding.cpp',
   'any': 'test_any.cpp',
+  'ids': 'test_ids.cpp',
 }
   test_exe = executable(
     'test_' + name,

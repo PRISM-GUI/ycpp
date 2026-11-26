@@ -1,7 +1,6 @@
 // lib0/encoding.js (Encoder) and lib0/decoding.js (Decoder).
 #include "ycpp/encoding.hpp"
 
-#include <algorithm>
 #include <bit>
 
 namespace ycpp {

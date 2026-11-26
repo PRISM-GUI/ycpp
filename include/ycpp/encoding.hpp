@@ -54,6 +54,7 @@ public:
   std::expected<Any, Error> read_any();
 
   bool done() const { return position_ == data_.size(); }
+  std::pmr::memory_resource* memory() const { return memory_; }
 
 private:
   std::expected<std::span<const byte>, Error> take(std::size_t count);

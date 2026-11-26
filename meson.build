@@ -16,6 +16,8 @@ ycpp_include = include_directories('include')
 ycpp_sources = files(
   'src/encoding.cpp',
   'src/any.cpp',
+  'src/state_vector.cpp',
+  'src/delete_set.cpp',
 )
 
 ycpp_lib = library(
