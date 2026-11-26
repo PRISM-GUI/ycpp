@@ -84,9 +84,37 @@ public:
   // build cannot read yet renders as an empty object.
   std::string to_json(std::string_view root) const;
 
+  // The list helpers of yjs AbstractType: the core the text type of phase 3 is built on. `parent`
+  // names a type item (its children) and `name` a root type; positions are in list elements, which
+  // for text are UTF-16 code units. insert and erase return false when the range is out of bounds.
+  std::size_t sequence_length(std::optional<ID> parent, std::string_view name) const;
+  bool sequence_insert(std::optional<ID> parent, std::string_view name, std::size_t index,
+                       std::span<const Any> values);
+  bool sequence_erase(std::optional<ID> parent, std::string_view name, std::size_t index,
+                      std::size_t length);
+  std::optional<Any> sequence_get(std::optional<ID> parent, std::string_view name,
+                                  std::size_t index) const;
+  // Negative positions count from the end, as JavaScript's slice does.
+  std::vector<Any> sequence_slice(std::optional<ID> parent, std::string_view name,
+                                  std::ptrdiff_t start, std::ptrdiff_t end) const;
+
   Connection on_update(UpdateHandler handler, void* context = nullptr);
 
 private:
+  // A position already walked to: Yjs ArraySearchMarker. An item id rather than a pointer, because a
+  // split can move the struct it stands on.
+  struct SequenceMarker {
+    std::optional<ID> item;
+    std::uint32_t index = 0;
+    std::uint64_t timestamp = 0;
+  };
+
+  // Where a search landed: the item that starts the position, and the index that item starts at.
+  struct MarkerPosition {
+    std::optional<ID> item;
+    std::uint32_t index = 0;
+  };
+
   // An item list: a root type, or the children of a type item. A map keeps one entry per key
   // pointing at the last item written for that key.
   struct Container {
@@ -95,6 +123,10 @@ private:
     std::string_view name;
     std::optional<ID> start;
     KeyIndex keys;
+    // Clock units the list holds: Yjs type._length, kept up to date as items come and go.
+    std::uint32_t length = 0;
+    // Positions already walked to, so typing does not re-walk from the head every keystroke.
+    mutable std::pmr::vector<SequenceMarker> markers;
   };
 
   struct Observer {
@@ -154,6 +186,20 @@ private:
   void add_container(std::optional<ID> parent, std::string_view name);
   void set_key(Container& box, std::string_view key, ID id);
   std::optional<ID> key_head(const Container& box, std::string_view key) const;
+
+  // The list machinery: Yjs typeList* plus the ArraySearchMarker bookkeeping in AbstractType.js.
+  Container& sequence_container(std::optional<ID> parent, std::string_view name);
+  const Container* find_sequence(std::optional<ID> parent, std::string_view name) const;
+  std::optional<MarkerPosition> find_marker(const Container& box, std::uint32_t index) const;
+  void mark_position(const Container& box, std::optional<ID> item, std::uint32_t index) const;
+  void overwrite_marker(SequenceMarker& marker, std::optional<ID> item, std::uint32_t index) const;
+  bool marker_taken(const Container& box, std::optional<ID> item,
+                    const SequenceMarker* skip) const;
+  void update_marker_changes(const Container& box, std::uint32_t index, std::int64_t delta) const;
+  void insert_after(Container& box, std::optional<ID> reference, std::span<const Any> values);
+  void erase_into(Container& box, std::uint32_t index, std::uint32_t length);
+  void adjust_length(const Item& item, std::int64_t delta);
+  std::optional<Any> content_element(const Content& content, std::uint32_t offset) const;
 
   std::optional<std::uint64_t> missing_client(const Item& item) const;
   std::optional<ID> split_at(ID id);
@@ -229,7 +275,9 @@ private:
   bool gc_;
   std::pmr::memory_resource* memory_;
   StructStore store_;
-  std::pmr::vector<Container> containers_;
+  // One allocation per container so a container's address survives the index growing: a sequence
+  // operation holds a container while integrating into it.
+  std::pmr::vector<std::unique_ptr<Container>> containers_;
   // Every key string the document's items name, stored once.
   KeyPool keys_;
   // Which container holds a root name or a type item's children: reaching a nested type by id is a
@@ -251,6 +299,9 @@ private:
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;
+  // Yjs globalSearchMarkerTimestamp: markers are recycled newest-last, so an old one is overwritten
+  // first.
+  mutable std::uint64_t marker_clock_ = 0;
 };
 
 }

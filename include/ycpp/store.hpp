@@ -40,6 +40,7 @@ struct StructStore {
   Item* item_at(ID id);
   const Item* item_at(ID id) const;
   Item* item_containing(ID id);
+  const Item* item_containing(ID id) const;
 
   std::pmr::vector<ClientStructs> clients;
 

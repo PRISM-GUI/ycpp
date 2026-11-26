@@ -179,4 +179,9 @@ Item* StructStore::item_containing(ID id) {
   return ref == std::nullopt ? nullptr : std::get_if<Item>(&at(*ref));
 }
 
+const Item* StructStore::item_containing(ID id) const {
+  const auto ref = locate(id);
+  return ref == std::nullopt ? nullptr : std::get_if<Item>(&at(*ref));
+}
+
 }

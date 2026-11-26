@@ -401,7 +401,8 @@ namespace {
 // from the decoder, so the caller never holds a store-sized copy of it.
 std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
                                             std::pmr::memory_resource* memory, KeyPool& keys,
-                                            StructSink sink, void* context) {
+                                            StructSink sink, void* context,
+                                            std::span<const std::uint8_t> keep = {}) {
   Decoder decoder(data, memory);
   const auto client_count = decoder.read_var_uint();
   if (!client_count) {
@@ -423,6 +424,9 @@ std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
     if (*clock > max_clock) {
       return std::unexpected(Error::malformed);
     }
+    // A block of a client that a later block repeats is still read (the bytes must be well formed)
+    // but never handed to the sink: readClientsStructRefs keys its refs by client.
+    const bool apply_block = keep.empty() || (index < keep.size() && keep[index] != 0);
     for (std::uint64_t struct_index = 0; struct_index < *struct_count; ++struct_index) {
       auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock), keys);
       if (!value) {
@@ -439,7 +443,7 @@ std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
         return std::unexpected(Error::malformed);
       }
       *clock = end;
-      if (sink != nullptr) {
+      if (sink != nullptr && apply_block) {
         sink(context, *value, struct_index == 0);
       }
     }
@@ -475,16 +479,52 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
   return update;
 }
 
+struct BlockClients {
+  std::pmr::vector<std::uint64_t> client;
+};
+
+void record_block_client(void* context, Struct& value, bool first_of_block) {
+  if (first_of_block) {
+    static_cast<BlockClients*>(context)->client.push_back(struct_client(value));
+  }
+}
+
+// One flag per client block: 1 when the block is the last one its client names in this update.
+// Blocks are visited in wire order, so sorting them by client (and by position for equal clients)
+// and clearing all but the last of each run is the same rule readClientsStructRefs applies with a map.
+std::pmr::vector<std::uint8_t> last_blocks(const BlockClients& blocks,
+                                           std::pmr::memory_resource* memory) {
+  std::pmr::vector<std::pair<std::uint64_t, std::size_t>> order(memory);
+  order.reserve(blocks.client.size());
+  for (std::size_t index = 0; index < blocks.client.size(); ++index) {
+    order.emplace_back(blocks.client[index], index);
+  }
+  std::sort(order.begin(), order.end());
+  std::pmr::vector<std::uint8_t> keep(order.size(), 1, memory);
+  for (std::size_t index = 0; index < order.size();) {
+    std::size_t next = index + 1;
+    while (next < order.size() && order[next].first == order[index].first) {
+      ++next;
+    }
+    for (std::size_t earlier = index; earlier + 1 < next; ++earlier) {
+      keep[order[earlier].second] = 0;
+    }
+    index = next;
+  }
+  return keep;
+}
+
 std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
                                               std::pmr::memory_resource* memory, StructSink sink,
                                               void* context) {
   KeyPool keys(memory);
-  auto checked = read_update(data, memory, keys, nullptr, nullptr);
+  BlockClients blocks{std::pmr::vector<std::uint64_t>(memory)};
+  auto checked = read_update(data, memory, keys, record_block_client, &blocks);
   if (!checked) {
     return std::unexpected(checked.error());
   }
   // The second read interns the same key strings, so the pool is filled once.
-  return read_update(data, memory, keys, sink, context);
+  return read_update(data, memory, keys, sink, context, last_blocks(blocks, memory));
 }
 
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,

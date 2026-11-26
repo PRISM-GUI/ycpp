@@ -26,6 +26,7 @@ ycpp_sources = files(
   'src/delete_set.cpp',
   'src/content.cpp',
   'src/utf8.cpp',
+  'src/sequence.cpp',
   'src/index.cpp',
   'src/store.cpp',
   'src/update.cpp',

@@ -33,6 +33,17 @@ std::uint32_t content_length(const Content& content) {
   return 1;
 }
 
+bool content_countable(const Content& content) {
+  switch (content_kind(content)) {
+    case ContentKind::type:
+    case ContentKind::format:
+    case ContentKind::deleted:
+      return false;
+    default:
+      return true;
+  }
+}
+
 const ContentFormat* as_format(const Content& content) {
   const auto* boxed = std::get_if<Boxed<ContentFormat>>(&content);
   return boxed != nullptr && boxed->has_value() ? &**boxed : nullptr;

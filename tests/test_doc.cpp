@@ -154,7 +154,7 @@ std::vector<Partial> load_partials() {
   return cases;
 }
 
-struct Sec8 {
+struct ApplyCase {
   std::string name;
   std::vector<byte> update;
   std::vector<byte> state;
@@ -162,9 +162,9 @@ struct Sec8 {
   std::string json;
 };
 
-std::vector<Sec8> load_sec8() {
-  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/sec8.json");
-  std::vector<Sec8> cases;
+std::vector<ApplyCase> load_apply_cases(std::string_view file) {
+  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/" + std::string(file));
+  std::vector<ApplyCase> cases;
   std::size_t position = 0;
   while (position < text.size()) {
     const std::size_t newline = text.find('\n', position);
@@ -174,7 +174,7 @@ std::vector<Sec8> load_sec8() {
     if (line.find("\"name\"") == std::string_view::npos) {
       continue;
     }
-    Sec8 item;
+    ApplyCase item;
     item.name = field(line, "\"name\"");
     item.update = decode_hex(field(line, "\"update\""));
     item.state = decode_hex(field(line, "\"state\""));
@@ -185,9 +185,9 @@ std::vector<Sec8> load_sec8() {
   return cases;
 }
 
-const Sec8& sec8_named(const std::vector<Sec8>& cases, std::string_view name) {
+const ApplyCase& apply_case_named(const std::vector<ApplyCase>& cases, std::string_view name) {
   const auto match = std::find_if(cases.begin(), cases.end(),
-                                  [name](const Sec8& test) { return test.name == name; });
+                                  [name](const ApplyCase& test) { return test.name == name; });
   REQUIRE_MESSAGE(match != cases.end(), "no case ", name);
   return *match;
 }
@@ -668,8 +668,8 @@ TEST_CASE("yata case two matches origins that live inside merged structs") {
 }
 
 TEST_CASE("a delete range over collected content still deletes what follows") {
-  const std::vector<Sec8> cases = load_sec8();
-  const Sec8& test = sec8_named(cases, "gc_span_delete");
+  const std::vector<ApplyCase> cases = load_apply_cases("sec8.json");
+  const ApplyCase& test = apply_case_named(cases, "gc_span_delete");
   Doc doc(1, true);
   REQUIRE(doc.apply_update(test.update).has_value());
   CHECK_EQ(doc.to_json("root"), test.json);
@@ -678,8 +678,8 @@ TEST_CASE("a delete range over collected content still deletes what follows") {
 }
 
 TEST_CASE("a long run of single key transactions merges as yjs does") {
-  const std::vector<Sec8> cases = load_sec8();
-  const Sec8& test = sec8_named(cases, "many_sets");
+  const std::vector<ApplyCase> cases = load_apply_cases("sec8.json");
+  const ApplyCase& test = apply_case_named(cases, "many_sets");
   Doc doc(161, true);
   MapRef map = doc.map("root");
   for (std::int64_t value = 0; value < 20000; ++value) {
@@ -688,5 +688,27 @@ TEST_CASE("a long run of single key transactions merges as yjs does") {
   CHECK_EQ(doc.to_json("root"), test.json);
   CHECK_EQ(encode_state_vector(doc), test.state_vector);
   CHECK_EQ(doc.encode_state_as_update(), test.state);
+}
+
+TEST_CASE("a duplicated client block applies only its last block") {
+  const std::vector<ApplyCase> cases = load_apply_cases("sec9.json");
+  const ApplyCase& test = apply_case_named(cases, "duplicated_client_block");
+
+  Doc doc(1, true);
+  REQUIRE(doc.apply_update(test.update).has_value());
+  CHECK_EQ(doc.to_json("root"), test.json);
+  CHECK_EQ(encode_state_vector(doc), test.state_vector);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
+
+  // The decoding path keeps the last block too, so going through a store and back agrees.
+  const auto decoded = decode_update(test.update);
+  REQUIRE(decoded.has_value());
+  REQUIRE_EQ(decoded->store.clients.size(), 1u);
+  Encoder encoder;
+  encode_update(encoder, *decoded);
+  Doc other(1, true);
+  REQUIRE(other.apply_update(encoder.bytes()).has_value());
+  CHECK_EQ(other.to_json("root"), test.json);
+  CHECK_EQ(other.encode_state_as_update(), test.state);
 }
 

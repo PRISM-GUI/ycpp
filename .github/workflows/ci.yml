@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gcc:
+    name: GCC 14
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14
+          python -m pip install --upgrade pip meson ninja
+      - name: Configure
+        run: CXX=g++-14 meson setup builddir --buildtype=release
+      - name: Build
+        run: ninja -C builddir
+      - name: Test
+        run: meson test -C builddir --print-errorlogs
+
+  clang:
+    name: Clang 18, libc++, -Werror
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 libc++-18-dev libc++abi-18-dev
+          python -m pip install --upgrade pip meson ninja
+      - name: Configure
+        env:
+          CXX: clang++-18
+          CXXFLAGS: -stdlib=libc++
+          LDFLAGS: -stdlib=libc++
+        # werror=true is what PRISM's browser build does: emscripten is clang and promotes warnings.
+        run: meson setup builddir --buildtype=release -Dwerror=true
+      - name: Build
+        run: ninja -C builddir
+      - name: Test
+        run: meson test -C builddir --print-errorlogs
+
+  sanitizers:
+    name: Clang 18, ASan + UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18
+          python -m pip install --upgrade pip meson ninja
+      - name: Configure
+        env:
+          CXX: clang++-18
+        run: meson setup builddir --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false
+      - name: Build
+        run: ninja -C builddir
+      - name: Test
+        env:
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: meson test -C builddir --print-errorlogs --timeout-multiplier 4
+
+  size:
+    name: arm-none-eabi size
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi
+          python -m pip install --upgrade pip meson
+      - name: Fetch subprojects
+        # size_check.sh compiles dragonbox's source itself and needs its include directory.
+        run: meson subprojects download
+      - name: Size check
+        run: ./scripts/size_check.sh

@@ -112,6 +112,10 @@ const ContentDoc* as_doc(const Content& content);
 // Clock units the content occupies: one per value, per character in UTF-16 units, or a stored len.
 std::uint32_t content_length(const Content& content);
 
+// Whether a list counts this content towards its length: Yjs ContentX.isCountable, false for a type,
+// a format and a deleted range.
+bool content_countable(const Content& content);
+
 // The first `len` clock units of content, and everything from clock unit `from` on. Splitting an
 // item needs both; strings are cut by UTF-16 unit on a code point boundary.
 Content content_prefix(const Content& content, std::uint32_t len,

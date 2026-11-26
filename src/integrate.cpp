@@ -164,7 +164,7 @@ Doc::Container& Doc::container_root(std::string_view name) {
     return *existing;
   }
   add_container(std::nullopt, name);
-  return containers_.back();
+  return *containers_.back();
 }
 
 Doc::Container& Doc::container_item(ID parent) {
@@ -172,16 +172,17 @@ Doc::Container& Doc::container_item(ID parent) {
     return *existing;
   }
   add_container(parent, {});
-  return containers_.back();
+  return *containers_.back();
 }
 
 void Doc::add_container(std::optional<ID> parent, std::string_view name) {
-  containers_.push_back(
-      Container{parent, keys_.intern(name), std::nullopt, KeyIndex(memory_)});
+  containers_.push_back(std::make_unique<Container>(Container{
+      parent, keys_.intern(name), std::nullopt, KeyIndex(memory_), 0,
+      std::pmr::vector<SequenceMarker>(memory_)}));
   // The table holds container indices, so it survives containers_ moving; a rehash asks each
   // container for its own key again.
   container_table_.reserve(containers_.size(), [this](std::size_t index) {
-    const Container& box = containers_[index];
+    const Container& box = *containers_[index];
     return box.parent.has_value() ? hash_id(*box.parent) : hash_text(box.name);
   });
   container_table_.insert(parent.has_value() ? hash_id(*parent) : hash_text(name),
@@ -199,21 +200,21 @@ std::uint64_t container_hash(std::optional<ID> parent, std::string_view name) {
 Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) {
   const std::optional<std::size_t> index =
       container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
-        const Container& box = containers_[candidate];
+        const Container& box = *containers_[candidate];
         return parent.has_value() ? box.parent == parent
                                   : (!box.parent.has_value() && box.name == name);
       });
-  return index.has_value() ? &containers_[*index] : nullptr;
+  return index.has_value() ? containers_[*index].get() : nullptr;
 }
 
 const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) const {
   const std::optional<std::size_t> index =
       container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
-        const Container& box = containers_[candidate];
+        const Container& box = *containers_[candidate];
         return parent.has_value() ? box.parent == parent
                                   : (!box.parent.has_value() && box.name == name);
       });
-  return index.has_value() ? &containers_[*index] : nullptr;
+  return index.has_value() ? containers_[*index].get() : nullptr;
 }
 
 const Doc::Container* Doc::find_root(std::string_view name) const {
@@ -463,9 +464,15 @@ void Doc::integrate(Item item) {
   const bool parent_deleted = parent != nullptr && parent->deleted;
   const bool not_key_value = is_key_value && item.right.has_value();
   const bool already_deleted = content_kind(item.content) == ContentKind::deleted;
+  const bool counts = !is_key_value && !already_deleted && content_countable(item.content);
   const std::uint32_t length = content_length(item.content);
   const ID inserted = item.id;
   store_.insert(std::move(item));
+
+  // Item.integrate: only a visible list item adds to its type's length.
+  if (counts) {
+    box->length += length;
+  }
 
   // ContentDeleted.integrate records its range in the delete set and marks the item deleted.
   if (parent_deleted || not_key_value || already_deleted) {
@@ -518,8 +525,22 @@ void Doc::clear_container(ID parent) {
   }
 }
 
-bool Doc::delete_span(ID id, std::uint32_t len,
-                      std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
+// Item.delete and Item.integrate keep their type's length in step with what a reader can see.
+void Doc::adjust_length(const Item& item, std::int64_t delta) {
+  if (item.parent_sub.has_value()) {
+    return;
+  }
+  const std::optional<ID> parent = item_parent_id(item);
+  Container* box = parent.has_value() ? find_container(parent, {})
+                                      : find_container(std::nullopt, item_root_key(item));
+  if (box == nullptr) {
+    return;
+  }
+  const std::int64_t updated = std::int64_t{box->length} + delta;
+  box->length = static_cast<std::uint32_t>(updated < 0 ? 0 : updated);
+}
+
+bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
   bool changed = false;
   std::uint64_t position = id.clock;
   const std::uint64_t end = std::uint64_t{id.clock} + len;
@@ -554,6 +575,9 @@ bool Doc::delete_span(ID id, std::uint32_t len,
     item->deleted = true;
     changed = true;
     current_deletes().add(id.client, item->id.clock, content_length(item->content));
+    if (content_countable(item->content)) {
+      adjust_length(*item, -static_cast<std::int64_t>(content_length(item->content)));
+    }
     if (item->parent_sub.has_value()) {
       note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
     }
