@@ -242,7 +242,9 @@ void Doc::update_marker_changes(const Container& box, std::uint32_t index, std::
         if (node.has_value()) {
           const Item* landed = store_.item_at(*node);
           if (landed != nullptr && visible(*landed)) {
-            marker.index -= content_length(landed->content);
+            // A marker that a remote change left behind can sit before the items it walked over.
+            const std::uint32_t length = content_length(landed->content);
+            marker.index = marker.index > length ? marker.index - length : 0;
           }
         }
       }

@@ -154,7 +154,7 @@ const Vector* find_vector(const std::vector<Vector>& vectors, std::string_view n
 StateVector state_vector_of(const StateVectorCase& test) {
   StateVector state;
   for (const auto& [client, clock] : test.entries) {
-    state.set(client, clock);
+    (void)state.set(client, clock);
   }
   return state;
 }

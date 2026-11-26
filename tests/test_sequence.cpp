@@ -188,3 +188,35 @@ TEST_CASE("a position past the end is refused") {
   CHECK_EQ(doc.sequence_length(std::nullopt, "root"), 1u);
   CHECK_FALSE(doc.sequence_get(std::nullopt, "root", 1).has_value());
 }
+
+TEST_CASE("search markers stay right when a remote change shifts the list") {
+  // The markers a few local lookups leave behind must not survive a remote insert in front of them,
+  // or the next local edit lands at the wrong place.
+  Doc local(1, true);
+  for (std::size_t index = 0; index < 10; ++index) {
+    const Any value = Any{static_cast<std::int64_t>(index)};
+    REQUIRE(local.sequence_insert(std::nullopt, "list", index, std::span<const Any>(&value, 1)));
+  }
+  for (std::size_t index = 0; index < 10; ++index) {
+    REQUIRE(local.sequence_get(std::nullopt, "list", index).has_value());
+  }
+  const std::vector<byte> base = local.encode_state_as_update();
+
+  Doc remote(2, true);
+  REQUIRE(remote.apply_update(base).has_value());
+  const Any front = Any{std::int64_t{99}};
+  REQUIRE(remote.sequence_insert(std::nullopt, "list", 0, std::span<const Any>(&front, 1)));
+  const std::vector<byte> update = remote.encode_state_as_update(local.state_vector());
+  REQUIRE(local.apply_update(update).has_value());
+
+  Doc fresh(3, true);
+  REQUIRE(fresh.apply_update(base).has_value());
+  REQUIRE(fresh.apply_update(update).has_value());
+
+  const Any inserted = Any{"x"};
+  REQUIRE(local.sequence_insert(std::nullopt, "list", 5, std::span<const Any>(&inserted, 1)));
+  REQUIRE(fresh.sequence_insert(std::nullopt, "list", 5, std::span<const Any>(&inserted, 1)));
+  CHECK_EQ(local.sequence_length(std::nullopt, "list"), 12u);
+  CHECK(local.sequence_slice(std::nullopt, "list", 0, 12) ==
+        fresh.sequence_slice(std::nullopt, "list", 0, 12));
+}

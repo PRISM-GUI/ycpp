@@ -187,14 +187,17 @@ private:
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
   struct TransactionState {
-    explicit TransactionState(std::pmr::memory_resource* memory)
+    explicit TransactionState(std::pmr::memory_resource* memory, bool local = true)
         : before(memory), changed_keys(memory), changed_texts(memory), deletes(memory),
-          touched(memory) {}
+          local(local), touched(memory) {}
 
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
     std::pmr::vector<TextChange> changed_texts;
     DeleteSet deletes;
+    // A local transaction is one this document started; a remote one came from an update, and a
+    // remote change clears the search markers of every list it touches, as AbstractType does.
+    bool local = true;
     // Clients a split, delete or integrate touched. Yjs merges whoever changed; a split leaves the
     // client's state alone, so it has to be remembered separately or the halves stay apart.
     std::pmr::vector<ID> touched;
@@ -264,7 +267,7 @@ private:
   void local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
                  Content content);
   void local_erase(std::optional<ID> parent, std::string_view name, std::string_view key);
-  void begin_local();
+  void begin_local(bool local = true);
   void finish_local();
   void cancel_local();
   void run_cleanup(TransactionState& state);
@@ -272,6 +275,7 @@ private:
   void recycle(StatePointer state);
   DeleteSet& current_deletes();
   std::pmr::vector<KeyChange>& current_keys();
+  bool local_transaction() const;
   bool observer_registered(std::uint64_t id) const;
   void note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key);
   void dispatch_map_changes(const TransactionState& state);

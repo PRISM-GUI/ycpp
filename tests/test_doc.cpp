@@ -411,7 +411,7 @@ TEST_CASE("a state vector past the client state encodes no structs") {
   for (const std::uint32_t clock : {1u, 2u, 1000u, 0x7fffffffu, 0xffffffffu}) {
     INFO(clock);
     StateVector state;
-    state.set(21, clock);
+    (void)state.set(21, clock);
     CHECK(doc.encode_state_as_update(state) == std::vector<byte>{0x00, 0x00});
     CHECK(doc.encode_state_as_update() == test.updates.front());
   }
@@ -531,11 +531,11 @@ TEST_CASE("update listeners survive being added and removed from a handler") {
   watcher = doc.on_update(watch_once, &state);
   MapRef map = doc.map("root");
 
-  map.set("a", Any{1});
+  (void)map.set("a", Any{1});
   CHECK_EQ(first.size(), 1u);
   CHECK(second.empty());
 
-  map.set("b", Any{2});
+  (void)map.set("b", Any{2});
   REQUIRE_EQ(first.size(), 1u);
   REQUIRE_EQ(second.size(), 1u);
   CHECK(second.front() > 0u);
@@ -683,7 +683,7 @@ TEST_CASE("a long run of single key transactions merges as yjs does") {
   Doc doc(161, true);
   MapRef map = doc.map("root");
   for (std::int64_t value = 0; value < 20000; ++value) {
-    map.set("k", Any{value});
+    (void)map.set("k", Any{value});
   }
   CHECK_EQ(doc.to_json("root"), test.json);
   CHECK_EQ(encode_state_vector(doc), test.state_vector);
@@ -712,3 +712,41 @@ TEST_CASE("a duplicated client block applies only its last block") {
   CHECK_EQ(other.encode_state_as_update(), test.state);
 }
 
+
+TEST_CASE("an empty client block does not shift the keep-last mask") {
+  // readClientsStructRefs keys its refs by client, so the later block of client 7 wins. The mask
+  // that keeps only that block is indexed by wire position, which an empty block must not shift.
+  Encoder encoder;
+  const auto block = [&encoder](std::uint64_t client, std::string_view key, std::int64_t value) {
+    encoder.write_var_uint(1);
+    encoder.write_var_uint(client);
+    encoder.write_var_uint(0);
+    encoder.write_uint8(0x28);
+    encoder.write_var_uint(1);
+    encoder.write_var_string("root");
+    encoder.write_var_string(key);
+    encoder.write_var_uint(1);
+    encoder.write_any(Any{value});
+  };
+  encoder.write_var_uint(3);
+  block(7, "a", 1);
+  encoder.write_var_uint(0);
+  encoder.write_var_uint(9);
+  encoder.write_var_uint(0);
+  block(7, "b", 2);
+  encoder.write_var_uint(0);
+
+  Doc streamed(1, true);
+  REQUIRE(streamed.apply_update(encoder.bytes()).has_value());
+  CHECK_EQ(streamed.to_json("root"), R"({"b":2})");
+
+  const auto decoded = decode_update(encoder.bytes());
+  REQUIRE(decoded.has_value());
+  REQUIRE_EQ(decoded->store.clients.size(), 1u);
+  Doc rebuilt(1, true);
+  Encoder reencoded;
+  encode_update(reencoded, *decoded);
+  REQUIRE(rebuilt.apply_update(reencoded.bytes()).has_value());
+  CHECK_EQ(rebuilt.to_json("root"), streamed.to_json("root"));
+  CHECK(rebuilt.encode_state_as_update() == streamed.encode_state_as_update());
+}

@@ -32,7 +32,7 @@ class YcppDoc final : public EngineDoc {
 public:
   YcppDoc(std::uint64_t client_id, bool gc) : doc_(client_id, gc), map_(doc_.map("root")) {}
 
-  void set(std::string_view key, const Any& value) override { map_.set(key, value); }
+  void set(std::string_view key, const Any& value) override { (void)map_.set(key, value); }
 
   std::vector<byte> encode_state() const override { return doc_.encode_state_as_update(); }
 

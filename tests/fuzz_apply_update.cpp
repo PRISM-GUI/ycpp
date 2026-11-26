@@ -30,7 +30,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   ycpp::MapRef map = doc.map("root");
   (void)map.get("a");
   (void)map.size();
-  map.set("probe", ycpp::Any{1});
+  (void)map.set("probe", ycpp::Any{1});
   (void)map.to_json();
   return 0;
 }

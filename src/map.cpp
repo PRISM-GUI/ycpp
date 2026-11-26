@@ -1,6 +1,8 @@
 // yjs/src/types/YMap.js and the map helpers of yjs/src/types/AbstractType.js
 #include "ycpp/map.hpp"
 
+#include "ycpp/encoding.hpp"
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -76,11 +78,15 @@ std::optional<Any> MapRef::get(std::string_view key) const {
   return doc_->item_any(*item);
 }
 
-void MapRef::set(std::string_view key, const Any& value) {
+std::expected<void, Error> MapRef::set(std::string_view key, const Any& value) {
   if (doc_ == nullptr) {
-    return;
+    return std::unexpected(Error::unsupported);
+  }
+  if (!any_fits(value, max_any_depth)) {
+    return std::unexpected(Error::too_deep);
   }
   doc_->local_set(parent_, name_, key, value_content(value, doc_->memory()));
+  return {};
 }
 
 bool MapRef::erase(std::string_view key) {

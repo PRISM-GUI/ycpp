@@ -1,6 +1,8 @@
 // yjs/src/types/YText.js: the rich-text type, on the list core of src/sequence.cpp.
 #include "ycpp/text.hpp"
 
+#include "ycpp/encoding.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <string_view>
@@ -14,6 +16,17 @@
 namespace ycpp {
 
 namespace {
+
+// A format value or an attribute value is written as an Any too.
+bool attributes_fit(const AnyMap& attributes) {
+  for (const auto& entry : attributes.entries) {
+    if (!any_fits(entry.second, max_any_depth)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 
 ID tail_id(ID start, std::uint32_t length) {
   if (length <= 1) {
@@ -497,12 +510,17 @@ void TextRef::insert(std::size_t index, std::string_view text, const AnyMap& att
   doc_->finish_local();
 }
 
-void TextRef::insert_embed(std::size_t index, const Any& embed, const AnyMap& attributes) {
+std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& embed,
+                                                const AnyMap& attributes) {
+  if (!any_fits(embed, max_any_depth) || !attributes_fit(attributes)) {
+    return std::unexpected(Error::too_deep);
+  }
   doc_->begin_local();
   Doc::Container& container = box();
   Pos pos = position(container, static_cast<std::uint32_t>(index), attributes.entries.empty());
   write(container, pos, Content{ContentEmbed{embed}}, attributes);
   doc_->finish_local();
+  return {};
 }
 
 void TextRef::erase(std::size_t index, std::size_t length) {
@@ -516,9 +534,13 @@ void TextRef::erase(std::size_t index, std::size_t length) {
   doc_->finish_local();
 }
 
-void TextRef::format(std::size_t index, std::size_t length, const AnyMap& attributes) {
+std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length,
+                                          const AnyMap& attributes) {
+  if (!attributes_fit(attributes)) {
+    return std::unexpected(Error::too_deep);
+  }
   if (length == 0) {
-    return;
+    return {};
   }
   doc_->begin_local();
   Doc::Container& container = box();
@@ -527,9 +549,13 @@ void TextRef::format(std::size_t index, std::size_t length, const AnyMap& attrib
     rewrite(container, pos, static_cast<std::uint32_t>(length), attributes);
   }
   doc_->finish_local();
+  return {};
 }
 
-void TextRef::apply_delta(std::span<const Any> delta, bool sanitize) {
+std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool sanitize) {
+  if (!any_fits(Any{AnyArray{std::pmr::vector<Any>(delta.begin(), delta.end())}}, max_any_depth)) {
+    return std::unexpected(Error::too_deep);
+  }
   doc_->begin_local();
   Doc::Container& container = box();
   Pos pos{std::nullopt, container.start, 0, map_with(doc_->memory_)};
@@ -569,6 +595,7 @@ void TextRef::apply_delta(std::span<const Any> delta, bool sanitize) {
     }
   }
   doc_->finish_local();
+  return {};
 }
 
 std::size_t TextRef::cleanup_formatting() {

@@ -16,6 +16,7 @@
 
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
+#include "ycpp/text.hpp"
 
 using namespace ycpp;
 
@@ -221,9 +222,9 @@ TEST_CASE("map operations encode and notify as yjs does") {
   std::vector<std::string> transactions;
   const Connection connection = map.observe(record, &transactions);
 
-  map.set("a", Any{1});
-  map.set("b", Any{"two"});
-  map.set("a", Any{3});
+  (void)map.set("a", Any{1});
+  (void)map.set("b", Any{"two"});
+  (void)map.set("a", Any{3});
   CHECK(map.erase("b"));
 
   CHECK_EQ(map.to_json(), test.json);
@@ -245,8 +246,8 @@ TEST_CASE("nested maps render and encode as yjs does") {
   map.observe(record, &transactions);
 
   MapRef outer = map.map("outer");
-  outer.set("inner", Any{"value"});
-  map.set("n", Any{5});
+  (void)outer.set("inner", Any{"value"});
+  (void)map.set("n", Any{5});
 
   CHECK_EQ(map.to_json(), test.json);
   CHECK_EQ(outer.to_json(), "{\"inner\":\"value\"}");
@@ -264,8 +265,8 @@ TEST_CASE("concurrent map sets resolve as yjs does") {
   const Case& test = case_named("concurrent_set");
   Doc left(83, test.gc);
   Doc right(84, test.gc);
-  left.map("root").set("k", Any{"from-83"});
-  right.map("root").set("k", Any{"from-84"});
+  (void)left.map("root").set("k", Any{"from-83"});
+  (void)right.map("root").set("k", Any{"from-84"});
 
   REQUIRE_EQ(test.updates.size(), 2u);
   REQUIRE_EQ(left.encode_state_as_update(), test.updates[0]);
@@ -293,10 +294,10 @@ TEST_CASE("remote map changes notify observers per transaction") {
   target.map("root").observe(record, &transactions);
   MapRef source_map = source.map("root");
 
-  source_map.set("a", Any{1});
-  source_map.set("b", Any{"two"});
+  (void)source_map.set("a", Any{1});
+  (void)source_map.set("b", Any{"two"});
   REQUIRE(target.apply_update(source.encode_state_as_update()).has_value());
-  source_map.set("a", Any{2});
+  (void)source_map.set("a", Any{2});
   REQUIRE(target.apply_update(source.encode_state_as_update()).has_value());
   source_map.erase("b");
   REQUIRE(target.apply_update(source.encode_state_as_update()).has_value());
@@ -311,8 +312,8 @@ TEST_CASE("a doc with gc off keeps deleted map content") {
   const Case& test = case_named("gc_off_delete");
   Doc doc(88, test.gc);
   MapRef map = doc.map("root");
-  map.set("a", Any{1});
-  map.set("b", Any{2});
+  (void)map.set("a", Any{1});
+  (void)map.set("b", Any{2});
   CHECK(map.erase("a"));
 
   CHECK_EQ(map.to_json(), test.json);
@@ -325,7 +326,7 @@ TEST_CASE("a binary map value encodes as content binary") {
   Doc doc(89, test.gc);
   MapRef map = doc.map("root");
   const std::vector<byte> bytes{1, 2, 255};
-  map.set("bytes", Any{Binary{std::pmr::vector<byte>(bytes.begin(), bytes.end())}});
+  (void)map.set("bytes", Any{Binary{std::pmr::vector<byte>(bytes.begin(), bytes.end())}});
 
   CHECK_EQ(encode_state_vector(doc), test.state_vector);
   CHECK_EQ(doc.encode_state_as_update(), test.state);
@@ -345,8 +346,8 @@ TEST_CASE("map accessors read what was written") {
   CHECK_EQ(map.size(), 0u);
   CHECK(!map.get("x").has_value());
 
-  map.set("x", Any{"one"});
-  map.set("y", Any{true});
+  (void)map.set("x", Any{"one"});
+  (void)map.set("y", Any{true});
   CHECK_EQ(map.size(), 2u);
   CHECK(map.contains("x"));
 
@@ -371,8 +372,8 @@ TEST_CASE("replacing or deleting a nested map reports the emptied map as the old
     map.observe(record, &transactions);
 
     MapRef nested = map.map("m");
-    nested.set("inner", Any{1});
-    map.set("m", Any{"flat"});
+    (void)nested.set("inner", Any{1});
+    (void)map.set("m", Any{"flat"});
 
     CHECK_EQ(joined(transactions), test.events);
     CHECK_EQ(map.to_json(), test.json);
@@ -387,7 +388,7 @@ TEST_CASE("replacing or deleting a nested map reports the emptied map as the old
     map.observe(record, &transactions);
 
     MapRef nested = map.map("m");
-    nested.set("inner", Any{1});
+    (void)nested.set("inner", Any{1});
     CHECK(map.erase("m"));
 
     CHECK_EQ(joined(transactions), test.events);
@@ -427,14 +428,14 @@ TEST_CASE("json and embed values come back from a map") {
 TEST_CASE("a disconnected map handle stays inert") {
   Doc doc(43);
   MapRef map = doc.map("root");
-  map.set("n", Any{1});
+  (void)map.set("n", Any{1});
   CHECK(!map.map("n").connected());
 
   std::vector<std::string> transactions;
   Connection connection = map.observe(record, &transactions);
   connection.disconnect();
   CHECK(!connection.connected());
-  map.set("m", Any{2});
+  (void)map.set("m", Any{2});
   CHECK(transactions.empty());
 }
 
@@ -447,7 +448,7 @@ TEST_CASE("maps nested three deep render as yjs does") {
 
   MapRef outer = map.map("m");
   MapRef middle = outer.map("m");
-  middle.set("m", Any{1});
+  (void)middle.set("m", Any{1});
 
   CHECK_EQ(map.to_json(), test.json);
   CHECK_EQ(joined(transactions), test.events);
@@ -474,8 +475,8 @@ TEST_CASE("an observer that disconnects itself is not called again") {
   SelfDisconnecting state{&connection, &log};
   connection = map.observe(disconnect_self, &state);
 
-  map.set("a", Any{1});
-  map.set("b", Any{2});
+  (void)map.set("a", Any{1});
+  (void)map.set("b", Any{2});
 
   REQUIRE_EQ(log.size(), 1u);
   CHECK_EQ(log.front(), "a:add");
@@ -509,12 +510,12 @@ TEST_CASE("an observer added during dispatch hears only later transactions") {
   [[maybe_unused]] Connection watcher = map.observe(add_late_observer, &state);
   [[maybe_unused]] Connection other = map.observe(record, &second);
 
-  map.set("a", Any{1});
+  (void)map.set("a", Any{1});
   CHECK_EQ(joined(first), "a:add");
   CHECK_EQ(joined(second), "a:add");
   CHECK(late.empty());
 
-  map.set("b", Any{2});
+  (void)map.set("b", Any{2});
   CHECK_EQ(joined(first), "a:add/b:add");
   CHECK_EQ(joined(second), "a:add/b:add");
   CHECK_EQ(joined(late), "b:add");
@@ -543,7 +544,7 @@ TEST_CASE("an observer that removes itself does not stop the ones after it") {
   middle_connection = map.observe(remove_self, &state);
   map.observe(record, &after);
 
-  map.set("a", Any{1});
+  (void)map.set("a", Any{1});
 
   CHECK_EQ(joined(before), "a:add");
   CHECK_EQ(joined(middle), "a:add");
@@ -561,7 +562,7 @@ void echo_once(void* context, std::span<const MapChange>) {
     return;
   }
   state.done = true;
-  state.map->set("echo", Any{1});
+  (void)state.map->set("echo", Any{1});
 }
 
 TEST_CASE("a transaction opened by an observer runs after the current one") {
@@ -577,7 +578,7 @@ TEST_CASE("a transaction opened by an observer runs after the current one") {
     ++*static_cast<std::size_t*>(context);
   }, &updates);
 
-  map.set("a", Any{1});
+  (void)map.set("a", Any{1});
 
   CHECK_EQ(joined(log), "a:add/echo:add");
   CHECK_EQ(map.to_json(), R"({"a":1,"echo":1})");
@@ -591,7 +592,41 @@ TEST_CASE("an update listener may apply an update while being notified") {
     (void)static_cast<Doc*>(context)->apply_update(update);
   }, &doc);
   MapRef map = doc.map("root");
-  map.set("a", Any{1});
+  (void)map.set("a", Any{1});
   CHECK_EQ(map.to_json(), R"({"a":1})");
 }
 
+TEST_CASE("a value nested too deeply is refused instead of poisoning the document") {
+  Doc doc(97);
+  MapRef map = doc.map("root");
+  const auto nested = [](std::size_t depth) {
+    Any value{std::int64_t{1}};
+    for (std::size_t level = 0; level < depth; ++level) {
+      AnyArray items;
+      items.items.push_back(value);
+      value = Any{std::move(items)};
+    }
+    return value;
+  };
+  // The deepest value the decoder accepts must still round-trip through an encoded state.
+  const auto deepest = map.set("deep", nested(ycpp::max_any_depth));
+  REQUIRE(deepest.has_value());
+  Doc peer(98);
+  REQUIRE(peer.apply_update(doc.encode_state_as_update()).has_value());
+  CHECK_EQ(peer.to_json("root"), doc.to_json("root"));
+
+  const auto too_deep = map.set("deeper", nested(ycpp::max_any_depth + 1));
+  REQUIRE(!too_deep.has_value());
+  CHECK_EQ(too_deep.error(), Error::too_deep);
+
+  TextRef text = doc.text("body");
+  const auto embed = text.insert_embed(0, nested(ycpp::max_any_depth + 1));
+  REQUIRE(!embed.has_value());
+  CHECK_EQ(embed.error(), Error::too_deep);
+  AnyMap attributes;
+  attributes.entries.emplace_back("deep", nested(ycpp::max_any_depth + 1));
+  const auto formatted = text.format(0, 0, attributes);
+  REQUIRE(!formatted.has_value());
+  CHECK_EQ(formatted.error(), Error::too_deep);
+  CHECK_EQ(doc.to_json("root"), peer.to_json("root"));
+}

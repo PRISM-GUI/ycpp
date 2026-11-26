@@ -8,6 +8,8 @@
 #include <string_view>
 
 #include "ycpp/any.hpp"
+#include <expected>
+
 #include "ycpp/doc.hpp"
 #include "ycpp/item.hpp"
 
@@ -28,7 +30,9 @@ public:
   // max_any_depth levels deep: past that the snapshot stops (an Any that deep would recurse in its
   // own copy and destructor), and deeper maps are reached through map() instead.
   std::optional<Any> get(std::string_view key) const;
-  void set(std::string_view key, const Any& value);
+  // Error::too_deep when the value is nested deeper than peers accept: such an update could never
+  // be applied, by them or by this document after a reload.
+  std::expected<void, Error> set(std::string_view key, const Any& value);
   bool erase(std::string_view key);
   void clear();
 

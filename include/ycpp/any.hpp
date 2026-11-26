@@ -103,6 +103,10 @@ inline bool operator==(const AnyMap& lhs, const AnyMap& rhs) {
 // undefined renders as null: JSON has no undefined.
 std::string to_json(const Any& value);
 
+// Whether a value is shallow enough to be written: lib0's reader refuses an Any nested deeper than
+// max_any_depth, so a document must not create one. The walk stops at the limit.
+bool any_fits(const Any& value, std::size_t limit);
+
 // A JSON string literal, escaped as lib0's JSON output does.
 std::string to_json_string(std::string_view text);
 

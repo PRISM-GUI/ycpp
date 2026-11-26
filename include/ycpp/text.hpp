@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 
+#include <expected>
+
 #include "ycpp/doc.hpp"
 
 namespace ycpp {
@@ -32,10 +34,12 @@ public:
   // `attributes` maps a name to an Any; Any{nullptr} is JavaScript's null, which removes the
   // attribute. Positions past the end are clamped, as Yjs does.
   void insert(std::size_t index, std::string_view text, const AnyMap& attributes = {});
-  void insert_embed(std::size_t index, const Any& embed, const AnyMap& attributes = {});
+  std::expected<void, Error> insert_embed(std::size_t index, const Any& embed,
+                                         const AnyMap& attributes = {});
   void erase(std::size_t index, std::size_t length);
-  void format(std::size_t index, std::size_t length, const AnyMap& attributes = {});
-  void apply_delta(std::span<const Any> delta, bool sanitize = true);
+  std::expected<void, Error> format(std::size_t index, std::size_t length,
+                                   const AnyMap& attributes = {});
+  std::expected<void, Error> apply_delta(std::span<const Any> delta, bool sanitize = true);
 
   // Yjs cleanupYTextFormatting: drops formatting that no longer says anything. Returns the count.
   std::size_t cleanup_formatting();

@@ -395,4 +395,31 @@ std::string to_json(const Any& value) {
   return "null";
 }
 
+
+namespace {
+
+bool fits_depth(const Any& value, std::size_t depth, std::size_t limit) {
+  if (depth > limit) {
+    return false;
+  }
+  if (value.kind() == AnyKind::array) {
+    for (const Any& item : value.as_array().items) {
+      if (!fits_depth(item, depth + 1, limit)) {
+        return false;
+      }
+    }
+  } else if (value.kind() == AnyKind::map) {
+    for (const auto& entry : value.as_map().entries) {
+      if (!fits_depth(entry.second, depth + 1, limit)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+}
+
+bool any_fits(const Any& value, std::size_t limit) { return fits_depth(value, 0, limit); }
+
 }

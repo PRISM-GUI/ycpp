@@ -173,7 +173,7 @@ struct StreamedApply {
 }
 
 std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
-  begin_local();
+  begin_local(false);
   StreamedApply streamed{this, false};
   auto deletes = stream_update(
       update, memory_,
@@ -338,7 +338,7 @@ StateVector Doc::state_vector() const {
   for (const StructStore::ClientStructs& block : store_.clients) {
     // A block reserved for a pending update has no structs yet and no clock to report.
     if (!block.structs.empty()) {
-      vector.set(block.client, store_.state_of(block.client));
+      (void)vector.set(block.client, store_.state_of(block.client));
     }
   }
   return vector;
@@ -352,12 +352,17 @@ std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
 
 std::string Doc::to_json(std::string_view root) const { return container_json(std::nullopt, root); }
 
-void Doc::begin_local() {
+void Doc::begin_local(bool local) {
   StatePointer state = take_state();
   for (const StructStore::ClientStructs& block : store_.clients) {
-    state->before.set(block.client, store_.state_of(block.client));
+    (void)state->before.set(block.client, store_.state_of(block.client));
   }
+  state->local = local;
   transactions_.push_back(std::move(state));
+}
+
+bool Doc::local_transaction() const {
+  return transactions_.empty() || transactions_.back()->local;
 }
 
 Doc::StatePointer Doc::take_state() {
@@ -371,6 +376,7 @@ Doc::StatePointer Doc::take_state() {
   state->changed_texts.clear();
   state->deletes.clear();
   state->touched.clear();
+  state->local = true;
   return state;
 }
 

@@ -157,13 +157,13 @@ void replay(const Any& test) {
       text.insert(static_cast<std::size_t>(member(step, "index").as_integer()),
                   member(step, "value").as_string(), attributes_of(step));
     } else if (kind == "insert_embed") {
-      text.insert_embed(static_cast<std::size_t>(member(step, "index").as_integer()),
+      (void)text.insert_embed(static_cast<std::size_t>(member(step, "index").as_integer()),
                         member(step, "value"), attributes_of(step));
     } else if (kind == "erase") {
       text.erase(static_cast<std::size_t>(member(step, "index").as_integer()),
                  static_cast<std::size_t>(member(step, "count").as_integer()));
     } else if (kind == "format") {
-      text.format(static_cast<std::size_t>(member(step, "index").as_integer()),
+      (void)text.format(static_cast<std::size_t>(member(step, "index").as_integer()),
                   static_cast<std::size_t>(member(step, "count").as_integer()),
                   attributes_of(step));
     } else if (kind == "apply_delta") {
@@ -171,7 +171,7 @@ void replay(const Any& test) {
       for (const Any& operation : member(step, "ops").as_array().items) {
         delta.push_back(operation);
       }
-      text.apply_delta(delta);
+      (void)text.apply_delta(delta);
     } else if (kind == "update") {
       const std::vector<byte> update = decode_hex(member(step, "hex").as_string());
       REQUIRE(doc.apply_update(update).has_value());

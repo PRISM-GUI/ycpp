@@ -391,6 +391,10 @@ void Doc::integrate(Item item) {
   const bool is_key_value = item.parent_sub.has_value();
   if (!is_key_value) {
     note_text_change(box->parent, box->name);
+    if (!local_transaction()) {
+      // AbstractType._callObserver: a remote change clears the markers it may have invalidated.
+      box->markers.clear();
+    }
   }
 
   // Item.getMissing turns an item next to collected content into garbage as well.
@@ -585,6 +589,11 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
       note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
     } else {
       note_text_change(item_parent_id(*item), item_root_key(*item));
+      if (!local_transaction()) {
+        if (Container* box = find_container(item_parent_id(*item), item_root_key(*item))) {
+          box->markers.clear();
+        }
+      }
     }
     if (content_kind(item->content) == ContentKind::type) {
       append_children(item->id, pending);
