@@ -5,12 +5,12 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <memory_resource>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "fast_float/fast_float.h"
 #include "ycpp/encoding.hpp"
 
 namespace ycpp {
@@ -373,10 +373,11 @@ struct Parser {
       }
     }
     double real = 0.0;
-    const auto result = std::from_chars(first, last, real);
+    const auto result = fast_float::from_chars(first, last, real);
     if (result.ec == std::errc::result_out_of_range) {
-      return Any{first[0] == '-' ? -std::numeric_limits<double>::infinity()
-                                 : std::numeric_limits<double>::infinity()};
+      // JSON.parse clamps an overflowing literal to infinity and an underflowing one to zero;
+      // fast_float already leaves that clamped value in `real`.
+      return Any{real};
     }
     if (result.ec != std::errc{} || result.ptr != last) {
       return std::unexpected(Error::malformed);

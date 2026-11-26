@@ -23,12 +23,60 @@ for tool in "$cxx" "$size"; do
   fi
 done
 
-# A board build has no heap and no host headers, so the program only uses what ycpp itself needs.
+# A board build has no exception runtime and no host headers, so the program only uses what ycpp
+# itself needs.
 cat > "$build/main.cpp" <<'EOF'
+#include <cstdint>
+#include <cstdlib>
+#include <new>
+
 #include "ycpp/any.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
+
+// OOM aborts, as the library expects. Replacing the allocation hooks keeps libstdc++'s operator new
+// and the exception scaffolding it drags in out of the image.
+void* operator new(std::size_t size) {
+  void* const memory = std::malloc(size == 0 ? 1 : size);
+  if (memory == nullptr) {
+    std::abort();
+  }
+  return memory;
+}
+
+// The aligned form keeps the malloc'd pointer in front of the returned block so delete can free it.
+void* operator new(std::size_t size, std::align_val_t alignment) {
+  const std::size_t aligned = static_cast<std::size_t>(alignment);
+  const std::size_t room = (size == 0 ? 1 : size) + aligned + sizeof(void*);
+  void* const raw = std::malloc(room);
+  if (raw == nullptr) {
+    std::abort();
+  }
+  std::uintptr_t address = reinterpret_cast<std::uintptr_t>(raw) + sizeof(void*);
+  address = (address + aligned - 1) / aligned * aligned;
+  reinterpret_cast<void**>(address)[-1] = raw;
+  return reinterpret_cast<void*>(address);
+}
+
+void* operator new[](std::size_t size) { return ::operator new(size); }
+
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete(void* memory, std::align_val_t) noexcept {
+  if (memory != nullptr) {
+    std::free(reinterpret_cast<void**>(memory)[-1]);
+  }
+}
+void operator delete(void* memory, std::size_t, std::align_val_t) noexcept {
+  ::operator delete(memory, std::align_val_t{0});
+}
+void operator delete[](void* memory) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
+
+// libstdc++'s verbose terminate handler demangles the type name it prints; the demangler alone is
+// 32 KB of text. A board build is fine with the mangled name, so keep it out of the image.
+extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int*) { return nullptr; }
 
 // A sink the optimizer cannot see through, so the encoded bytes and the JSON are really produced.
 extern "C" [[gnu::noinline]] void board_sink(const unsigned char* data, unsigned long size) {
@@ -49,18 +97,44 @@ extern "C" int run() {
 }
 EOF
 
-flags="-std=c++23 -Os -mcpu=cortex-m7 -mthumb -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+flags="-std=c++23 -Os -DNDEBUG -mcpu=cortex-m7 -mthumb -fno-exceptions -fno-rtti -fno-threadsafe-statics \
   -ffunction-sections -fdata-sections -Wno-psabi -I$root/include -DYCPP_MAX_ANY_DEPTH=8"
+
+# The two wrapped dependencies, looked up so a wrap update does not need a version bump here.
+first_dir() {
+  for candidate in "$@"; do
+    if [ -d "$candidate" ] || [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+# shellcheck disable=SC2086
+dragonbox_include=$(first_dir "$root"/subprojects/dragonbox-*/include) || missing=1
+# shellcheck disable=SC2086
+dragonbox_source=$(first_dir "$root"/subprojects/dragonbox-*/source/dragonbox_to_chars.cpp) || missing=1
+# shellcheck disable=SC2086
+fast_float_include=$(first_dir "$root"/subprojects/fast_float-*/include) || missing=1
+if [ -n "${missing:-}" ]; then
+  echo "size_check: the wrapped dependencies are not downloaded, run meson subprojects download" >&2
+  exit 2
+fi
+flags="$flags -I$dragonbox_include -I$fast_float_include"
 
 # shellcheck disable=SC2086
 "$cxx" $flags -c "$build/main.cpp" -o "$build/main.o"
+mkdir -p "$build/ycpp" "$build/deps"
 objects=""
 for source in "$root"/src/*.cpp; do
-  object="$build/$(basename "$source" .cpp).o"
+  object="$build/ycpp/$(basename "$source" .cpp).o"
   # shellcheck disable=SC2086
   "$cxx" $flags -c "$source" -o "$object"
   objects="$objects $object"
 done
+# shellcheck disable=SC2086
+"$cxx" $flags -c "$dragonbox_source" -o "$build/deps/dragonbox_to_chars.o"
+objects="$objects $build/deps/dragonbox_to_chars.o"
 
 # shellcheck disable=SC2086
 # run() is the entry point, so --gc-sections keeps exactly what it reaches; nosys.specs stubs the syscalls.
@@ -70,7 +144,7 @@ done
 
 text=$("$size" "$build/size_check.elf" | awk 'NR == 2 { print $1 }')
 # ycpp's own share: the .text and .rodata input sections the linker kept from ycpp's objects.
-own=$(awk -v dir="$build/" '
+own=$(awk -v dir="$build/ycpp/" '
   /^Linker script and memory map/ { kept = 1; next }
   !kept { next }
   /^ \.(text|rodata)/ { if (NF >= 4 && index($4, dir) == 1) { sum += strtonum($3) } else { pending = 1 } next }

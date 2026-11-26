@@ -2,11 +2,11 @@
 #include "ycpp/any.hpp"
 
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <limits>
 #include <string>
 
+#include "dragonbox/dragonbox_to_chars.h"
 #include "ycpp/encoding.hpp"
 #include "ycpp/utf8.hpp"
 
@@ -182,11 +182,18 @@ std::string number_to_json(double value) {
   if (value == 0.0) {
     return "0";
   }
+  // Dragonbox rather than std::to_chars(double): libstdc++'s floating charconv costs ~200 KB of
+  // text on a Cortex-M target. The shortest round-trip digits are the same either way.
   std::array<char, 32> buffer{};
-  const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
-                                    std::chars_format::scientific);
-  return ecmascript_number(
-      std::string_view(buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())));
+  char* const end =
+      jkj::dragonbox::to_chars(value, buffer.data(), jkj::dragonbox::policy::cache::compact);
+  std::string scientific(buffer.data(), end);
+  for (char& letter : scientific) {
+    if (letter == 'E') {
+      letter = 'e';
+    }
+  }
+  return ecmascript_number(scientific);
 }
 
 std::string binary_to_json(std::span<const byte> bytes) {

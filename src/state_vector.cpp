@@ -2,6 +2,7 @@
 #include "ycpp/state_vector.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <utility>
@@ -15,21 +16,29 @@ bool client_before(const std::pair<std::uint64_t, std::uint32_t>& entry, std::ui
 }
 
 // A later entry for the same client wins, as Map.set does in readStateVector.
+// std::sort with the original position as tie-break keeps that order without the temporary buffer
+// std::stable_sort allocates (operator new(nothrow) drags the exception machinery in).
 void sort_and_dedupe(std::pmr::vector<std::pair<std::uint64_t, std::uint32_t>>& entries) {
-  std::stable_sort(entries.begin(), entries.end(),
-                   [](const std::pair<std::uint64_t, std::uint32_t>& lhs,
-                      const std::pair<std::uint64_t, std::uint32_t>& rhs) {
-                     return lhs.first < rhs.first;
-                   });
-  std::size_t write = 0;
-  for (std::size_t read = 0; read < entries.size(); ++read) {
+  std::pmr::vector<std::size_t> order(entries.get_allocator().resource());
+  order.resize(entries.size());
+  for (std::size_t index = 0; index < order.size(); ++index) {
+    order[index] = index;
+  }
+  std::sort(order.begin(), order.end(), [&entries](std::size_t lhs, std::size_t rhs) {
+    return entries[lhs].first != entries[rhs].first ? entries[lhs].first < entries[rhs].first
+                                                    : lhs < rhs;
+  });
+  std::pmr::vector<std::pair<std::uint64_t, std::uint32_t>> kept(entries.get_allocator().resource());
+  kept.reserve(order.size());
+  for (std::size_t position = 0; position < order.size(); ++position) {
     const bool last_of_client =
-        read + 1 == entries.size() || entries[read + 1].first != entries[read].first;
+        position + 1 == order.size() ||
+        entries[order[position + 1]].first != entries[order[position]].first;
     if (last_of_client) {
-      entries[write++] = entries[read];
+      kept.push_back(entries[order[position]]);
     }
   }
-  entries.resize(write);
+  entries = std::move(kept);
 }
 
 }

@@ -13,6 +13,11 @@ project(
 
 ycpp_include = include_directories('include')
 
+# Floating point formatting/parsing without libstdc++'s floating charconv, which costs ~200 KB of
+# text on Cortex-M (see scripts/size_check.sh).
+dragonbox_dep = dependency('dragonbox', fallback: ['dragonbox', 'dragonbox_dep'])
+fast_float_dep = dependency('FastFloat', fallback: ['fast_float', 'fast_float_dep'])
+
 ycpp_sources = files(
   'src/encoding.cpp',
   'src/any.cpp',
@@ -34,12 +39,14 @@ ycpp_lib = library(
   'ycpp',
   ycpp_sources,
   include_directories: ycpp_include,
+  dependencies: [dragonbox_dep, fast_float_dep],
   cpp_args: ['-fno-exceptions', ycpp_depth_arg],
 )
 
 ycpp_dep = declare_dependency(
   link_with: ycpp_lib,
   include_directories: ycpp_include,
+  dependencies: [dragonbox_dep, fast_float_dep],
   compile_args: [ycpp_depth_arg],
 )
 

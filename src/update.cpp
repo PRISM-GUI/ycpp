@@ -256,24 +256,29 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
 }
 
 // readClientsStructRefs keeps the last block for a client: its clientRefs Map overwrites.
-// Appending every block and sorting once keeps that O(n log n) instead of a linear find per block.
+// Sorting original positions keeps that order without stable_sort's temporary buffer.
 void keep_last_client_block(StructStore& store) {
-  std::stable_sort(store.clients.begin(), store.clients.end(),
-                   [](const StructStore::ClientStructs& lhs,
-                      const StructStore::ClientStructs& rhs) { return lhs.client < rhs.client; });
-  std::size_t write = 0;
-  for (std::size_t read = 0; read < store.clients.size(); ++read) {
-    const bool last_of_client = read + 1 == store.clients.size() ||
-                                store.clients[read + 1].client != store.clients[read].client;
+  std::pmr::vector<StructStore::ClientStructs>& blocks = store.clients;
+  std::pmr::vector<std::size_t> order(blocks.get_allocator().resource());
+  order.resize(blocks.size());
+  for (std::size_t index = 0; index < order.size(); ++index) {
+    order[index] = index;
+  }
+  std::sort(order.begin(), order.end(), [&blocks](std::size_t lhs, std::size_t rhs) {
+    return blocks[lhs].client != blocks[rhs].client ? blocks[lhs].client < blocks[rhs].client
+                                                    : lhs < rhs;
+  });
+  std::pmr::vector<StructStore::ClientStructs> kept(blocks.get_allocator().resource());
+  kept.reserve(order.size());
+  for (std::size_t position = 0; position < order.size(); ++position) {
+    const bool last_of_client =
+        position + 1 == order.size() ||
+        blocks[order[position + 1]].client != blocks[order[position]].client;
     if (last_of_client) {
-      // A self move-assignment empties a pmr vector, so only shift when a block was dropped.
-      if (write != read) {
-        store.clients[write] = std::move(store.clients[read]);
-      }
-      ++write;
+      kept.push_back(std::move(blocks[order[position]]));
     }
   }
-  store.clients.resize(write);
+  blocks = std::move(kept);
 }
 
 struct ContentWriter {
