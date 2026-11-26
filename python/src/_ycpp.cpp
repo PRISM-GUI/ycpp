@@ -99,11 +99,11 @@ std::string_view utf8(nb::handle text) {
   return {data, static_cast<std::size_t>(size)};
 }
 
-std::string to_key(nb::handle key) {
+std::string_view to_key(nb::handle key) {
   if (!PyUnicode_Check(key.ptr())) {
     throw nb::type_error("Key must be of type string");
   }
-  return std::string(utf8(key));
+  return utf8(key);
 }
 
 nb::object from_any(const Any& value);
@@ -157,7 +157,8 @@ nb::object from_any(const Any& value) {
 }
 
 Any to_any(nb::handle value, std::uintmax_t depth = 0) {
-  if (depth > max_depth) {
+  // The decoder refuses a container at depth max_depth, so a value may nest at most that far.
+  if (depth >= max_depth) {
     throw nb::value_error("Value is nested too deeply");
   }
   if (value.is_none()) {
@@ -208,14 +209,6 @@ Any to_any(nb::handle value, std::uintmax_t depth = 0) {
   throw nb::type_error("Value cannot be stored in a ycpp map");
 }
 
-#if defined(NB_FREE_THREADED)
-using DocMutex = nb::ft_mutex;
-using DocLock = nb::ft_lock_guard;
-#else
-using DocMutex = std::mutex;
-using DocLock = std::lock_guard<std::mutex>;
-#endif
-
 class LowDoc;
 class LowMap;
 
@@ -223,6 +216,10 @@ struct Ctx {
   LowDoc* owner = nullptr;
   int id = 0;
 };
+
+#if defined(NB_FREE_THREADED)
+using DocMutex = nb::ft_mutex;
+using DocLock = nb::ft_lock_guard;
 
 // The mutex is held for every call into the Doc, and it is taken with the GIL already released:
 // no thread ever waits for a Doc while blocking Python, and no Python object is touched inside the
@@ -238,6 +235,20 @@ private:
   nb::gil_scoped_release release_;
   DocLock lock_;
 };
+#else
+// With the GIL only one thread at a time runs inside a document, so the GIL itself is the lock:
+// taking a mutex or dropping the GIL here would only add overhead.
+using DocMutex = std::mutex;
+
+struct DocLock {
+  explicit DocLock(DocMutex&) {}
+};
+
+class Work {
+public:
+  explicit Work(DocMutex&) {}
+};
+#endif
 
 class LowMap {
 public:
@@ -359,7 +370,7 @@ public:
   }
 
   LowMap get_map(nb::handle name) {
-    const std::string root = to_key(name);
+    const std::string_view root = to_key(name);
     MapRef ref;
     {
       Work work(mutex_);
@@ -581,13 +592,13 @@ std::size_t LowMap::size() const {
 }
 
 bool LowMap::contains(nb::handle key) const {
-  const std::string name = to_key(key);
+  const std::string_view name = to_key(key);
   const Work work(doc_->mutex_);
   return ref_.contains(name);
 }
 
 nb::object LowMap::get(nb::handle key) const {
-  const std::string name = to_key(key);
+  const std::string_view name = to_key(key);
   std::optional<Any> value;
   {
     const Work work(doc_->mutex_);
@@ -597,18 +608,18 @@ nb::object LowMap::get(nb::handle key) const {
 }
 
 void LowMap::set(nb::handle key, nb::handle value) {
-  const std::string name = to_key(key);
+  const std::string_view name = to_key(key);
   const Any converted = to_any(value);
   {
     const Work work(doc_->mutex_);
     doc_->capture_before();
-    ref_.set(name, converted);
+    (void)ref_.set(name, converted);
   }
   doc_->drain();
 }
 
 bool LowMap::erase(nb::handle key) {
-  const std::string name = to_key(key);
+  const std::string_view name = to_key(key);
   bool erased = false;
   {
     const Work work(doc_->mutex_);
@@ -629,7 +640,7 @@ void LowMap::clear() {
 }
 
 LowMap LowMap::child(nb::handle key) const {
-  const std::string name = to_key(key);
+  const std::string_view name = to_key(key);
   const Work work(doc_->mutex_);
   if (!ref_.contains(name)) {
     return LowMap(doc_, MapRef{});
@@ -639,7 +650,7 @@ LowMap LowMap::child(nb::handle key) const {
 }
 
 LowMap LowMap::make_child(nb::handle key) {
-  const std::string name = to_key(key);
+  const std::string_view name = to_key(key);
   MapRef child;
   {
     const Work work(doc_->mutex_);

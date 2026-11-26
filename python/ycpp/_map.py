@@ -27,12 +27,12 @@ class Map:
                 self._set(key, item)
 
     def _set(self, key, value) -> None:
-        if isinstance(value, Map):
-            if self._ref.contains(key):
-                self._ref.erase(key)
-            value._integrate(self._doc, self._ref.make_child(key))
-        else:
+        if not isinstance(value, Map):
             self._ref.set(key, value)
+            return
+        if self._ref.contains(key):
+            self._ref.erase(key)
+        value._integrate(self._doc, self._ref.make_child(key))
 
     def _check_key(self, key) -> None:
         if not isinstance(key, str):
@@ -86,8 +86,11 @@ class Map:
 
     def __delitem__(self, key) -> None:
         self._check_key(key)
-        with self.doc.transaction():
+        doc = self.doc
+        try:
             self.integrated.erase(key)
+        finally:
+            doc._raise_observer_errors()
 
     def __getitem__(self, key):
         self._check_key(key)
@@ -99,8 +102,11 @@ class Map:
     def __setitem__(self, key, value) -> None:
         if not isinstance(key, str):
             raise RuntimeError("Key must be of type string")
-        with self.doc.transaction():
+        doc = self.doc
+        try:
             self._set(key, value)
+        finally:
+            doc._raise_observer_errors()
 
     def __iter__(self):
         return self.keys()
@@ -110,41 +116,39 @@ class Map:
 
     def get(self, *args):
         key, *default = args
-        with self.doc.transaction():
-            if self.__contains__(key):
-                return self[key]
-            return default[0] if default else None
+        if self.__contains__(key):
+            return self[key]
+        return default[0] if default else None
 
     def pop(self, *args):
         key, *default = args
-        with self.doc.transaction():
-            if not self.__contains__(key):
-                if not default:
-                    raise KeyError(key)
-                return default[0]
-            value = self[key]
-            if isinstance(value, Map):
-                value = value.to_py()
-            del self[key]
-            return value
+        if not self.__contains__(key):
+            if not default:
+                raise KeyError(key)
+            return default[0]
+        value = self[key]
+        if isinstance(value, Map):
+            value = value.to_py()
+        del self[key]
+        return value
 
     def keys(self):
-        with self.doc.transaction():
-            return iter(self.integrated.keys())
+        return iter(self.integrated.keys())
 
     def values(self):
-        with self.doc.transaction():
-            for key in self.integrated.keys():
-                yield self[key]
+        for key in self.integrated.keys():
+            yield self[key]
 
     def items(self):
-        with self.doc.transaction():
-            for key in self.integrated.keys():
-                yield key, self[key]
+        for key in self.integrated.keys():
+            yield key, self[key]
 
     def clear(self) -> None:
-        with self.doc.transaction():
+        doc = self.doc
+        try:
             self.integrated.clear()
+        finally:
+            doc._raise_observer_errors()
 
     def update(self, value) -> None:
         self._init(value)

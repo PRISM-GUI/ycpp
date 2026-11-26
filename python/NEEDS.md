@@ -1,7 +1,7 @@
 # C++ API requests from the Python bindings
 
 The bindings currently work around these limitations on the Python side. Each
-item would remove a workaround; none of them is required for correctness.
+item would remove a workaround; the last two are correctness issues.
 
 1. **Public transactions with an origin.** There is no way to begin/commit a
    transaction or attach an origin. Today every `set`/`erase`/`apply_update` is
@@ -30,13 +30,32 @@ item would remove a workaround; none of them is required for correctness.
    when the key already holds a map) would make the intent explicit and remove
    the "probe by side effect" pattern.
 
-5. **Working `TextRef` positions.** `TextRef` now exists, but positional
-   editing is unimplemented in `src/text.cpp`: `forward()`/`advance()` ignore
-   their arguments, so `insert(i, ...)` lands at index 0 or at the end and never
-   in between, `erase(0, n)` removes the whole text and `erase(i > 0, n)`
-   removes nothing. The Python package will ship `Text` (and `Array`, which
-   does not exist yet beyond `Doc::sequence_*`) once positions behave.
+5. **Deterministic client ordering in encoded state.** Encoded state vectors and
+   delete sets order their client entries by hash, while Yrs orders them
+   ascending. Contents are identical and both sides decode each other's bytes,
+   but `get_state()`/`get_update()` are not byte-comparable with Yrs for
+   multi-client documents. Sorting the entries when encoding would make them
+   identical.
 
-6. **Int-preserving deltas.** Text deltas decode `retain`/`delete` counts as
+6. **Atomic container write.** There is no `MapRef::set(key, AnyMap)`, so
+   replacing a key with a nested map is an `erase` plus a `map(key)` creation:
+   two transactions, two updates, and a window in which a concurrent reader sees
+   the key missing. A `set_map(key)` would make the replacement atomic.
+
+7. **Deterministic merge of re-entrant writes.** A write made from an observer
+   while `apply_update` is running is applied locally but can be missing from
+   the document's own encoded update: after a full exchange, a fresh document
+   fed every document's update resolves the key one way, while the document that
+   made the write still reports the other way. Reproducer:
+   `python/bench/torture_ft.py --threads 16 --ops 2000 --keys 2000`.
+
+8. **Working `TextRef` positions.** `TextRef` exists, but positional editing is
+   unimplemented in `src/text.cpp`: `forward()`/`advance()` ignore their
+   arguments, so `insert(i, ...)` lands at index 0 or at the end and never in
+   between, `erase(0, n)` removes the whole text and `erase(i > 0, n)` removes
+   nothing. The Python package will ship `Text` (and `Array`, which does not
+   exist yet beyond `Doc::sequence_*`) once positions behave.
+
+9. **Int-preserving deltas.** Text deltas decode `retain`/`delete` counts as
    floats through `Any`; pycrdt reports them as ints. A delta that kept counts
    as integers would avoid a converter on our side.

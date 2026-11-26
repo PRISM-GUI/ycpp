@@ -66,4 +66,4 @@ def invoke(doc, callback, argc: int, event) -> None:
         callback(*params[:argc])
     except Exception as exc:
         # pycrdt collects observer errors on the doc and raises them when the transaction exits.
-        doc._exceptions.append(exc)
+        doc._add_exception(exc)

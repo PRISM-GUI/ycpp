@@ -63,7 +63,6 @@ class Doc:
         self._guid = str(uuid.uuid4()) if guid is None else guid
         self._local = threading.local()
         self._subscriptions = []
-        self._exceptions = []
         self._roots = {}
         self._dispatcher = _Dispatcher(self)
         self._doc_observers = {}
@@ -99,10 +98,20 @@ class Doc:
             return current
         return Transaction(self, origin)
 
+    def _errors(self) -> list:
+        errors = getattr(self._local, "errors", None)
+        if errors is None:
+            errors = self._local.errors = []
+        return errors
+
+    def _add_exception(self, error) -> None:
+        self._errors().append(error)
+
     def _raise_observer_errors(self) -> None:
-        if self._exceptions:
-            exceptions = tuple(self._exceptions)
-            self._exceptions.clear()
+        errors = self._errors()
+        if errors:
+            exceptions = tuple(errors)
+            errors.clear()
             raise ExceptionGroup("Observer callback error", exceptions)
 
     def _unobserve(self, observer: int) -> None:
