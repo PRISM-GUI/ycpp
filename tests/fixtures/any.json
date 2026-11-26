@@ -1,0 +1,105 @@
+{
+  "lib0": "0.2.120",
+  "vectors": [
+    {
+      "name": "undefined",
+      "hex": "7f"
+    },
+    {
+      "name": "null",
+      "hex": "7e"
+    },
+    {
+      "name": "bool_false",
+      "hex": "79"
+    },
+    {
+      "name": "bool_true",
+      "hex": "78"
+    },
+    {
+      "name": "int_zero",
+      "hex": "7d00"
+    },
+    {
+      "name": "int_negative",
+      "hex": "7dd213"
+    },
+    {
+      "name": "int_max31",
+      "hex": "7dbfffffff0f"
+    },
+    {
+      "name": "int_min31",
+      "hex": "7dffffffff0f"
+    },
+    {
+      "name": "int_over31",
+      "hex": "7c4f000000"
+    },
+    {
+      "name": "int_negative_zero",
+      "hex": "7d40"
+    },
+    {
+      "name": "real_half",
+      "hex": "7c3f000000"
+    },
+    {
+      "name": "real_pi",
+      "hex": "7b400921fb54442d18"
+    },
+    {
+      "name": "real_infinity",
+      "hex": "7c7f800000"
+    },
+    {
+      "name": "big_int",
+      "hex": "7a0000010000000007"
+    },
+    {
+      "name": "string_empty",
+      "hex": "7700"
+    },
+    {
+      "name": "string_ascii",
+      "hex": "770568656c6c6f"
+    },
+    {
+      "name": "string_accent",
+      "hex": "770668c3a96c6c6f"
+    },
+    {
+      "name": "string_emoji",
+      "hex": "7704f09f9880"
+    },
+    {
+      "name": "string_mixed",
+      "hex": "770661f09f988062"
+    },
+    {
+      "name": "binary_empty",
+      "hex": "7400"
+    },
+    {
+      "name": "binary_small",
+      "hex": "7404000102ff"
+    },
+    {
+      "name": "array_empty",
+      "hex": "7500"
+    },
+    {
+      "name": "array_mixed",
+      "hex": "75057d01770374776f787e7f"
+    },
+    {
+      "name": "map_empty",
+      "hex": "7600"
+    },
+    {
+      "name": "map_simple",
+      "hex": "760201617d0101627502787e"
+    }
+  ]
+}

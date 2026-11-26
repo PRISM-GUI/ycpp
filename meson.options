@@ -1,0 +1,6 @@
+option('array', type: 'feature', value: 'disabled', description: 'Array type and API')
+option('text', type: 'feature', value: 'disabled', description: 'Text type with formatting')
+option('xml', type: 'feature', value: 'disabled', description: 'Xml fragment, element and text types')
+option('subdoc', type: 'feature', value: 'disabled', description: 'Subdocuments')
+option('undo', type: 'feature', value: 'disabled', description: 'Undo manager')
+option('v2', type: 'feature', value: 'disabled', description: 'Update encoding v2')

@@ -1,0 +1,291 @@
+// lib0/encoding.js (Encoder) and lib0/decoding.js (Decoder).
+#include "ycpp/encoding.hpp"
+
+#include <algorithm>
+#include <bit>
+
+namespace ycpp {
+
+namespace {
+
+constexpr std::uint64_t max_safe_integer = (std::uint64_t{1} << 53) - 1;
+constexpr byte continuation_bit = 0x80;
+constexpr byte sign_bit = 0x40;
+constexpr std::size_t max_var_uint_bytes = 8;
+constexpr std::size_t max_var_int_bytes = 9;
+
+std::uint64_t magnitude_of(std::int64_t value) {
+  return value < 0 ? ~static_cast<std::uint64_t>(value) + 1 : static_cast<std::uint64_t>(value);
+}
+
+std::int64_t apply_sign(std::uint64_t magnitude, bool negative) {
+  return negative ? -static_cast<std::int64_t>(magnitude) : static_cast<std::int64_t>(magnitude);
+}
+
+void append_big_endian(std::pmr::vector<byte>& buffer, std::uint64_t value, std::size_t width) {
+  for (std::size_t shift = (width - 1) * 8; shift != 0; shift -= 8) {
+    buffer.push_back(static_cast<byte>(value >> shift));
+  }
+  buffer.push_back(static_cast<byte>(value));
+}
+
+std::uint64_t read_big_endian(std::span<const byte> bytes) {
+  std::uint64_t value = 0;
+  for (const byte current : bytes) {
+    value = (value << 8) | current;
+  }
+  return value;
+}
+
+}
+
+Encoder::Encoder(std::pmr::memory_resource* memory) : buffer_(memory) {}
+
+void Encoder::write_var_uint(std::uint64_t value) {
+  while (value > 0x7f) {
+    write_uint8(static_cast<byte>(continuation_bit | (value & 0x7f)));
+    value >>= 7;
+  }
+  write_uint8(static_cast<byte>(value));
+}
+
+void Encoder::write_var_int(std::int64_t value) {
+  std::uint64_t remainder = magnitude_of(value);
+  const byte sign = value < 0 ? sign_bit : byte{0};
+  write_uint8(static_cast<byte>((remainder > 0x3f ? continuation_bit : byte{0}) | sign |
+                                (remainder & 0x3f)));
+  remainder >>= 6;
+  while (remainder > 0) {
+    write_uint8(static_cast<byte>((remainder > 0x7f ? continuation_bit : byte{0}) |
+                                  (remainder & 0x7f)));
+    remainder >>= 7;
+  }
+}
+
+void Encoder::write_var_string(std::string_view value) {
+  write_var_uint(value.size());
+  if (value.empty()) {
+    return;
+  }
+  const auto* data = reinterpret_cast<const byte*>(value.data());
+  buffer_.insert(buffer_.end(), data, data + value.size());
+}
+
+void Encoder::write_var_uint8_array(std::span<const byte> value) {
+  write_var_uint(value.size());
+  buffer_.insert(buffer_.end(), value.begin(), value.end());
+}
+
+void Encoder::write_uint8(byte value) {
+  buffer_.push_back(value);
+}
+
+void Encoder::write_float32(float value) {
+  append_big_endian(buffer_, std::bit_cast<std::uint32_t>(value), 4);
+}
+
+void Encoder::write_float64(double value) {
+  append_big_endian(buffer_, std::bit_cast<std::uint64_t>(value), 8);
+}
+
+void Encoder::write_big_int64(std::int64_t value) {
+  append_big_endian(buffer_, std::bit_cast<std::uint64_t>(value), 8);
+}
+
+Decoder::Decoder(std::span<const byte> data, std::pmr::memory_resource* memory)
+    : data_(data), memory_(memory) {}
+
+std::expected<std::span<const byte>, Error> Decoder::take(std::size_t count) {
+  if (count > data_.size() - position_) {
+    return std::unexpected(Error::truncated);
+  }
+  const std::span<const byte> taken = data_.subspan(position_, count);
+  position_ += count;
+  return taken;
+}
+
+std::expected<std::uint64_t, Error> Decoder::read_var_uint() {
+  const std::size_t start = position_;
+  std::uint64_t number = 0;
+  std::uint64_t multiplier = 1;
+  while (position_ < data_.size()) {
+    const byte current = data_[position_++];
+    number += (current & 0x7f) * multiplier;
+    multiplier *= 128;
+    if ((current & continuation_bit) == 0) {
+      if (number > max_safe_integer) {
+        return std::unexpected(Error::malformed);
+      }
+      return number;
+    }
+    if (position_ - start > max_var_uint_bytes) {
+      return std::unexpected(Error::malformed);
+    }
+  }
+  return std::unexpected(Error::truncated);
+}
+
+std::expected<std::int64_t, Error> Decoder::read_var_int() {
+  const std::size_t start = position_;
+  const auto lead = take(1);
+  if (!lead) {
+    return std::unexpected(lead.error());
+  }
+  const byte first = (*lead)[0];
+  const bool negative = (first & sign_bit) != 0;
+  std::uint64_t remainder = first & 0x3f;
+  if ((first & continuation_bit) == 0) {
+    return apply_sign(remainder, negative);
+  }
+  std::uint64_t multiplier = 64;
+  while (position_ < data_.size()) {
+    const byte current = data_[position_++];
+    remainder += (current & 0x7f) * multiplier;
+    multiplier *= 128;
+    if ((current & continuation_bit) == 0) {
+      if (remainder > max_safe_integer) {
+        return std::unexpected(Error::malformed);
+      }
+      return apply_sign(remainder, negative);
+    }
+    if (position_ - start > max_var_int_bytes) {
+      return std::unexpected(Error::malformed);
+    }
+  }
+  return std::unexpected(Error::truncated);
+}
+
+std::expected<std::pmr::string, Error> Decoder::read_var_string() {
+  const auto length = read_var_uint();
+  if (!length) {
+    return std::unexpected(length.error());
+  }
+  const auto bytes = take(static_cast<std::size_t>(*length));
+  if (!bytes) {
+    return std::unexpected(bytes.error());
+  }
+  if (bytes->empty()) {
+    return std::pmr::string(memory_);
+  }
+  return std::pmr::string(reinterpret_cast<const char*>(bytes->data()), bytes->size(), memory_);
+}
+
+std::expected<std::pmr::vector<byte>, Error> Decoder::read_var_uint8_array() {
+  const auto length = read_var_uint();
+  if (!length) {
+    return std::unexpected(length.error());
+  }
+  const auto bytes = take(static_cast<std::size_t>(*length));
+  if (!bytes) {
+    return std::unexpected(bytes.error());
+  }
+  return std::pmr::vector<byte>(bytes->begin(), bytes->end(), memory_);
+}
+
+std::expected<byte, Error> Decoder::read_uint8() {
+  const auto taken = take(1);
+  if (!taken) {
+    return std::unexpected(taken.error());
+  }
+  return (*taken)[0];
+}
+
+std::expected<float, Error> Decoder::read_float32() {
+  const auto bytes = take(4);
+  if (!bytes) {
+    return std::unexpected(bytes.error());
+  }
+  return std::bit_cast<float>(static_cast<std::uint32_t>(read_big_endian(*bytes)));
+}
+
+std::expected<double, Error> Decoder::read_float64() {
+  const auto bytes = take(8);
+  if (!bytes) {
+    return std::unexpected(bytes.error());
+  }
+  return std::bit_cast<double>(read_big_endian(*bytes));
+}
+
+std::expected<std::int64_t, Error> Decoder::read_big_int64() {
+  const auto bytes = take(8);
+  if (!bytes) {
+    return std::unexpected(bytes.error());
+  }
+  return std::bit_cast<std::int64_t>(read_big_endian(*bytes));
+}
+
+std::expected<Any, Error> Decoder::read_array() {
+  const auto count = read_var_uint();
+  if (!count) {
+    return std::unexpected(count.error());
+  }
+  AnyArray array{std::pmr::vector<Any>(memory_)};
+  array.items.reserve(std::min<std::uint64_t>(*count, data_.size() - position_));
+  for (std::uint64_t index = 0; index < *count; ++index) {
+    const auto item = read_any();
+    if (!item) {
+      return std::unexpected(item.error());
+    }
+    array.items.push_back(std::move(*item));
+  }
+  return Any{std::move(array)};
+}
+
+std::expected<Any, Error> Decoder::read_map() {
+  const auto count = read_var_uint();
+  if (!count) {
+    return std::unexpected(count.error());
+  }
+  AnyMap map{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory_)};
+  map.entries.reserve(std::min<std::uint64_t>(*count, (data_.size() - position_) / 2));
+  for (std::uint64_t index = 0; index < *count; ++index) {
+    auto key = read_var_string();
+    if (!key) {
+      return std::unexpected(key.error());
+    }
+    auto item = read_any();
+    if (!item) {
+      return std::unexpected(item.error());
+    }
+    map.entries.emplace_back(std::move(*key), std::move(*item));
+  }
+  return Any{std::move(map)};
+}
+
+std::expected<Any, Error> Decoder::read_any() {
+  const auto prefix = read_uint8();
+  if (!prefix) {
+    return std::unexpected(prefix.error());
+  }
+  switch (*prefix) {
+    case 127:
+      return Any{};
+    case 126:
+      return Any{nullptr};
+    case 125:
+      return read_var_int().transform([](std::int64_t value) { return Any{value}; });
+    case 124:
+      return read_float32().transform([](float value) { return Any{static_cast<double>(value)}; });
+    case 123:
+      return read_float64().transform([](double value) { return Any{value}; });
+    case 122:
+      return read_big_int64().transform([](std::int64_t value) { return Any{BigInt{value}}; });
+    case 121:
+      return Any{false};
+    case 120:
+      return Any{true};
+    case 119:
+      return read_var_string().transform([](std::pmr::string value) { return Any{std::move(value)}; });
+    case 118:
+      return read_map();
+    case 117:
+      return read_array();
+    case 116:
+      return read_var_uint8_array().transform(
+          [](std::pmr::vector<byte> value) { return Any{Binary{std::move(value)}}; });
+    default:
+      return std::unexpected(Error::malformed);
+  }
+}
+
+}

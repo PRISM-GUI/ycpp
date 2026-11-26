@@ -1,0 +1,65 @@
+// lib0/encoding.js (Encoder) and lib0/decoding.js (Decoder).
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory_resource>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "ycpp/any.hpp"
+#include "ycpp/error.hpp"
+
+namespace ycpp {
+
+class Encoder {
+public:
+  explicit Encoder(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
+
+  void write_var_uint(std::uint64_t value);
+  void write_var_int(std::int64_t value);
+  void write_var_string(std::string_view value);
+  void write_var_uint8_array(std::span<const byte> value);
+  void write_uint8(byte value);
+  void write_float32(float value);
+  void write_float64(double value);
+  void write_big_int64(std::int64_t value);
+  void write_any(const Any& value);
+
+  std::span<const byte> bytes() const { return buffer_; }
+  std::size_t size() const { return buffer_.size(); }
+
+private:
+  std::pmr::vector<byte> buffer_;
+};
+
+class Decoder {
+public:
+  explicit Decoder(std::span<const byte> data,
+                   std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
+
+  std::expected<std::uint64_t, Error> read_var_uint();
+  std::expected<std::int64_t, Error> read_var_int();
+  std::expected<std::pmr::string, Error> read_var_string();
+  std::expected<std::pmr::vector<byte>, Error> read_var_uint8_array();
+  std::expected<byte, Error> read_uint8();
+  std::expected<float, Error> read_float32();
+  std::expected<double, Error> read_float64();
+  std::expected<std::int64_t, Error> read_big_int64();
+  std::expected<Any, Error> read_any();
+
+  bool done() const { return position_ == data_.size(); }
+
+private:
+  std::expected<std::span<const byte>, Error> take(std::size_t count);
+  std::expected<Any, Error> read_array();
+  std::expected<Any, Error> read_map();
+
+  std::span<const byte> data_;
+  std::size_t position_ = 0;
+  std::pmr::memory_resource* memory_;
+};
+
+}
