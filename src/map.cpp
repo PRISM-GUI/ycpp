@@ -1,0 +1,171 @@
+// yjs/src/types/YMap.js and the map helpers of yjs/src/types/AbstractType.js
+#include "ycpp/map.hpp"
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace ycpp {
+
+namespace {
+
+// typeMapSet picks ContentBinary for a Uint8Array and ContentAny for everything else this build can
+// hold; AbstractType values reach the doc through MapRef::map instead.
+Content value_content(const Any& value, std::pmr::memory_resource* memory) {
+  if (value.kind() == AnyKind::binary) {
+    const std::span<const byte> bytes = value.as_binary();
+    return ContentBinary{std::pmr::vector<byte>(bytes.begin(), bytes.end(), memory)};
+  }
+  std::pmr::vector<Any> values(memory);
+  values.push_back(value);
+  return ContentAny{std::move(values)};
+}
+
+}
+
+MapRef Doc::map(std::string_view root_name) {
+  container_root(root_name);
+  return MapRef{this, std::nullopt, root_name};
+}
+
+const Item* MapRef::value_item(std::string_view key) const {
+  if (doc_ == nullptr) {
+    return nullptr;
+  }
+  const Doc::Container* box =
+      parent_.has_value() ? doc_->find_container(parent_, {}) : doc_->find_root(name_);
+  if (box == nullptr) {
+    return nullptr;
+  }
+  for (const auto& entry : box->keys) {
+    if (entry.first == key) {
+      return doc_->store_.item_at(entry.second);
+    }
+  }
+  return nullptr;
+}
+
+std::size_t MapRef::size() const {
+  if (doc_ == nullptr) {
+    return 0;
+  }
+  const Doc::Container* box =
+      parent_.has_value() ? doc_->find_container(parent_, {}) : doc_->find_root(name_);
+  if (box == nullptr) {
+    return 0;
+  }
+  std::size_t count = 0;
+  for (const auto& entry : box->keys) {
+    const Item* item = doc_->store_.item_at(entry.second);
+    if (item != nullptr && !item->deleted) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+bool MapRef::contains(std::string_view key) const {
+  const Item* item = value_item(key);
+  return item != nullptr && !item->deleted;
+}
+
+std::optional<Any> MapRef::get(std::string_view key) const {
+  const Item* item = value_item(key);
+  if (item == nullptr || item->deleted) {
+    return std::nullopt;
+  }
+  return doc_->content_any(item->content);
+}
+
+void MapRef::set(std::string_view key, const Any& value) {
+  if (doc_ == nullptr) {
+    return;
+  }
+  doc_->local_set(parent_, name_, key, value_content(value, doc_->memory()));
+}
+
+bool MapRef::erase(std::string_view key) {
+  if (doc_ == nullptr || !contains(key)) {
+    return false;
+  }
+  doc_->local_erase(parent_, name_, key);
+  return true;
+}
+
+void MapRef::clear() {
+  if (doc_ == nullptr) {
+    return;
+  }
+  const StateVector before = doc_->begin_local();
+  const Doc::Container* box =
+      parent_.has_value() ? doc_->find_container(parent_, {}) : doc_->find_root(name_);
+  if (box != nullptr) {
+    for (const auto& entry : box->keys) {
+      Item* item = doc_->store_.item_at(entry.second);
+      if (item != nullptr && !item->deleted) {
+        doc_->delete_range(item->id, content_length(item->content));
+      }
+    }
+  }
+  doc_->finish_local(before);
+}
+
+MapRef MapRef::map(std::string_view key) {
+  if (doc_ == nullptr) {
+    return MapRef{};
+  }
+  const Item* current = value_item(key);
+  if (current != nullptr && !current->deleted) {
+    if (content_kind(current->content) != ContentKind::type) {
+      return MapRef{};
+    }
+    return MapRef{doc_, current->id, {}};
+  }
+  doc_->local_set(parent_, name_, key,
+                  Content{ContentType{map_ref, std::pmr::string(doc_->memory())}});
+  const Item* created = value_item(key);
+  if (created == nullptr) {
+    return MapRef{};
+  }
+  return MapRef{doc_, created->id, {}};
+}
+
+void MapRef::for_each(Visitor visitor, void* context) const {
+  if (doc_ == nullptr || visitor == nullptr) {
+    return;
+  }
+  const Doc::Container* box =
+      parent_.has_value() ? doc_->find_container(parent_, {}) : doc_->find_root(name_);
+  if (box == nullptr) {
+    return;
+  }
+  for (const auto& entry : box->keys) {
+    const Item* item = doc_->store_.item_at(entry.second);
+    if (item == nullptr || item->deleted) {
+      continue;
+    }
+    const std::optional<Any> value = doc_->content_any(item->content);
+    if (value.has_value()) {
+      visitor(context, entry.first, *value);
+    }
+  }
+}
+
+std::string MapRef::to_json() const {
+  if (doc_ == nullptr) {
+    return "{}";
+  }
+  return doc_->container_json(parent_, name_);
+}
+
+Connection MapRef::observe(MapObserver handler, void* context) {
+  if (doc_ == nullptr) {
+    return Connection{};
+  }
+  return Connection{doc_, doc_->add_map_observer(parent_, name_, handler, context)};
+}
+
+}

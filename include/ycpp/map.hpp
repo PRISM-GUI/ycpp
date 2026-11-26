@@ -1,0 +1,57 @@
+// yjs/src/types/YMap.js and the map helpers of yjs/src/types/AbstractType.js
+#pragma once
+
+#include <cstddef>
+#include <memory_resource>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "ycpp/any.hpp"
+#include "ycpp/doc.hpp"
+#include "ycpp/item.hpp"
+
+namespace ycpp {
+
+// A map shared type: a root map (Doc::map) or a nested one (MapRef::map). Handles are cheap to
+// copy and stay valid as long as the Doc does.
+class MapRef {
+public:
+  MapRef() = default;
+
+  bool connected() const { return doc_ != nullptr; }
+  bool same_as(const MapRef& other) const { return doc_ == other.doc_ && parent_ == other.parent_; }
+
+  std::size_t size() const;
+  bool contains(std::string_view key) const;
+  std::optional<Any> get(std::string_view key) const;
+  void set(std::string_view key, const Any& value);
+  bool erase(std::string_view key);
+  void clear();
+
+  // The map under `key`, created when the key holds nothing. Disconnected when the key already
+  // holds a value that is not a map.
+  MapRef map(std::string_view key);
+
+  // Visits every key whose value reads back as an Any. Nested maps are reached with map(), and
+  // binary, JSON and embed values keep their content opaque here.
+  using Visitor = void (*)(void* context, std::string_view key, const Any& value);
+  void for_each(Visitor visitor, void* context) const;
+
+  // JSON with sorted keys, Y.Map.toJSON() with nested maps expanded.
+  std::string to_json() const;
+
+  Connection observe(MapObserver handler, void* context = nullptr);
+
+private:
+  friend class Doc;
+  MapRef(Doc* doc, std::optional<ID> parent, std::string_view name)
+      : doc_(doc), parent_(parent), name_(name, doc->memory()) {}
+  const Item* value_item(std::string_view key) const;
+
+  Doc* doc_ = nullptr;
+  std::optional<ID> parent_;
+  std::pmr::string name_;
+};
+
+}

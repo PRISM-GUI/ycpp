@@ -24,6 +24,7 @@ ycpp_sources = files(
   'src/update.cpp',
   'src/integrate.cpp',
   'src/doc.cpp',
+  'src/map.cpp',
 )
 
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))

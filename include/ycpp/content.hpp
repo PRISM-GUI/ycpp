@@ -26,6 +26,9 @@ enum class ContentKind : std::uint8_t {
 };
 
 // Type refs from ContentType.js. Only the element and hook refs are followed by a name.
+inline constexpr std::uint32_t array_ref = 0;
+inline constexpr std::uint32_t map_ref = 1;
+inline constexpr std::uint32_t text_ref = 2;
 inline constexpr std::uint32_t xml_element_ref = 3;
 inline constexpr std::uint32_t xml_hook_ref = 5;
 

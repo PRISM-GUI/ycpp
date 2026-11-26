@@ -158,6 +158,16 @@ Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view n
   return nullptr;
 }
 
+const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) const {
+  for (const Container& box : containers_) {
+    if (parent.has_value() ? box.parent == parent
+                           : (!box.parent.has_value() && box.name == name)) {
+      return &box;
+    }
+  }
+  return nullptr;
+}
+
 const Doc::Container* Doc::find_root(std::string_view name) const {
   for (const Container& box : containers_) {
     if (!box.parent.has_value() && box.name == name) {
@@ -170,6 +180,7 @@ const Doc::Container* Doc::find_root(std::string_view name) const {
 // simplify: one scan per key write. A map holds few keys, so a hash map would cost more than it
 // saves; revisit if a type with thousands of keys ever shows up in profiles.
 void Doc::set_key(Container& box, std::string_view key, ID id) {
+  note_key_change(box.parent, box.name, key);
   for (auto& entry : box.keys) {
     if (entry.first == key) {
       entry.second = id;
@@ -430,6 +441,13 @@ bool Doc::delete_range(ID id, std::uint32_t len) {
       item->deleted = true;
       applied_deletes_.add(id.client, clock, covered);
       changed = true;
+      if (item->parent_sub.has_value()) {
+        if (const auto* root_key = std::get_if<ParentKey>(&item->parent)) {
+          note_key_change(std::nullopt, root_key->key, *item->parent_sub);
+        } else if (const auto* parent_item = std::get_if<ParentItem>(&item->parent)) {
+          note_key_change(parent_item->id, {}, *item->parent_sub);
+        }
+      }
       if (content_kind(item->content) == ContentKind::type) {
         delete_children(item->id);
       }

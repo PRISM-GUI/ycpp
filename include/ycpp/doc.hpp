@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ycpp/any.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
 #include "ycpp/state_vector.hpp"
@@ -20,6 +21,7 @@
 namespace ycpp {
 
 class Doc;
+class MapRef;
 
 // Handle to an update observer. disconnecting is idempotent, and a Connection that outlives its Doc
 // is inert.
@@ -32,6 +34,7 @@ public:
 
 private:
   friend class Doc;
+  friend class MapRef;
   Connection(Doc* doc, std::uint64_t id) : doc_(doc), id_(id) {}
 
   Doc* doc_ = nullptr;
@@ -40,6 +43,20 @@ private:
 
 // Called once per transaction that changed the document, with that transaction's v1 update.
 using UpdateHandler = void (*)(void* context, std::span<const byte> update);
+
+// What a transaction did to one map key, as YEvent.keys reports it.
+enum class MapAction : std::uint8_t { added, updated, removed };
+
+struct MapChange {
+  std::pmr::string key;
+  MapAction action = MapAction::added;
+  // The value the key held before the transaction: absent for an add, and for a value this build
+  // cannot read back as an Any (a nested map, JSON or embed).
+  std::optional<Any> old_value;
+};
+
+// Called once per transaction that changed an observed map, with every key that changed.
+using MapObserver = void (*)(void* context, std::span<const MapChange> changes);
 
 class Doc {
 public:
@@ -50,6 +67,10 @@ public:
 
   std::uint64_t client_id() const { return client_id_; }
   bool gc() const { return gc_; }
+  std::pmr::memory_resource* memory() const { return memory_; }
+
+  // The root map named `root_name`, created on first use.
+  MapRef map(std::string_view root_name);
 
   std::expected<void, Error> apply_update(std::span<const byte> update);
 
@@ -89,11 +110,28 @@ private:
     std::uint32_t len = 0;
   };
 
+  // One key a transaction touched. Yjs keeps the same set per type in transaction.changed.
+  struct KeyChange {
+    std::optional<ID> parent;
+    std::pmr::string name;
+    std::pmr::string key;
+  };
+
+  struct MapObserverEntry {
+    std::uint64_t id = 0;
+    std::optional<ID> parent;
+    std::pmr::string name;
+    MapObserver handler = nullptr;
+    void* context = nullptr;
+  };
+
   friend class Connection;
+  friend class MapRef;
 
   Container& container_root(std::string_view name);
   Container& container_item(ID parent);
   Container* find_container(std::optional<ID> parent, std::string_view name);
+  const Container* find_container(std::optional<ID> parent, std::string_view name) const;
   const Container* find_root(std::string_view name) const;
   void set_key(Container& box, std::string_view key, ID id);
   std::optional<ID> key_head(const Container& box, std::string_view key) const;
@@ -120,6 +158,19 @@ private:
   void notify(std::span<const byte> update);
   void remove_observer(std::uint64_t id);
 
+  void local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
+                 Content content);
+  void local_erase(std::optional<ID> parent, std::string_view name, std::string_view key);
+  StateVector begin_local();
+  void finish_local(const StateVector& before);
+  void note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key);
+  void fire_map_changes(const StateVector& before);
+  std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
+                                 MapObserver handler, void* context);
+  std::optional<Any> content_any(const Content& content) const;
+  std::string container_json(std::optional<ID> parent, std::string_view name) const;
+  std::string item_json(const Item& item) const;
+
   std::uint64_t client_id_;
   bool gc_;
   std::pmr::memory_resource* memory_;
@@ -130,6 +181,8 @@ private:
   // Delete ranges this transaction marked, the equivalent of Yjs transaction.deleteSet: cleanup
   // collects garbage and merges structs only inside them.
   DeleteSet applied_deletes_;
+  std::pmr::vector<KeyChange> changed_keys_;
+  std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;
 };
