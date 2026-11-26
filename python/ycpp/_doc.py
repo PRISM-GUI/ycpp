@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+import weakref
+
+from . import _ycpp
+from ._event import MapEvent, Subscription, TransactionEvent, arg_count, invoke
+from ._map import Map
+from ._transaction import Transaction
+
+
+def _new_client_id() -> int:
+    return int.from_bytes(os.urandom(4), "little")
+
+
+class _Dispatcher:
+    """Routes low-level observer calls back to the owning Doc.
+
+    The low-level doc holds this object, so it must not hold the Doc: a strong reference would make
+    the Doc <-> extension pair an uncollectable cycle. The weak reference always resolves while an
+    event can fire, since an event only fires from a call on the Doc.
+    """
+
+    __slots__ = ("_doc",)
+
+    def __init__(self, doc: "Doc") -> None:
+        self._doc = weakref.ref(doc)
+
+    def doc_event(
+        self, observer: int, update: bytes, before: bytes, after: bytes
+    ) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_doc(observer, update, before, after)
+
+    def map_event(self, observer: int, payload: dict) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_map(observer, payload)
+
+
+class Doc:
+    """A shared document, shaped like pycrdt's Doc."""
+
+    def __init__(
+        self,
+        init: dict | None = None,
+        *,
+        client_id: int | None = None,
+        skip_gc: bool | None = None,
+        guid: str | None = None,
+        doc=None,
+        Model=None,
+        allow_multithreading: bool = False,
+    ) -> None:
+        if doc is not None:
+            raise TypeError("wrapping an existing document is not supported by ycpp")
+        self._doc = _ycpp.Doc(
+            _new_client_id() if client_id is None else client_id, not bool(skip_gc)
+        )
+        self._guid = str(uuid.uuid4()) if guid is None else guid
+        self._local = threading.local()
+        self._subscriptions = []
+        self._exceptions = []
+        self._roots = {}
+        self._dispatcher = _Dispatcher(self)
+        self._doc_observers = {}
+        self._map_observers = {}
+        for key, value in (init or {}).items():
+            self[key] = value
+
+    @property
+    def client_id(self) -> int:
+        return self._doc.client_id()
+
+    @property
+    def guid(self) -> str:
+        return self._guid
+
+    def _stack(self) -> list:
+        stack = getattr(self._local, "stack", None)
+        if stack is None:
+            stack = self._local.stack = []
+        return stack
+
+    def _current_transaction(self):
+        stack = self._stack()
+        return stack[-1] if stack else None
+
+    def transaction(self, origin=None) -> Transaction:
+        current = self._current_transaction()
+        if current is not None:
+            if origin is not None and origin != current.origin:
+                raise RuntimeError(
+                    "Nested transactions must have same origin as root transaction"
+                )
+            return current
+        return Transaction(self, origin)
+
+    def _raise_observer_errors(self) -> None:
+        if self._exceptions:
+            exceptions = tuple(self._exceptions)
+            self._exceptions.clear()
+            raise ExceptionGroup("Observer callback error", exceptions)
+
+    def _unobserve(self, observer: int) -> None:
+        self._doc_observers.pop(observer, None)
+        self._map_observers.pop(observer, None)
+        self._doc.unobserve(observer)
+
+    def _observe_map(self, ref) -> int:
+        return self._doc.observe_map(ref, self._dispatcher.map_event)
+
+    def _dispatch_doc(self, observer: int, update, before, after) -> None:
+        entry = self._doc_observers.get(observer)
+        if entry is None:
+            return
+        callback, argc = entry
+        event = TransactionEvent(update, before, after, self._event_transaction())
+        invoke(self, callback, argc, event)
+
+    def _dispatch_map(self, observer: int, payload: dict) -> None:
+        entry = self._map_observers.get(observer)
+        if entry is None:
+            return
+        target, callback, argc = entry
+        event = MapEvent(
+            target, self._wrap_map_values(payload), self._event_transaction()
+        )
+        invoke(self, callback, argc, event)
+
+    def _event_transaction(self) -> Transaction:
+        return self._current_transaction() or Transaction(self, None)
+
+    def _wrap_map_values(self, payload: dict) -> dict:
+        for change in payload.values():
+            value = change.get("newValue")
+            if isinstance(value, _ycpp.MapRef):
+                change["newValue"] = Map(_doc=self, _integrated=value)
+        return payload
+
+    def get_state(self) -> bytes:
+        return self._doc.state()
+
+    def get_update(self, state: bytes | None = None) -> bytes:
+        return self._doc.update(state)
+
+    def apply_update(self, update) -> None:
+        self._doc.apply_update(update)
+
+    def _root(self, key: str) -> Map:
+        root = self._roots.get(key)
+        if root is None:
+            root = Map(_doc=self, _integrated=self._doc.get_map(key))
+            self._roots[key] = root
+        return root
+
+    def __setitem__(self, key, value) -> None:
+        if not isinstance(key, str):
+            raise RuntimeError("Key must be of type string")
+        if isinstance(value, Map):
+            value._integrate(self, self._doc.get_map(key))
+        else:
+            raise TypeError("ycpp supports Map root types only")
+        self._roots[key] = value
+
+    def __getitem__(self, key):
+        if not isinstance(key, str):
+            raise RuntimeError("Key must be of type string")
+        return self._root(key)
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __contains__(self, key) -> bool:
+        return key in self._roots
+
+    def get(self, key: str, *, type: type = Map):
+        if type is not Map:
+            raise TypeError("ycpp supports Map root types only")
+        return self._root(key)
+
+    def keys(self):
+        return self._roots.keys()
+
+    def values(self):
+        return self._roots.values()
+
+    def items(self):
+        return self._roots.items()
+
+    def observe(self, callback) -> Subscription:
+        observer = self._doc.observe(self._dispatcher.doc_event)
+        self._doc_observers[observer] = (callback, arg_count(callback))
+        subscription = Subscription(self, observer)
+        self._subscriptions.append(subscription)
+        return subscription
+
+    def unobserve(self, subscription) -> None:
+        self._subscriptions.remove(subscription)
+        subscription.drop()
+
+    def __repr__(self) -> str:
+        return f"Doc(client_id={self.client_id}, guid={self._guid!r})"

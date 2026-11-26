@@ -1,0 +1,730 @@
+// nanobind core of the ycpp Python package: a thin, thread-safe facade over ycpp::Doc and
+// ycpp::MapRef. All the pycrdt-shaped API lives in the Python layer (ycpp/_*.py).
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
+
+#include <ycpp/any.hpp>
+#include <ycpp/doc.hpp>
+#include <ycpp/encoding.hpp>
+#include <ycpp/map.hpp>
+#include <ycpp/state_vector.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace nb = nanobind;
+
+namespace {
+
+using ycpp::Any;
+using ycpp::AnyArray;
+using ycpp::AnyKind;
+using ycpp::AnyMap;
+using ycpp::Binary;
+using ycpp::byte;
+using ycpp::Connection;
+using ycpp::Decoder;
+using ycpp::Doc;
+using ycpp::Encoder;
+using ycpp::Error;
+using ycpp::MapAction;
+using ycpp::MapChange;
+using ycpp::MapRef;
+using ycpp::StateVector;
+
+// ycpp refuses to decode an Any nested deeper than this; refuse to build one too, so a deep Python
+// value cannot exhaust the C++ stack on the way in.
+constexpr std::uintmax_t max_depth = ycpp::max_any_depth;
+// Above 2**53 a double no longer names every integer, so pycrdt hands those back as Python ints.
+constexpr double two_pow_53 = 9007199254740992.0;
+constexpr double two_pow_63 = 9223372036854775808.0;
+
+[[noreturn]] void throw_python_error() { throw nb::python_error(); }
+
+const char* error_name(Error error) {
+  switch (error) {
+    case Error::truncated:
+      return "truncated data";
+    case Error::malformed:
+      return "malformed data";
+    case Error::unsupported:
+      return "unsupported data";
+  }
+  return "malformed data";
+}
+
+// A borrowed view of any Python buffer (bytes, bytearray, memoryview, ...), released on scope exit.
+class Buffer {
+public:
+  explicit Buffer(nb::handle source) {
+    if (PyObject_GetBuffer(source.ptr(), &view_, PyBUF_SIMPLE) != 0) {
+      throw_python_error();
+    }
+    held_ = true;
+  }
+
+  Buffer(const Buffer&) = delete;
+  Buffer& operator=(const Buffer&) = delete;
+
+  ~Buffer() {
+    if (held_) {
+      PyBuffer_Release(&view_);
+    }
+  }
+
+  std::span<const byte> bytes() const {
+    return {static_cast<const byte*>(view_.buf), static_cast<std::size_t>(view_.len)};
+  }
+
+private:
+  Py_buffer view_{};
+  bool held_ = false;
+};
+
+std::string_view utf8(nb::handle text) {
+  Py_ssize_t size = 0;
+  const char* data = PyUnicode_AsUTF8AndSize(text.ptr(), &size);
+  if (data == nullptr) {
+    throw_python_error();
+  }
+  return {data, static_cast<std::size_t>(size)};
+}
+
+std::string to_key(nb::handle key) {
+  if (!PyUnicode_Check(key.ptr())) {
+    throw nb::type_error("Key must be of type string");
+  }
+  return std::string(utf8(key));
+}
+
+nb::object from_any(const Any& value);
+
+nb::object number_from_any(const Any& value) {
+  const bool integer = value.kind() == AnyKind::integer;
+  const double real = integer ? static_cast<double>(value.as_integer()) : value.as_real();
+  const double magnitude = std::fabs(real);
+  if (magnitude >= two_pow_53 && magnitude < two_pow_63 && std::fmod(real, 1.0) == 0.0) {
+    return nb::int_(static_cast<std::int64_t>(real));
+  }
+  return nb::float_(real);
+}
+
+nb::object from_any(const Any& value) {
+  switch (value.kind()) {
+    case AnyKind::undefined:
+    case AnyKind::null:
+      return nb::none();
+    case AnyKind::boolean:
+      return nb::bool_(value.as_bool());
+    case AnyKind::integer:
+    case AnyKind::real:
+      return number_from_any(value);
+    case AnyKind::big_int:
+      return nb::int_(value.as_big_int());
+    case AnyKind::string: {
+      const std::string_view text = value.as_string();
+      return nb::str(text.data(), text.size());
+    }
+    case AnyKind::binary: {
+      const std::span<const byte> bytes = value.as_binary();
+      return nb::bytearray(bytes.data(), bytes.size());
+    }
+    case AnyKind::array: {
+      nb::list items;
+      for (const Any& item : value.as_array().items) {
+        items.append(from_any(item));
+      }
+      return items;
+    }
+    case AnyKind::map: {
+      nb::dict entries;
+      for (const auto& [key, item] : value.as_map().entries) {
+        entries[nb::str(key.data(), key.size())] = from_any(item);
+      }
+      return entries;
+    }
+  }
+  return nb::none();
+}
+
+Any to_any(nb::handle value, std::uintmax_t depth = 0) {
+  if (depth > max_depth) {
+    throw nb::value_error("Value is nested too deeply");
+  }
+  if (value.is_none()) {
+    return Any(nullptr);
+  }
+  if (PyBool_Check(value.ptr())) {
+    return Any(nb::cast<bool>(value));
+  }
+  // ycpp writes numbers as lib0 Any, exactly like Yrs: a Python int becomes a double.
+  if (PyLong_Check(value.ptr())) {
+    const double number = PyLong_AsDouble(value.ptr());
+    if (number == -1.0 && PyErr_Occurred() != nullptr) {
+      throw_python_error();
+    }
+    return Any(number);
+  }
+  if (PyFloat_Check(value.ptr())) {
+    return Any(nb::cast<double>(value));
+  }
+  if (PyUnicode_Check(value.ptr())) {
+    return Any(utf8(value));
+  }
+  if (PyObject_CheckBuffer(value.ptr()) && !PyUnicode_Check(value.ptr())) {
+    const Buffer buffer(value);
+    const std::span<const byte> bytes = buffer.bytes();
+    return Any(Binary{std::pmr::vector<byte>(bytes.begin(), bytes.end())});
+  }
+  if (PyList_Check(value.ptr()) || PyTuple_Check(value.ptr())) {
+    AnyArray items;
+    const Py_ssize_t size = PySequence_Size(value.ptr());
+    for (Py_ssize_t index = 0; index < size; ++index) {
+      nb::object item = nb::steal<nb::object>(PySequence_GetItem(value.ptr(), index));
+      items.items.push_back(to_any(item, depth + 1));
+    }
+    return Any(std::move(items));
+  }
+  if (PyDict_Check(value.ptr())) {
+    AnyMap entries;
+    PyObject* key = nullptr;
+    PyObject* item = nullptr;
+    Py_ssize_t position = 0;
+    while (PyDict_Next(value.ptr(), &position, &key, &item)) {
+      entries.entries.emplace_back(to_key(nb::borrow<nb::object>(key)),
+                                    to_any(nb::borrow<nb::object>(item), depth + 1));
+    }
+    return Any(std::move(entries));
+  }
+  throw nb::type_error("Value cannot be stored in a ycpp map");
+}
+
+#if defined(NB_FREE_THREADED)
+using DocMutex = nb::ft_mutex;
+using DocLock = nb::ft_lock_guard;
+#else
+using DocMutex = std::mutex;
+using DocLock = std::lock_guard<std::mutex>;
+#endif
+
+class LowDoc;
+class LowMap;
+
+struct Ctx {
+  LowDoc* owner = nullptr;
+  int id = 0;
+};
+
+// The mutex is held for every call into the Doc, and it is taken with the GIL already released:
+// no thread ever waits for a Doc while blocking Python, and no Python object is touched inside the
+// critical section. Unlocking happens before the GIL is reacquired (member order).
+class Work {
+public:
+  explicit Work(DocMutex& mutex) : release_(), lock_(mutex) {}
+
+  Work(const Work&) = delete;
+  Work& operator=(const Work&) = delete;
+
+private:
+  nb::gil_scoped_release release_;
+  DocLock lock_;
+};
+
+class LowMap {
+public:
+  LowMap() = default;
+  LowMap(LowDoc* doc, MapRef ref) : doc_(doc), ref_(std::move(ref)) {}
+
+  LowDoc& doc() const { return *doc_; }
+  const MapRef& ref() const { return ref_; }
+  bool connected() const { return ref_.connected(); }
+  bool same_as(const LowMap& other) const { return ref_.same_as(other.ref_); }
+
+  std::size_t size() const;
+  bool contains(nb::handle key) const;
+  nb::object get(nb::handle key) const;
+  void set(nb::handle key, nb::handle value);
+  bool erase(nb::handle key);
+  void clear();
+  LowMap child(nb::handle key) const;
+  LowMap make_child(nb::handle key);
+  nb::list keys() const;
+  nb::dict as_dict() const;
+  nb::str to_json() const;
+
+private:
+  static void collect_key(void* raw, std::string_view key, const Any& value);
+  static void collect_entry(void* raw, std::string_view key, const Any& value);
+
+  LowDoc* doc_ = nullptr;
+  MapRef ref_;
+};
+
+struct QueuedChange {
+  std::string key;
+  MapAction action = MapAction::added;
+  std::optional<Any> old_value;
+  std::optional<Any> new_value;
+  std::optional<LowMap> new_map;
+};
+
+struct QueuedEvent {
+  int observer = 0;
+  bool is_map = false;
+  std::vector<byte> update;
+  std::vector<QueuedChange> changes;
+};
+
+struct ObserverEntry {
+  int id = 0;
+  bool is_map = false;
+  nb::object callback;
+  Connection connection;
+  MapRef map;
+  std::unique_ptr<Ctx> context;
+};
+
+class LowDoc {
+  friend class LowMap;
+
+public:
+  LowDoc(std::uint64_t client_id, bool gc) : doc_(client_id, gc) {}
+
+  LowDoc(const LowDoc&) = delete;
+  LowDoc& operator=(const LowDoc&) = delete;
+
+  ~LowDoc() {
+    for (const std::unique_ptr<ObserverEntry>& entry : observers_) {
+      entry->connection.disconnect();
+    }
+  }
+
+  std::uint64_t client_id() const { return doc_.client_id(); }
+
+  nb::bytes state() {
+    std::vector<byte> encoded;
+    {
+      Work work(mutex_);
+      encoded = encode_state();
+    }
+    drain();
+    return nb::bytes(encoded.data(), encoded.size());
+  }
+
+  nb::bytes update(nb::handle state) {
+    std::vector<byte> encoded;
+    if (state.is_none()) {
+      Work work(mutex_);
+      encoded = doc_.encode_state_as_update();
+    } else {
+      const Buffer buffer(state);
+      Work work(mutex_);
+      const std::span<const byte> bytes = buffer.bytes();
+      Decoder decoder(bytes);
+      std::expected<StateVector, Error> vector = StateVector::decode(decoder);
+      if (!vector.has_value()) {
+        throw nb::value_error(error_name(vector.error()));
+      }
+      encoded = doc_.encode_state_as_update(*vector);
+    }
+    drain();
+    return nb::bytes(encoded.data(), encoded.size());
+  }
+
+  void apply_update(nb::handle update) {
+    const Buffer buffer(update);
+    std::optional<Error> failure;
+    {
+      Work work(mutex_);
+      capture_before();
+      const std::span<const byte> bytes = buffer.bytes();
+      const std::expected<void, Error> applied = doc_.apply_update(bytes);
+      if (!applied.has_value()) {
+        failure = applied.error();
+      }
+    }
+    drain();
+    if (failure.has_value()) {
+      throw nb::value_error(error_name(*failure));
+    }
+  }
+
+  LowMap get_map(nb::handle name) {
+    const std::string root = to_key(name);
+    MapRef ref;
+    {
+      Work work(mutex_);
+      ref = doc_.map(root);
+    }
+    return LowMap(this, ref);
+  }
+
+  int observe(nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, false);
+    entry->connection = doc_.on_update(&LowDoc::on_doc_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_map(LowMap map, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, true);
+    entry->map = map.ref();
+    if (!entry->map.connected()) {
+      return 0;
+    }
+    entry->connection = entry->map.observe(&LowDoc::on_map_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  void unobserve(int id) {
+    DocLock guard(mutex_);
+    for (auto entry = observers_.begin(); entry != observers_.end(); ++entry) {
+      if ((*entry)->id == id) {
+        (*entry)->connection.disconnect();
+        observers_.erase(entry);
+        return;
+      }
+    }
+  }
+
+  void drain() {
+    for (;;) {
+      QueuedEvent event;
+      nb::object callback;
+      std::vector<byte> before;
+      std::vector<byte> after;
+      {
+        DocLock guard(mutex_);
+        if (queue_.empty()) {
+          return;
+        }
+        event = std::move(queue_.front());
+        queue_.pop_front();
+        ObserverEntry* entry = find_entry(event.observer);
+        if (entry == nullptr) {
+          continue;
+        }
+        callback = entry->callback;
+        if (!event.is_map) {
+          before = pending_before_;
+          after = encode_state();
+        }
+      }
+      invoke(event, callback, before, after);
+    }
+  }
+
+  // Mutation helpers, called with the mutex held.
+  void capture_before() {
+    if (has_doc_observers()) {
+      pending_before_ = encode_state();
+    }
+  }
+
+  void queue_doc_event(int id, std::span<const byte> update) {
+    QueuedEvent event;
+    event.observer = id;
+    event.is_map = false;
+    event.update.assign(update.begin(), update.end());
+    queue_.push_back(std::move(event));
+  }
+
+  void queue_map_event(int id, const MapRef& map, std::span<const MapChange> changes) {
+    QueuedEvent event;
+    event.observer = id;
+    event.is_map = true;
+    for (const MapChange& change : changes) {
+      QueuedChange queued;
+      queued.key = std::string(change.key);
+      queued.action = change.action;
+      queued.old_value = change.old_value;
+      if (change.action != MapAction::removed) {
+        MapRef probe = map;
+        const MapRef child = map.contains(change.key) ? probe.map(change.key) : MapRef{};
+        if (child.connected()) {
+          queued.new_map.emplace(this, child);
+        } else {
+          queued.new_value = map.get(change.key);
+        }
+      }
+      event.changes.push_back(std::move(queued));
+    }
+    queue_.push_back(std::move(event));
+  }
+
+  std::vector<byte> encode_state() const {
+    const StateVector vector = doc_.state_vector();
+    Encoder encoder;
+    vector.encode(encoder);
+    const std::span<const byte> bytes = encoder.bytes();
+    return std::vector<byte>(bytes.begin(), bytes.end());
+  }
+
+private:
+  static void on_doc_update(void* raw, std::span<const byte> update) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    context->owner->queue_doc_event(context->id, update);
+  }
+
+  static void on_map_update(void* raw, std::span<const MapChange> changes) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    ObserverEntry* entry = context->owner->find_entry(context->id);
+    if (entry == nullptr) {
+      return;
+    }
+    context->owner->queue_map_event(context->id, entry->map, changes);
+  }
+
+  std::unique_ptr<ObserverEntry> make_entry(nb::object callback, bool is_map) {
+    // The id alone is handed to ycpp, so the entry can be dropped while a queued event still names
+    // it: the dispatcher simply skips an observer it no longer knows.
+    auto entry = std::make_unique<ObserverEntry>();
+    entry->id = ++last_observer_;
+    entry->is_map = is_map;
+    entry->callback = std::move(callback);
+    entry->context = std::make_unique<Ctx>(this, entry->id);
+    return entry;
+  }
+
+  ObserverEntry* find_entry(int id) {
+    for (const std::unique_ptr<ObserverEntry>& entry : observers_) {
+      if (entry->id == id) {
+        return entry.get();
+      }
+    }
+    return nullptr;
+  }
+
+  bool has_doc_observers() const {
+    for (const std::unique_ptr<ObserverEntry>& entry : observers_) {
+      if (!entry->is_map) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static nb::dict map_payload(const QueuedEvent& event) {
+    nb::dict keys;
+    for (const QueuedChange& change : event.changes) {
+      nb::dict item;
+      switch (change.action) {
+        case MapAction::added:
+          item["action"] = nb::str("add");
+          break;
+        case MapAction::updated:
+          item["action"] = nb::str("update");
+          break;
+        case MapAction::removed:
+          item["action"] = nb::str("delete");
+          break;
+      }
+      if (change.action != MapAction::added && change.old_value.has_value()) {
+        item["oldValue"] = from_any(*change.old_value);
+      }
+      if (change.action != MapAction::removed) {
+        if (change.new_map.has_value()) {
+          item["newValue"] = nb::cast(*change.new_map);
+        } else if (change.new_value.has_value()) {
+          item["newValue"] = from_any(*change.new_value);
+        } else {
+          item["newValue"] = nb::none();
+        }
+      }
+      keys[nb::str(change.key.data(), change.key.size())] = item;
+    }
+    return keys;
+  }
+
+  static void invoke(const QueuedEvent& event, const nb::object& callback,
+                     const std::vector<byte>& before, const std::vector<byte>& after) {
+    try {
+      const nb::int_ observer(event.observer);
+      if (event.is_map) {
+        nb::object result = callback(observer, map_payload(event));
+        (void)result;
+      } else {
+        nb::object result = callback(observer, nb::bytes(event.update.data(), event.update.size()),
+                                     nb::bytes(before.data(), before.size()),
+                                     nb::bytes(after.data(), after.size()));
+        (void)result;
+      }
+    } catch (nb::python_error&) {
+      // Same contract as pycrdt: an observer that raises does not break the writer.
+      PyErr_Clear();
+    }
+  }
+
+  DocMutex mutex_;
+  Doc doc_;
+  std::vector<std::unique_ptr<ObserverEntry>> observers_;
+  std::deque<QueuedEvent> queue_;
+  std::vector<byte> pending_before_;
+  int last_observer_ = 0;
+};
+
+std::size_t LowMap::size() const {
+  const Work work(doc_->mutex_);
+  return ref_.size();
+}
+
+bool LowMap::contains(nb::handle key) const {
+  const std::string name = to_key(key);
+  const Work work(doc_->mutex_);
+  return ref_.contains(name);
+}
+
+nb::object LowMap::get(nb::handle key) const {
+  const std::string name = to_key(key);
+  std::optional<Any> value;
+  {
+    const Work work(doc_->mutex_);
+    value = ref_.get(name);
+  }
+  return value.has_value() ? from_any(*value) : nb::none();
+}
+
+void LowMap::set(nb::handle key, nb::handle value) {
+  const std::string name = to_key(key);
+  const Any converted = to_any(value);
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    ref_.set(name, converted);
+  }
+  doc_->drain();
+}
+
+bool LowMap::erase(nb::handle key) {
+  const std::string name = to_key(key);
+  bool erased = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    erased = ref_.erase(name);
+  }
+  doc_->drain();
+  return erased;
+}
+
+void LowMap::clear() {
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    ref_.clear();
+  }
+  doc_->drain();
+}
+
+LowMap LowMap::child(nb::handle key) const {
+  const std::string name = to_key(key);
+  const Work work(doc_->mutex_);
+  if (!ref_.contains(name)) {
+    return LowMap(doc_, MapRef{});
+  }
+  MapRef ref = ref_;
+  return LowMap(doc_, ref.map(name));
+}
+
+LowMap LowMap::make_child(nb::handle key) {
+  const std::string name = to_key(key);
+  MapRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    MapRef parent = ref_;
+    child = parent.map(name);
+  }
+  doc_->drain();
+  return LowMap(doc_, child);
+}
+
+nb::list LowMap::keys() const {
+  std::vector<std::string> names;
+  {
+    const Work work(doc_->mutex_);
+    ref_.for_each(&LowMap::collect_key, &names);
+  }
+  nb::list result;
+  for (const std::string& name : names) {
+    result.append(nb::str(name.data(), name.size()));
+  }
+  return result;
+}
+
+nb::dict LowMap::as_dict() const {
+  std::vector<std::pair<std::string, Any>> entries;
+  {
+    const Work work(doc_->mutex_);
+    ref_.for_each(&LowMap::collect_entry, &entries);
+  }
+  nb::dict result;
+  for (const auto& [key, value] : entries) {
+    result[nb::str(key.data(), key.size())] = from_any(value);
+  }
+  return result;
+}
+
+nb::str LowMap::to_json() const {
+  std::string json;
+  {
+    const Work work(doc_->mutex_);
+    json = ref_.to_json();
+  }
+  return nb::str(json.data(), json.size());
+}
+
+void LowMap::collect_key(void* raw, std::string_view key, const Any&) {
+  auto* names = static_cast<std::vector<std::string>*>(raw);
+  names->emplace_back(key);
+}
+
+void LowMap::collect_entry(void* raw, std::string_view key, const Any& value) {
+  auto* entries = static_cast<std::vector<std::pair<std::string, Any>>*>(raw);
+  entries->emplace_back(std::string(key), value);
+}
+
+}  // namespace
+
+NB_MODULE(_ycpp, module) {
+  using namespace nb::literals;
+
+  nb::class_<LowDoc>(module, "Doc")
+      .def(nb::init<std::uint64_t, bool>(), "client_id"_a, "gc"_a = true)
+      .def("client_id", &LowDoc::client_id)
+      .def("state", &LowDoc::state)
+      .def("update", &LowDoc::update, "state"_a.none() = nb::none())
+      .def("apply_update", &LowDoc::apply_update, "update"_a)
+      .def("get_map", &LowDoc::get_map, "name"_a)
+      .def("observe", &LowDoc::observe, "callback"_a)
+      .def("observe_map", &LowDoc::observe_map, "map"_a, "callback"_a)
+      .def("unobserve", &LowDoc::unobserve, "observer"_a);
+
+  nb::class_<LowMap>(module, "MapRef")
+      .def("connected", &LowMap::connected)
+      .def("same_as", &LowMap::same_as, "other"_a)
+      .def("__len__", &LowMap::size)
+      .def("size", &LowMap::size)
+      .def("contains", &LowMap::contains, "key"_a)
+      .def("get", &LowMap::get, "key"_a)
+      .def("set", &LowMap::set, "key"_a, "value"_a.none())
+      .def("erase", &LowMap::erase, "key"_a)
+      .def("clear", &LowMap::clear)
+      .def("child", &LowMap::child, "key"_a)
+      .def("make_child", &LowMap::make_child, "key"_a)
+      .def("keys", &LowMap::keys)
+      .def("as_dict", &LowMap::as_dict)
+      .def("to_json", &LowMap::to_json);
+}
