@@ -12,7 +12,9 @@
 #include <utility>
 #include <vector>
 
+#include "ycpp/content.hpp"
 #include "ycpp/doc.hpp"
+#include "ycpp/map.hpp"
 #include "ycpp/update.hpp"
 
 using namespace ycpp;
@@ -319,3 +321,55 @@ TEST_CASE("encode_state_as_update slices the first struct at the peer clock") {
     CHECK(doc.encode_state_as_update() == test.base);
   }
 }
+
+TEST_CASE("a state vector past the client state encodes no structs") {
+  const std::vector<Scenario> scenarios = load_scenarios();
+  const Scenario& test = scenario_named(scenarios, "concurrent_set");
+  REQUIRE(!test.updates.empty());
+  Doc doc(1, test.gc);
+  REQUIRE(doc.apply_update(test.updates.front()).has_value());
+
+  // Nothing ends past these clocks, so the client is skipped instead of reading past its structs.
+  for (const std::uint32_t clock : {1u, 2u, 1000u, 0x7fffffffu, 0xffffffffu}) {
+    INFO(clock);
+    StateVector state;
+    state.set(21, clock);
+    CHECK(doc.encode_state_as_update(state) == std::vector<byte>{0x00, 0x00});
+    CHECK(doc.encode_state_as_update() == test.updates.front());
+  }
+}
+
+TEST_CASE("deleting a deeply nested map does not recurse") {
+  constexpr std::uint32_t depth = 10000;
+  Encoder encoder;
+  encoder.write_var_uint(1);
+  encoder.write_var_uint(depth);
+  encoder.write_var_uint(1);
+  encoder.write_var_uint(0);
+  for (std::uint32_t level = 0; level < depth; ++level) {
+    encoder.write_uint8(0x27);
+    if (level == 0) {
+      encoder.write_var_uint(1);
+      encoder.write_var_string("root");
+    } else {
+      encoder.write_var_uint(0);
+      encoder.write_var_uint(1);
+      encoder.write_var_uint(level - 1);
+    }
+    encoder.write_var_string("m");
+    encoder.write_var_uint(map_ref);
+  }
+  encoder.write_var_uint(0);
+
+  Doc doc(1);
+  REQUIRE(doc.apply_update(encoder.bytes()).has_value());
+  MapRef top = doc.map("root");
+  REQUIRE(top.contains("m"));
+
+  CHECK(top.erase("m"));
+  CHECK_EQ(doc.to_json("root"), "{}");
+  CHECK_EQ(top.size(), 0u);
+  // The 9999 nested maps are one merged GC run, so a deep document still encodes small.
+  CHECK(doc.encode_state_as_update().size() < 64);
+}
+

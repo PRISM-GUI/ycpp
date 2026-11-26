@@ -462,14 +462,14 @@ void Doc::fire_map_changes(const StateVector& before) {
           change.action = replaced ? MapAction::updated : MapAction::added;
         }
         if (replaced) {
-          change.old_value = content_any(previous->content);
+          change.old_value = item_any(*previous);
         }
       } else {
         if (!deleted_now) {
           continue;
         }
         change.action = MapAction::removed;
-        change.old_value = content_any(item->content);
+        change.old_value = item_any(*item);
       }
       changes.push_back(std::move(change));
     }
@@ -494,8 +494,15 @@ std::optional<Any> Doc::content_any(const Content& content) const {
       const auto& bytes = std::get<ContentBinary>(content).bytes;
       return Any{Binary{std::pmr::vector<byte>(bytes.begin(), bytes.end(), memory_)}};
     }
-    case ContentKind::json:
+    case ContentKind::json: {
+      const auto& values = std::get<ContentJson>(content).values;
+      if (values.empty()) {
+        return std::nullopt;
+      }
+      return values.back();
+    }
     case ContentKind::embed:
+      return std::get<ContentEmbed>(content).embed;
     case ContentKind::type:
     case ContentKind::deleted:
     case ContentKind::format:
@@ -503,6 +510,33 @@ std::optional<Any> Doc::content_any(const Content& content) const {
       return std::nullopt;
   }
   return std::nullopt;
+}
+
+std::optional<Any> Doc::item_any(const Item& item) const {
+  // A nested type reads back as a snapshot of its live entries: Yjs hands out the live Y.Map, but a
+  // replaced or deleted one has already lost its children, so the snapshot says the same thing.
+  if (content_kind(item.content) == ContentKind::type) {
+    return container_any(item.id, {});
+  }
+  return content_any(item.content);
+}
+
+Any Doc::container_any(std::optional<ID> parent, std::string_view name) const {
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  AnyMap entries{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory_)};
+  if (box != nullptr) {
+    for (const auto& entry : box->keys) {
+      const Item* item = store_.item_at(entry.second);
+      if (item == nullptr || item->deleted) {
+        continue;
+      }
+      std::optional<Any> value = item_any(*item);
+      if (value.has_value()) {
+        entries.entries.emplace_back(entry.first, std::move(*value));
+      }
+    }
+  }
+  return Any{std::move(entries)};
 }
 
 std::string Doc::item_json(const Item& item) const {
@@ -515,13 +549,17 @@ std::string Doc::item_json(const Item& item) const {
       return to_json_string(std::get<ContentString>(item.content).text);
     case ContentKind::json: {
       const auto& values = std::get<ContentJson>(item.content).values;
-      return values.empty() ? "null" : std::string(values.back());
+      return values.empty() ? "null" : ycpp::to_json(values.back());
     }
     case ContentKind::embed:
-      return std::string(std::get<ContentEmbed>(item.content).json);
+      return ycpp::to_json(std::get<ContentEmbed>(item.content).embed);
     case ContentKind::type:
       return container_json(item.id, {});
-    case ContentKind::binary:
+    case ContentKind::binary: {
+      // JSON.stringify of a Uint8Array is an object keyed by index, which is what to_json does.
+      const auto& bytes = std::get<ContentBinary>(item.content).bytes;
+      return ycpp::to_json(Any{Binary{std::pmr::vector<byte>(bytes.begin(), bytes.end())}});
+    }
     case ContentKind::deleted:
     case ContentKind::format:
     case ContentKind::doc:

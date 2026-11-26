@@ -412,6 +412,21 @@ void Doc::integrate(Item item) {
 }
 
 bool Doc::delete_range(ID id, std::uint32_t len) {
+  // Deleting a type deletes its children, which may be types of their own: a worklist keeps that
+  // from using the stack, so a deeply nested document cannot blow it.
+  std::pmr::vector<std::pair<ID, std::uint32_t>> pending(memory_);
+  pending.emplace_back(id, len);
+  bool changed = false;
+  while (!pending.empty()) {
+    const std::pair<ID, std::uint32_t> span = pending.back();
+    pending.pop_back();
+    changed = delete_span(span.first, span.second, pending) || changed;
+  }
+  return changed;
+}
+
+bool Doc::delete_span(ID id, std::uint32_t len,
+                      std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
   const std::uint64_t end = std::uint64_t{id.clock} + len;
   std::uint64_t position = id.clock;
   bool changed = false;
@@ -449,12 +464,22 @@ bool Doc::delete_range(ID id, std::uint32_t len) {
         }
       }
       if (content_kind(item->content) == ContentKind::type) {
-        delete_children(item->id);
+        append_children(item->id, pending);
       }
     }
     position = std::uint64_t{clock} + covered;
   }
   return changed;
+}
+
+void Doc::append_children(ID parent, std::pmr::vector<std::pair<ID, std::uint32_t>>& pending) {
+  std::pmr::vector<ID> ids(memory_);
+  collect_children(parent, ids);
+  for (const ID& child : ids) {
+    if (const Item* item = store_.item_at(child)) {
+      pending.emplace_back(child, content_length(item->content));
+    }
+  }
 }
 
 // ContentType.delete and ContentType.gc walk a type the same way: its list from the start, then each
@@ -486,17 +511,6 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
   }
 }
 
-void Doc::delete_children(ID parent) {
-  std::pmr::vector<ID> ids(memory_);
-  collect_children(parent, ids);
-  for (const ID& child : ids) {
-    const Item* item = store_.item_at(child);
-    if (item != nullptr) {
-      delete_range(child, content_length(item->content));
-    }
-  }
-}
-
 void Doc::gc_item(ID id, bool parent_gc) {
   const std::optional<ItemRef> ref = store_.locate(id);
   if (!ref.has_value()) {
@@ -519,14 +533,33 @@ void Doc::gc_item(ID id, bool parent_gc) {
 }
 
 void Doc::gc_children(ID parent) {
-  std::pmr::vector<ID> ids(memory_);
-  collect_children(parent, ids);
+  // Same worklist reason as delete_range: the children of a type may be types many levels deep.
+  std::pmr::vector<ID> pending(memory_);
+  collect_children(parent, pending);
+  clear_container(parent);
+  while (!pending.empty()) {
+    const ID child = pending.back();
+    pending.pop_back();
+    const std::optional<ItemRef> ref = store_.locate(child);
+    if (!ref.has_value()) {
+      continue;
+    }
+    Item* item = std::get_if<Item>(&store_.at(*ref));
+    if (item == nullptr || !item->deleted) {
+      continue;
+    }
+    if (content_kind(item->content) == ContentKind::type) {
+      collect_children(child, pending);
+      clear_container(child);
+    }
+    store_.at(*ref) = Gc{child, struct_length(store_.at(*ref))};
+  }
+}
+
+void Doc::clear_container(ID parent) {
   if (Container* box = find_container(parent, {})) {
     box->start.reset();
     box->keys.clear();
-  }
-  for (const ID& child : ids) {
-    gc_item(child, true);
   }
 }
 
@@ -565,7 +598,7 @@ bool Doc::merge_content(Content& left, const Content& right) {
     return true;
   }
   if (auto* json = std::get_if<ContentJson>(&left)) {
-    const std::pmr::vector<std::pmr::string>& tail = std::get<ContentJson>(right).values;
+    const std::pmr::vector<Any>& tail = std::get<ContentJson>(right).values;
     json->values.insert(json->values.end(), tail.begin(), tail.end());
     return true;
   }

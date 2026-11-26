@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -180,6 +182,36 @@ void collect(void* context, std::string_view key, const Any& value) {
   entries.push_back(std::string(key) + '=' + to_json(value));
 }
 
+// A map value of `kind` written by `client`: Yjs never writes ContentJSON from a map any more, so
+// these bytes are built by hand, like gen_updates.mjs does for its json fixture.
+std::vector<byte> map_value_update(std::uint64_t client, std::uint8_t kind, std::string_view key,
+                                   const std::function<void(Encoder&)>& write_payload) {
+  Encoder encoder;
+  encoder.write_var_uint(1);  // one client
+  encoder.write_var_uint(1);  // one struct
+  encoder.write_var_uint(client);
+  encoder.write_var_uint(0);  // clock 0
+  encoder.write_uint8(static_cast<std::uint8_t>(kind | 0x20));
+  encoder.write_var_uint(1);  // parent is a root key
+  encoder.write_var_string("root");
+  encoder.write_var_string(key);
+  write_payload(encoder);
+  encoder.write_var_uint(0);  // empty delete set
+  return {encoder.bytes().begin(), encoder.bytes().end()};
+}
+
+std::vector<byte> json_value_update() {
+  return map_value_update(201, 2, "j", [](Encoder& encoder) {
+    encoder.write_var_uint(1);
+    encoder.write_var_string(R"({"a":[1,2]})");
+  });
+}
+
+std::vector<byte> embed_value_update() {
+  return map_value_update(202, 5, "e",
+                          [](Encoder& encoder) { encoder.write_var_string(R"({"image":"x.png"})"); });
+}
+
 }
 
 TEST_CASE("map operations encode and notify as yjs does") {
@@ -221,6 +253,11 @@ TEST_CASE("nested maps render and encode as yjs does") {
   CHECK_EQ(joined(transactions), test.events);
   CHECK_EQ(encode_state_vector(doc), test.state_vector);
   CHECK_EQ(doc.encode_state_as_update(), test.state);
+
+  // Yjs hands back the Y.Map itself; the closest thing here is its contents at that moment.
+  const std::optional<Any> nested_value = map.get("outer");
+  REQUIRE(nested_value.has_value());
+  CHECK_EQ(to_json(*nested_value), "{\"inner\":\"value\"}");
 }
 
 TEST_CASE("concurrent map sets resolve as yjs does") {
@@ -292,10 +329,13 @@ TEST_CASE("a binary map value encodes as content binary") {
 
   CHECK_EQ(encode_state_vector(doc), test.state_vector);
   CHECK_EQ(doc.encode_state_as_update(), test.state);
+  CHECK_EQ(map.to_json(), test.json);
 
   const std::optional<Any> stored = map.get("bytes");
   REQUIRE(stored.has_value());
   CHECK_EQ(std::vector<byte>(stored->as_binary().begin(), stored->as_binary().end()), bytes);
+  // JSON.stringify renders a Uint8Array as an object keyed by index.
+  CHECK_EQ(to_json(*stored), R"({"0":1,"1":2,"2":255})");
 }
 
 TEST_CASE("map accessors read what was written") {
@@ -320,6 +360,68 @@ TEST_CASE("map accessors read what was written") {
   map.clear();
   CHECK_EQ(map.size(), 0u);
   CHECK_EQ(map.to_json(), "{}");
+}
+
+TEST_CASE("replacing or deleting a nested map reports the emptied map as the old value") {
+  {
+    const Case& test = case_named("nested_replace");
+    Doc doc(91, test.gc);
+    MapRef map = doc.map("root");
+    std::vector<std::string> transactions;
+    map.observe(record, &transactions);
+
+    MapRef nested = map.map("m");
+    nested.set("inner", Any{1});
+    map.set("m", Any{"flat"});
+
+    CHECK_EQ(joined(transactions), test.events);
+    CHECK_EQ(map.to_json(), test.json);
+    CHECK_EQ(encode_state_vector(doc), test.state_vector);
+    CHECK_EQ(doc.encode_state_as_update(), test.state);
+  }
+  {
+    const Case& test = case_named("nested_delete");
+    Doc doc(92, test.gc);
+    MapRef map = doc.map("root");
+    std::vector<std::string> transactions;
+    map.observe(record, &transactions);
+
+    MapRef nested = map.map("m");
+    nested.set("inner", Any{1});
+    CHECK(map.erase("m"));
+
+    CHECK_EQ(joined(transactions), test.events);
+    CHECK_EQ(map.to_json(), test.json);
+    CHECK_EQ(encode_state_vector(doc), test.state_vector);
+    CHECK_EQ(doc.encode_state_as_update(), test.state);
+  }
+}
+
+TEST_CASE("json and embed values come back from a map") {
+  Doc doc(44);
+  MapRef map = doc.map("root");
+
+  REQUIRE(doc.apply_update(json_value_update()).has_value());
+  REQUIRE(doc.apply_update(embed_value_update()).has_value());
+
+  const std::optional<Any> json = map.get("j");
+  REQUIRE(json.has_value());
+  CHECK_EQ(json->kind(), AnyKind::map);
+  CHECK_EQ(to_json(*json), R"({"a":[1,2]})");
+
+  const std::optional<Any> embed = map.get("e");
+  REQUIRE(embed.has_value());
+  CHECK_EQ(embed->kind(), AnyKind::map);
+  CHECK_EQ(to_json(*embed), R"({"image":"x.png"})");
+
+  CHECK_EQ(map.to_json(), R"({"e":{"image":"x.png"},"j":{"a":[1,2]}})");
+
+  std::vector<std::string> entries;
+  map.for_each(collect, &entries);
+  std::sort(entries.begin(), entries.end());
+  REQUIRE_EQ(entries.size(), 2u);
+  CHECK_EQ(entries[0], "e={\"image\":\"x.png\"}");
+  CHECK_EQ(entries[1], "j={\"a\":[1,2]}");
 }
 
 TEST_CASE("a disconnected map handle stays inert") {

@@ -112,7 +112,28 @@ const binaryValue = () => {
   return { name: 'binary_value', ...stateOf(document) }
 }
 
-const cases = [localOps(), nestedMap(), concurrentSet(), remoteEvents(), gcOffDelete(), binaryValue()]
+const nestedReplace = () => {
+  const document = doc(91)
+  const map = document.getMap('root')
+  const events = recordEvents(map)
+  map.set('m', new Y.Map())
+  map.get('m').set('inner', 1)
+  map.set('m', 'flat')
+  return { name: 'nested_replace', ...stateOf(document), events: events() }
+}
+
+const nestedDelete = () => {
+  const document = doc(92)
+  const map = document.getMap('root')
+  const events = recordEvents(map)
+  map.set('m', new Y.Map())
+  map.get('m').set('inner', 1)
+  map.delete('m')
+  return { name: 'nested_delete', ...stateOf(document), events: events() }
+}
+
+const cases = [localOps(), nestedMap(), concurrentSet(), remoteEvents(), gcOffDelete(), binaryValue(),
+  nestedReplace(), nestedDelete()]
 
 const lines = cases.map(value => JSON.stringify(value))
 const body = `{\n  "yjs": "13.6.33",\n  "cases": [\n${lines.join('\n')}\n  ]\n}\n`

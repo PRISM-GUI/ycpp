@@ -190,16 +190,20 @@ std::string number_to_json(double value) {
 }
 
 std::string binary_to_json(std::span<const byte> bytes) {
-  std::string result = "[";
+  // JSON.stringify of a Uint8Array is an object keyed by index, not an array.
+  std::string result = "{";
   bool first = true;
-  for (const byte value : bytes) {
+  for (std::size_t index = 0; index < bytes.size(); ++index) {
     if (!first) {
       result += ',';
     }
     first = false;
-    result += std::to_string(value);
+    result += '"';
+    result += std::to_string(index);
+    result += "\":";
+    result += std::to_string(bytes[index]);
   }
-  result += ']';
+  result += '}';
   return result;
 }
 

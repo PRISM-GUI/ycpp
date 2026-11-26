@@ -77,7 +77,7 @@ std::optional<Any> MapRef::get(std::string_view key) const {
   if (item == nullptr || item->deleted) {
     return std::nullopt;
   }
-  return doc_->content_any(item->content);
+  return doc_->item_any(*item);
 }
 
 void MapRef::set(std::string_view key, const Any& value) {
@@ -147,7 +147,7 @@ void MapRef::for_each(Visitor visitor, void* context) const {
     if (item == nullptr || item->deleted) {
       continue;
     }
-    const std::optional<Any> value = doc_->content_any(item->content);
+    const std::optional<Any> value = doc_->item_any(*item);
     if (value.has_value()) {
       visitor(context, entry.first, *value);
     }

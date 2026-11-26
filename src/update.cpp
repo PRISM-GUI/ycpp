@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "ycpp/content.hpp"
+#include "ycpp/json.hpp"
 #include "ycpp/utf8.hpp"
 
 namespace ycpp {
@@ -65,13 +66,22 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!count) {
         return std::unexpected(count.error());
       }
-      std::pmr::vector<std::pmr::string> values(decoder.memory());
+      std::pmr::vector<Any> values(decoder.memory());
       for (std::uint64_t index = 0; index < *count; ++index) {
         auto text = decoder.read_var_string();
         if (!text) {
           return std::unexpected(text.error());
         }
-        values.push_back(std::move(*text));
+        // ContentJSON.write sends an undefined value as the literal `undefined`.
+        if (std::string_view(*text) == "undefined") {
+          values.push_back(Any{});
+          continue;
+        }
+        auto value = parse_json(*text, decoder.memory());
+        if (!value) {
+          return std::unexpected(value.error());
+        }
+        values.push_back(std::move(*value));
       }
       return Content{ContentJson{std::move(values)}};
     }
@@ -94,7 +104,11 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       return Content{ContentString{std::move(*text), *length}};
     }
     case 5: {
-      auto json = decoder.read_var_string();
+      auto text = decoder.read_var_string();
+      if (!text) {
+        return std::unexpected(text.error());
+      }
+      auto json = parse_json(*text, decoder.memory());
       if (!json) {
         return std::unexpected(json.error());
       }
@@ -105,7 +119,11 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!key) {
         return std::unexpected(key.error());
       }
-      auto json = decoder.read_var_string();
+      auto text = decoder.read_var_string();
+      if (!text) {
+        return std::unexpected(text.error());
+      }
+      auto json = parse_json(*text, decoder.memory());
       if (!json) {
         return std::unexpected(json.error());
       }
@@ -225,8 +243,14 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
   if (!content) {
     return std::unexpected(content.error());
   }
-  return Struct{Item{ID{client, clock}, std::move(origin), std::move(right_origin), std::move(parent),
-                     std::move(parent_sub), std::move(*content)}};
+  Item item{};
+  item.id = ID{client, clock};
+  item.origin = std::move(origin);
+  item.right_origin = std::move(right_origin);
+  item.parent = std::move(parent);
+  item.parent_sub = std::move(parent_sub);
+  item.content = std::move(*content);
+  return Struct{std::move(item)};
 }
 
 // readClientsStructRefs keeps the last block for a client: its clientRefs Map overwrites.
@@ -261,7 +285,11 @@ struct ContentWriter {
   void operator()(const ContentJson& value) const {
     encoder.write_var_uint(value.values.size() - offset);
     for (std::size_t index = offset; index < value.values.size(); ++index) {
-      encoder.write_var_string(value.values[index]);
+      const Any& element = value.values[index];
+      // ContentJSON.write: undefined goes out as the literal `undefined`, everything else as its
+      // JSON.stringify text.
+      encoder.write_var_string(element.kind() == AnyKind::undefined ? std::string_view("undefined")
+                                                                   : std::string_view(to_json(element)));
     }
   }
 
@@ -274,13 +302,11 @@ struct ContentWriter {
                                          : utf16_tail(value.text, offset));
   }
 
-  void operator()(const ContentEmbed& value) const {
-    encoder.write_var_string(value.json);
-  }
+  void operator()(const ContentEmbed& value) const { encoder.write_var_string(to_json(value.embed)); }
 
   void operator()(const ContentFormat& value) const {
     encoder.write_var_string(value.key);
-    encoder.write_var_string(value.json);
+    encoder.write_var_string(to_json(value.value));
   }
 
   void operator()(const ContentType& value) const {
@@ -389,7 +415,13 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
         return std::unexpected(value.error());
       }
       entry.structs.push_back(std::move(*value));
-      const std::uint64_t end = *clock + struct_length(entry.structs.back());
+      const std::uint32_t length = struct_length(entry.structs.back());
+      if (length == 0) {
+        // A struct that owns no clock never advances the state, so an update full of them would
+        // never converge; Yjs never writes one.
+        return std::unexpected(Error::malformed);
+      }
+      const std::uint64_t end = *clock + length;
       if (end > max_clock) {
         return std::unexpected(Error::malformed);
       }
@@ -412,35 +444,41 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
                            const StateVector& state) {
   // writeClientsStructs sends higher client ids first, whatever order the store holds them in.
-  std::pmr::vector<const StructStore::ClientStructs*> order(encoder.memory());
-  order.reserve(store.clients.size());
+  std::pmr::vector<std::pair<const StructStore::ClientStructs*, std::size_t>> blocks(
+      encoder.memory());
+  blocks.reserve(store.clients.size());
   for (const StructStore::ClientStructs& entry : store.clients) {
     if (entry.structs.empty()) {
       continue;
     }
     // The block's own last struct says the same as store.state_of without a sorted-clients lookup.
     const Struct& last = entry.structs.back();
-    if (std::uint64_t{struct_clock(last)} + struct_length(last) > state.get(entry.client)) {
-      order.push_back(&entry);
+    if (std::uint64_t{struct_clock(last)} + struct_length(last) <= state.get(entry.client)) {
+      continue;
     }
-  }
-  std::sort(order.begin(), order.end(), [](const StructStore::ClientStructs* lhs,
-                                          const StructStore::ClientStructs* rhs) {
-    return lhs->client > rhs->client;
-  });
-
-  encoder.write_var_uint(order.size());
-  for (const StructStore::ClientStructs* entry : order) {
     // writeStructs: the peer's clock may sit inside the first struct that is sent, so that struct
     // goes out with an offset instead of whole.
     const std::uint32_t clock =
-        std::max(state.get(entry->client), struct_clock(entry->structs.front()));
+        std::max(state.get(entry.client), struct_clock(entry.structs.front()));
     std::size_t start = 0;
-    while (std::uint64_t{struct_clock(entry->structs[start])} +
-                   struct_length(entry->structs[start]) <=
-           clock) {
+    while (start < entry.structs.size() &&
+           std::uint64_t{struct_clock(entry.structs[start])} + struct_length(entry.structs[start]) <=
+               clock) {
       ++start;
     }
+    if (start < entry.structs.size()) {
+      blocks.emplace_back(&entry, start);
+    }
+  }
+  std::sort(blocks.begin(), blocks.end(),
+            [](const std::pair<const StructStore::ClientStructs*, std::size_t>& lhs,
+               const std::pair<const StructStore::ClientStructs*, std::size_t>& rhs) {
+              return lhs.first->client > rhs.first->client;
+            });
+
+  encoder.write_var_uint(blocks.size());
+  for (const auto& [entry, start] : blocks) {
+    const std::uint32_t clock = std::max(state.get(entry->client), struct_clock(entry->structs[start]));
     encoder.write_var_uint(entry->structs.size() - start);
     encoder.write_var_uint(entry->client);
     encoder.write_var_uint(clock);

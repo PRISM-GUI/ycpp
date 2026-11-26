@@ -8,6 +8,8 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -390,6 +392,134 @@ TEST_CASE("decode_update rejects malformed utf-8 in a string") {
   const auto* item = std::get_if<Item>(&update->store.clients.front().structs.front());
   REQUIRE(item != nullptr);
   CHECK_EQ(content_length(item->content), 4u);
+}
+
+namespace {
+
+std::vector<byte> single_item_update(std::uint8_t kind, std::string_view key,
+                                     const std::function<void(Encoder&)>& write_payload) {
+  Encoder encoder;
+  encoder.write_var_uint(1);  // one client
+  encoder.write_var_uint(1);  // one struct
+  encoder.write_var_uint(1);  // client 1
+  encoder.write_var_uint(0);  // clock 0
+  encoder.write_uint8(kind);
+  encoder.write_var_uint(1);  // parent is a root key
+  encoder.write_var_string(key);
+  write_payload(encoder);
+  encoder.write_var_uint(0);  // empty delete set
+  return {encoder.bytes().begin(), encoder.bytes().end()};
+}
+
+std::vector<byte> json_update(std::initializer_list<std::string_view> values) {
+  return single_item_update(2, "k", [&](Encoder& encoder) {
+    encoder.write_var_uint(values.size());
+    for (std::string_view value : values) {
+      encoder.write_var_string(value);
+    }
+  });
+}
+
+std::vector<byte> embed_update(std::string_view json) {
+  return single_item_update(5, "k", [&](Encoder& encoder) { encoder.write_var_string(json); });
+}
+
+std::vector<byte> format_update(std::string_view json) {
+  return single_item_update(6, "k", [&](Encoder& encoder) {
+    encoder.write_var_string("bold");
+    encoder.write_var_string(json);
+  });
+}
+
+std::vector<byte> deleted_update(std::uint32_t len) {
+  return single_item_update(1, "k", [&](Encoder& encoder) { encoder.write_var_uint(len); });
+}
+
+std::vector<byte> length_only_update(std::uint8_t kind, std::uint32_t len) {
+  Encoder encoder;
+  encoder.write_var_uint(1);  // one client
+  encoder.write_var_uint(1);  // one struct
+  encoder.write_var_uint(1);  // client 1
+  encoder.write_var_uint(0);  // clock 0
+  encoder.write_uint8(kind);
+  encoder.write_var_uint(len);
+  encoder.write_var_uint(0);  // empty delete set
+  return {encoder.bytes().begin(), encoder.bytes().end()};
+}
+
+}
+
+TEST_CASE("decode_update parses json content into values") {
+  const std::vector<byte> bytes = json_update({R"({"a":1})", "undefined", "[1,true,null]", R"("s")"});
+  const auto update = decode_update(bytes);
+  REQUIRE(update.has_value());
+  const auto* item = std::get_if<Item>(&update->store.clients.front().structs.front());
+  REQUIRE(item != nullptr);
+  REQUIRE(std::holds_alternative<ContentJson>(item->content));
+  const auto& values = std::get<ContentJson>(item->content).values;
+  REQUIRE_EQ(values.size(), 4u);
+  CHECK_EQ(values[0].kind(), AnyKind::map);
+  CHECK_EQ(to_json(values[0]), R"({"a":1})");
+  CHECK_EQ(values[1].kind(), AnyKind::undefined);
+  CHECK_EQ(values[2].kind(), AnyKind::array);
+  CHECK_EQ(to_json(values[2]), "[1,true,null]");
+  CHECK_EQ(values[3].kind(), AnyKind::string);
+  CHECK_EQ(to_json(values[3]), R"("s")");
+  // Re-encoding regenerates the bytes: to_json writes what JSON.stringify wrote.
+  CHECK_EQ(encode(*update), bytes);
+}
+
+TEST_CASE("decode_update parses embed and format json") {
+  const std::vector<byte> embed = embed_update(R"({"image":"x.png"})");
+  const auto embedded = decode_update(embed);
+  REQUIRE(embedded.has_value());
+  const auto* embed_item = std::get_if<Item>(&embedded->store.clients.front().structs.front());
+  REQUIRE(embed_item != nullptr);
+  REQUIRE(std::holds_alternative<ContentEmbed>(embed_item->content));
+  CHECK_EQ(to_json(std::get<ContentEmbed>(embed_item->content).embed), R"({"image":"x.png"})");
+  CHECK_EQ(encode(*embedded), embed);
+
+  const std::vector<byte> format = format_update(R"({"bold":true})");
+  const auto formatted = decode_update(format);
+  REQUIRE(formatted.has_value());
+  const auto* format_item = std::get_if<Item>(&formatted->store.clients.front().structs.front());
+  REQUIRE(format_item != nullptr);
+  REQUIRE(std::holds_alternative<ContentFormat>(format_item->content));
+  const auto& value = std::get<ContentFormat>(format_item->content);
+  CHECK_EQ(std::string_view(value.key), "bold");
+  CHECK_EQ(to_json(value.value), R"({"bold":true})");
+  CHECK_EQ(encode(*formatted), format);
+}
+
+TEST_CASE("decode_update refuses json that is not json") {
+  const std::vector<std::string_view> malformed = {
+      R"({bad)",
+      R"("unterminated)",
+      R"([1,)",
+      R"({"a":1}})",
+      R"({"a":1},{"k":1})",
+      R"("a" "b")",
+      "",
+      "undefined",
+  };
+  for (std::string_view bad : malformed) {
+    CHECK(decode_update(embed_update(bad)) == std::unexpected(Error::malformed));
+    CHECK(decode_update(format_update(bad)) == std::unexpected(Error::malformed));
+  }
+  // The ContentJson reader maps the literal `undefined` to an undefined value, and nothing else.
+  CHECK(decode_update(json_update({""})) == std::unexpected(Error::malformed));
+  CHECK(decode_update(json_update({"undefined "})) == std::unexpected(Error::malformed));
+
+  const std::vector<byte> valid = embed_update(R"({"a":"b\"c"})");
+  CHECK(decode_update(valid).has_value());
+}
+
+TEST_CASE("decode_update rejects zero length structs") {
+  CHECK(decode_update(length_only_update(0, 0)) == std::unexpected(Error::malformed));
+  CHECK(decode_update(length_only_update(10, 0)) == std::unexpected(Error::malformed));
+  CHECK(decode_update(deleted_update(0)) == std::unexpected(Error::malformed));
+  CHECK(decode_update(json_update({})) == std::unexpected(Error::malformed));
+  CHECK(decode_update(string_update({})) == std::unexpected(Error::malformed));
 }
 
 TEST_CASE("decode_update keeps the last of many client blocks") {

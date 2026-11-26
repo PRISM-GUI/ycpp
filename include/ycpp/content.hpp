@@ -36,10 +36,10 @@ struct ContentDeleted {
   std::uint32_t len = 0;
 };
 
-// JSON payloads stay text: they round-trip byte for byte, and nothing parses them until a Text
-// build needs the values.
+// JSON payloads are parsed at the boundary, as Yjs's readContent* do: the raw text of a peer is
+// never kept, only the values it describes.
 struct ContentJson {
-  std::pmr::vector<std::pmr::string> values;
+  std::pmr::vector<Any> values;
 };
 
 struct ContentBinary {
@@ -52,12 +52,12 @@ struct ContentString {
 };
 
 struct ContentEmbed {
-  std::pmr::string json;
+  Any embed;
 };
 
 struct ContentFormat {
   std::pmr::string key;
-  std::pmr::string json;
+  Any value;
 };
 
 struct ContentType {

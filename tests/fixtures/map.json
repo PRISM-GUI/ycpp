@@ -7,5 +7,7 @@
 {"name":"remote_events","json":"7b2261223a327d","state":"01035600210104726f6f74016101210104726f6f74016201a85600017d020156010002","state_vector":"015603","events":"a:add,b:add/a:update:1/b:delete:\"two\""}
 {"name":"gc_off_delete","gc":false,"json":"7b2262223a327d","state":"01025800280104726f6f740161017d01280104726f6f740162017d020158010001","state_vector":"015802"}
 {"name":"binary_value","json":"7b226279746573223a7b2230223a312c2231223a322c2232223a3235357d7d","state":"01015900230104726f6f74056279746573030102ff00","state_vector":"015901"}
+{"name":"nested_replace","json":"7b226d223a22666c6174227d","state":"01035b00210104726f6f74016d010001a85b00017704666c6174015b010002","state_vector":"015b03","events":"m:add/m:update:{}"}
+{"name":"nested_delete","json":"7b7d","state":"01025c00210104726f6f74016d010001015c010002","state_vector":"015c02","events":"m:add/m:delete:{}"}
   ]
 }

@@ -142,8 +142,11 @@ private:
   void integrate(Item item);
   void integrate_gc(Item item);
   bool delete_range(ID id, std::uint32_t len);
-  void delete_children(ID parent);
+  bool delete_span(ID id, std::uint32_t len,
+                   std::pmr::vector<std::pair<ID, std::uint32_t>>& pending);
   void collect_children(ID parent, std::pmr::vector<ID>& ids);
+  void append_children(ID parent, std::pmr::vector<std::pair<ID, std::uint32_t>>& pending);
+  void clear_container(ID parent);
   void collect_garbage(const DeleteSet& deletes);
   void gc_item(ID id, bool parent_gc);
   void gc_children(ID parent);
@@ -168,6 +171,8 @@ private:
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
   std::optional<Any> content_any(const Content& content) const;
+  std::optional<Any> item_any(const Item& item) const;
+  Any container_any(std::optional<ID> parent, std::string_view name) const;
   std::string container_json(std::optional<ID> parent, std::string_view name) const;
   std::string item_json(const Item& item) const;
 

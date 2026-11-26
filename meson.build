@@ -25,6 +25,7 @@ ycpp_sources = files(
   'src/integrate.cpp',
   'src/doc.cpp',
   'src/map.cpp',
+  'src/json_parse.cpp',
 )
 
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))
