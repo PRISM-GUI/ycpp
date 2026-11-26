@@ -3,6 +3,8 @@
 
 #include <bit>
 
+#include "ycpp/utf8.hpp"
+
 namespace ycpp {
 
 namespace {
@@ -166,7 +168,11 @@ std::expected<std::pmr::string, Error> Decoder::read_var_string() {
   if (bytes->empty()) {
     return std::pmr::string(memory_);
   }
-  return std::pmr::string(reinterpret_cast<const char*>(bytes->data()), bytes->size(), memory_);
+  const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+  if (!utf8::is_valid(text)) {
+    return std::unexpected(Error::malformed);
+  }
+  return std::pmr::string(text, memory_);
 }
 
 std::expected<std::pmr::vector<byte>, Error> Decoder::read_var_uint8_array() {

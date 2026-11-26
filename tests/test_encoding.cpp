@@ -225,3 +225,10 @@ TEST_CASE("a wire length beyond the buffer is truncated") {
   Decoder array_decoder(data);
   CHECK(array_decoder.read_var_uint8_array() == std::unexpected(Error::truncated));
 }
+
+TEST_CASE("read_var_string rejects malformed utf-8") {
+  // Length 2, bytes C0 22: an invalid lead byte followed by a quote, which must never come back raw.
+  const std::vector<byte> data = {0x02, 0xc0, 0x22};
+  Decoder decoder(data);
+  CHECK(decoder.read_var_string() == std::unexpected(Error::malformed));
+}

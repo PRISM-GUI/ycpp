@@ -19,6 +19,7 @@ ycpp_sources = files(
   'src/state_vector.cpp',
   'src/delete_set.cpp',
   'src/content.cpp',
+  'src/utf8.cpp',
   'src/store.cpp',
   'src/update.cpp',
 )

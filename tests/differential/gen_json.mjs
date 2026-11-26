@@ -50,14 +50,23 @@ const strings = [
   ['quotes', 'a"b\\c'],
   ['escapes', '\b\f\n\r\t'],
   ['controls', '\u0000\u001f'],
-  ['del', '\u007f'],
-  ['lone_surrogate', null]
-].map(([name, text]) => {
-  if (text === null) {
-    // A lone surrogate is not valid UTF-8: WTF-8 encodes U+D800 as ed a0 80.
-    return { name, input: 'eda080', expected: json('\ud800') }
-  }
-  return { name, input: utf8(text), expected: json(text) }
+  ['del', '\u007f']
+].map(([name, text]) => ({ name, input: utf8(text), expected: json(text) }))
+
+// Ill-formed bytes: the expected text is what TextDecoder produces, i.e. U+FFFD for each maximal
+// subpart, so the C++ side cannot get away with copying invalid bytes into the JSON.
+const malformed = [
+  ['invalid_lead_before_quote', 'c022'],
+  ['overlong_null', 'c080'],
+  ['truncated_four_byte', 'f09f98'],
+  ['stray_continuation', '618062'],
+  ['encoded_surrogate', 'eda080'],
+  ['above_unicode_max', 'f5808080'],
+  ['overlong_three_byte', 'e08080'],
+  ['two_invalid_leads', 'fffe']
+].map(([name, input]) => {
+  const bytes = Uint8Array.from(input.match(/../g).map(pair => parseInt(pair, 16)))
+  return { name, input, expected: json(new TextDecoder().decode(bytes)) }
 })
 
 const containers = [
@@ -68,6 +77,12 @@ const containers = [
 
 writeFileSync(
   fixturePath,
-  `${JSON.stringify({ lib0: '0.2.120', numbers, strings, containers }, null, 2)}\n`
+  `${JSON.stringify(
+    { lib0: '0.2.120', numbers, strings: [...strings, ...malformed], containers },
+    null,
+    2
+  )}\n`
 )
-console.log(`wrote ${numbers.length} numbers, ${strings.length} strings, ${containers.length} containers`)
+console.log(
+  `wrote ${numbers.length} numbers, ${strings.length + malformed.length} strings, ${containers.length} containers`
+)

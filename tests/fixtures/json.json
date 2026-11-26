@@ -149,9 +149,44 @@
       "expected": "227f22"
     },
     {
-      "name": "lone_surrogate",
+      "name": "invalid_lead_before_quote",
+      "input": "c022",
+      "expected": "22efbfbd5c2222"
+    },
+    {
+      "name": "overlong_null",
+      "input": "c080",
+      "expected": "22efbfbdefbfbd22"
+    },
+    {
+      "name": "truncated_four_byte",
+      "input": "f09f98",
+      "expected": "22efbfbd22"
+    },
+    {
+      "name": "stray_continuation",
+      "input": "618062",
+      "expected": "2261efbfbd6222"
+    },
+    {
+      "name": "encoded_surrogate",
       "input": "eda080",
-      "expected": "225c756438303022"
+      "expected": "22efbfbdefbfbdefbfbd22"
+    },
+    {
+      "name": "above_unicode_max",
+      "input": "f5808080",
+      "expected": "22efbfbdefbfbdefbfbdefbfbd22"
+    },
+    {
+      "name": "overlong_three_byte",
+      "input": "e08080",
+      "expected": "22efbfbdefbfbdefbfbd22"
+    },
+    {
+      "name": "two_invalid_leads",
+      "input": "fffe",
+      "expected": "22efbfbdefbfbd22"
     }
   ],
   "containers": [

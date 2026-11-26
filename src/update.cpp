@@ -8,6 +8,8 @@
 #include <utility>
 #include <variant>
 
+#include "ycpp/utf8.hpp"
+
 namespace ycpp {
 
 namespace {
@@ -84,9 +86,9 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!text) {
         return std::unexpected(text.error());
       }
-      const auto length = utf16_length(*text);
+      const auto length = utf8::utf16_length(*text);
       if (!length) {
-        return std::unexpected(length.error());
+        return std::unexpected(Error::malformed);
       }
       return Content{ContentString{std::move(*text), *length}};
     }

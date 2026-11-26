@@ -2,15 +2,12 @@
 #pragma once
 
 #include <cstdint>
-#include <expected>
 #include <memory_resource>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
 #include "ycpp/any.hpp"
-#include "ycpp/error.hpp"
 
 namespace ycpp {
 
@@ -81,9 +78,5 @@ ContentKind content_kind(const Content& content);
 
 // Clock units the content occupies: one per value, per character in UTF-16 units, or a stored len.
 std::uint32_t content_length(const Content& content);
-
-// Yjs counts string lengths in UTF-16 code units, so an emoji counts two. Malformed UTF-8 is
-// rejected: a genuine peer writes strings through TextEncoder, which only emits valid UTF-8.
-std::expected<std::uint32_t, Error> utf16_length(std::string_view text);
 
 }

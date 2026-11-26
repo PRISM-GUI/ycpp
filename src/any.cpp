@@ -8,6 +8,7 @@
 #include <string>
 
 #include "ycpp/encoding.hpp"
+#include "ycpp/utf8.hpp"
 
 namespace ycpp {
 
@@ -71,35 +72,12 @@ void append_hex(std::string& out, std::uint32_t value, std::size_t digits) {
   }
 }
 
-std::uint32_t code_point_at(std::string_view text, std::size_t index, std::size_t width) {
-  if (width == 1) {
-    return static_cast<unsigned char>(text[index]);
-  }
-  std::uint32_t code_point = static_cast<unsigned char>(text[index]) & (0x7f >> width);
-  for (std::size_t offset = 1; offset < width; ++offset) {
-    code_point = (code_point << 6) | (static_cast<unsigned char>(text[index + offset]) & 0x3f);
-  }
-  return code_point;
-}
-
 std::string quoted(std::string_view text) {
   std::string result = "\"";
   std::size_t index = 0;
   while (index < text.size()) {
-    const auto lead = static_cast<unsigned char>(text[index]);
-    std::size_t width = 1;
-    if ((lead & 0xe0) == 0xc0) {
-      width = 2;
-    } else if ((lead & 0xf0) == 0xe0) {
-      width = 3;
-    } else if (lead >= 0xf0) {
-      width = 4;
-    }
-    if (index + width > text.size()) {
-      width = 1;
-    }
-    const std::uint32_t code_point = code_point_at(text, index, width);
-    switch (code_point) {
+    const utf8::Decoded decoded = utf8::next(text, index);
+    switch (decoded.code_point) {
       case '"':
         result += "\\\"";
         break;
@@ -122,17 +100,16 @@ std::string quoted(std::string_view text) {
         result += "\\t";
         break;
       default:
-        if (code_point < 0x20) {
+        if (decoded.code_point < 0x20) {
           result += "\\u00";
-          append_hex(result, code_point, 2);
-        } else if (code_point >= 0xd800 && code_point <= 0xdfff) {
-          result += "\\u";
-          append_hex(result, code_point, 4);
+          append_hex(result, decoded.code_point, 2);
+        } else if (decoded.well_formed) {
+          result.append(text.substr(index, decoded.width));
         } else {
-          result.append(text.substr(index, width));
+          result += "\xef\xbf\xbd";
         }
     }
-    index += width;
+    index += decoded.width;
   }
   result += '"';
   return result;
