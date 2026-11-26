@@ -22,6 +22,7 @@ ycpp_sources = files(
   'src/utf8.cpp',
   'src/store.cpp',
   'src/update.cpp',
+  'src/doc.cpp',
 )
 
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))
