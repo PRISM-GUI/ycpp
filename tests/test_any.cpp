@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -151,6 +153,104 @@ std::vector<byte> encode(const Any& value) {
   return {encoder.bytes().begin(), encoder.bytes().end()};
 }
 
+struct JsonCase {
+  std::string name;
+  std::string bits;
+  std::string input;
+  std::string value;
+  std::string expected;
+};
+
+std::string read_named_fixture(std::string_view file) {
+  const std::string path = std::string(TEST_FIXTURE_DIR) + "/" + std::string(file);
+  std::FILE* handle = std::fopen(path.c_str(), "rb");
+  REQUIRE_MESSAGE(handle != nullptr, "cannot open ", path);
+  std::string text;
+  std::array<char, 4096> chunk{};
+  std::size_t read = 0;
+  while ((read = std::fread(chunk.data(), 1, chunk.size(), handle)) > 0) {
+    text.append(chunk.data(), read);
+  }
+  std::fclose(handle);
+  return text;
+}
+
+std::string_view json_field(std::string_view line, std::string_view key) {
+  const std::size_t at = line.find(key);
+  if (at == std::string_view::npos) {
+    return {};
+  }
+  const std::size_t colon = line.find(':', at + key.size());
+  if (colon == std::string_view::npos) {
+    return {};
+  }
+  const std::size_t begin = line.find_first_not_of(" \t", colon + 1);
+  if (begin == std::string_view::npos) {
+    return {};
+  }
+  if (line[begin] == '"') {
+    const std::size_t end = line.find('"', begin + 1);
+    return line.substr(begin + 1, end - begin - 1);
+  }
+  const std::size_t end = line.find_first_of(",}] \t", begin);
+  return line.substr(begin, end - begin);
+}
+
+std::vector<JsonCase> load_json_section(std::string_view section) {
+  const std::string text = read_named_fixture("json.json");
+  const std::string key = "\"" + std::string(section) + "\": [";
+  const std::size_t begin = text.find(key);
+  REQUIRE_MESSAGE(begin != std::string::npos, "no section ", section);
+  const std::size_t end = text.find(']', begin);
+  REQUIRE_MESSAGE(end != std::string::npos, "unterminated section ", section);
+  const std::string_view body(text.data() + begin, end - begin);
+
+  std::vector<JsonCase> cases;
+  JsonCase current;
+  bool open = false;
+  std::size_t position = 0;
+  while (position < body.size()) {
+    const std::size_t newline = body.find('\n', position);
+    const std::size_t length = (newline == std::string_view::npos ? body.size() : newline) - position;
+    const std::string_view line = body.substr(position, length);
+    position += length + 1;
+
+    if (line.find("\"name\"") != std::string_view::npos) {
+      current = JsonCase{};
+      current.name = json_field(line, "\"name\"");
+      open = true;
+    } else if (open) {
+      if (line.find("\"bits\"") != std::string_view::npos) {
+        current.bits = json_field(line, "\"bits\"");
+      } else if (line.find("\"input\"") != std::string_view::npos) {
+        current.input = json_field(line, "\"input\"");
+      } else if (line.find("\"value\"") != std::string_view::npos) {
+        current.value = json_field(line, "\"value\"");
+      } else if (line.find("\"expected\"") != std::string_view::npos) {
+        current.expected = json_field(line, "\"expected\"");
+      }
+    }
+    if (open && line.find('}') != std::string_view::npos) {
+      cases.push_back(current);
+      open = false;
+    }
+  }
+  return cases;
+}
+
+std::uint64_t parse_bits(std::string_view text) {
+  std::uint64_t value = 0;
+  for (const char digit : text) {
+    value = value * 16 + static_cast<std::uint64_t>(digit <= '9' ? digit - '0' : digit - 'a' + 10);
+  }
+  return value;
+}
+
+std::string text_of(std::string_view hex) {
+  const std::vector<byte> bytes = decode_hex(hex);
+  return {bytes.begin(), bytes.end()};
+}
+
 }
 
 TEST_CASE("write_any matches the lib0 fixtures") {
@@ -216,6 +316,46 @@ TEST_CASE("to_json renders Any as JSON") {
   CHECK_EQ(to_json(Any{"a\"b"}), "\"a\\\"b\"");
   CHECK_EQ(to_json(array_of({Any{std::int64_t{1}}, Any{"x"}})), "[1,\"x\"]");
   CHECK_EQ(to_json(map_of({{"a", Any{true}}})), "{\"a\":true}");
+}
+
+TEST_CASE("to_json matches json.stringify for numbers") {
+  const auto cases = load_json_section("numbers");
+  REQUIRE(!cases.empty());
+
+  for (const JsonCase& test : cases) {
+    INFO(test.name, ": ", to_json(Any{std::bit_cast<double>(parse_bits(test.bits))}));
+    CHECK_EQ(to_json(Any{std::bit_cast<double>(parse_bits(test.bits))}), text_of(test.expected));
+  }
+}
+
+TEST_CASE("to_json matches json.stringify for strings") {
+  const auto cases = load_json_section("strings");
+  REQUIRE(!cases.empty());
+
+  for (const JsonCase& test : cases) {
+    INFO(test.name, ": ", to_json(Any{text_of(test.input)}));
+    CHECK_EQ(to_json(Any{text_of(test.input)}), text_of(test.expected));
+  }
+}
+
+TEST_CASE("to_json matches json.stringify for containers") {
+  const auto cases = load_json_section("containers");
+  REQUIRE(!cases.empty());
+
+  for (const JsonCase& test : cases) {
+    Any value;
+    if (test.value == "array_undefined") {
+      value = array_of({Any{}});
+    } else if (test.value == "object_undefined") {
+      value = map_of({{"a", Any{}}});
+    } else if (test.value == "object_mixed") {
+      value = map_of({{"a", Any{}}, {"b", Any{true}}});
+    } else {
+      FAIL("unknown container case ", test.name);
+    }
+    INFO(test.name, ": ", to_json(value));
+    CHECK_EQ(to_json(value), text_of(test.expected));
+  }
 }
 
 TEST_CASE("read_any refuses nesting deeper than max_any_depth instead of overflowing the stack") {

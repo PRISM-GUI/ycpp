@@ -329,6 +329,13 @@ TEST_CASE("truncated ids bytes report truncated") {
   CHECK(DeleteSet::decode(missing_count) == std::unexpected(Error::truncated));
 }
 
+TEST_CASE("delete set decode rejects ranges past the clock space") {
+  // One client, one range: clock 4294967295 with len 2 does not fit in the uint32 clock space.
+  const std::vector<byte> data = {0x01, 0x01, 0x01, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x02};
+  Decoder decoder(data);
+  CHECK(DeleteSet::decode(decoder) == std::unexpected(Error::malformed));
+}
+
 TEST_CASE("state vector decodes many clients written in descending order") {
   constexpr std::uint64_t clients = 50000;
   Encoder encoder;

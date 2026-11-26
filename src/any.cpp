@@ -64,16 +64,53 @@ void write_number(Encoder& encoder, double value) {
   encoder.write_float64(value);
 }
 
+void append_hex(std::string& out, std::uint32_t value, std::size_t digits) {
+  static constexpr char alphabet[] = "0123456789abcdef";
+  for (std::size_t index = digits; index > 0; --index) {
+    out += alphabet[(value >> ((index - 1) * 4)) & 0x0f];
+  }
+}
+
+std::uint32_t code_point_at(std::string_view text, std::size_t index, std::size_t width) {
+  if (width == 1) {
+    return static_cast<unsigned char>(text[index]);
+  }
+  std::uint32_t code_point = static_cast<unsigned char>(text[index]) & (0x7f >> width);
+  for (std::size_t offset = 1; offset < width; ++offset) {
+    code_point = (code_point << 6) | (static_cast<unsigned char>(text[index + offset]) & 0x3f);
+  }
+  return code_point;
+}
+
 std::string quoted(std::string_view text) {
   std::string result = "\"";
-  for (const char current : text) {
-    const auto code = static_cast<unsigned char>(current);
-    switch (current) {
+  std::size_t index = 0;
+  while (index < text.size()) {
+    const auto lead = static_cast<unsigned char>(text[index]);
+    std::size_t width = 1;
+    if ((lead & 0xe0) == 0xc0) {
+      width = 2;
+    } else if ((lead & 0xf0) == 0xe0) {
+      width = 3;
+    } else if (lead >= 0xf0) {
+      width = 4;
+    }
+    if (index + width > text.size()) {
+      width = 1;
+    }
+    const std::uint32_t code_point = code_point_at(text, index, width);
+    switch (code_point) {
       case '"':
         result += "\\\"";
         break;
       case '\\':
         result += "\\\\";
+        break;
+      case '\b':
+        result += "\\b";
+        break;
+      case '\f':
+        result += "\\f";
         break;
       case '\n':
         result += "\\n";
@@ -85,17 +122,79 @@ std::string quoted(std::string_view text) {
         result += "\\t";
         break;
       default:
-        if (code < 0x20) {
-          static constexpr char digits[] = "0123456789abcdef";
+        if (code_point < 0x20) {
           result += "\\u00";
-          result += digits[code >> 4];
-          result += digits[code & 0x0f];
+          append_hex(result, code_point, 2);
+        } else if (code_point >= 0xd800 && code_point <= 0xdfff) {
+          result += "\\u";
+          append_hex(result, code_point, 4);
         } else {
-          result += current;
+          result.append(text.substr(index, width));
         }
     }
+    index += width;
   }
   result += '"';
+  return result;
+}
+
+int parse_exponent(std::string_view text) {
+  int value = 0;
+  std::size_t index = 0;
+  bool negative = false;
+  if (!text.empty() && (text.front() == '+' || text.front() == '-')) {
+    negative = text.front() == '-';
+    index = 1;
+  }
+  for (; index < text.size(); ++index) {
+    value = value * 10 + (text[index] - '0');
+  }
+  return negative ? -value : value;
+}
+
+// ECMA-262 Number::toString, which is what JSON.stringify prints.
+std::string ecmascript_number(std::string_view scientific) {
+  std::string sign;
+  if (!scientific.empty() && scientific.front() == '-') {
+    sign = "-";
+    scientific.remove_prefix(1);
+  }
+  const std::size_t exponent_at = scientific.find('e');
+  const std::string_view significand = scientific.substr(0, exponent_at);
+  const int exponent = parse_exponent(scientific.substr(exponent_at + 1));
+
+  std::string digits;
+  for (const char current : significand) {
+    if (current != '.') {
+      digits += current;
+    }
+  }
+  const auto digits_count = static_cast<int>(digits.size());
+  const int n = exponent + 1;
+
+  std::string result = sign;
+  if (n > 0 && n <= 21 && digits_count <= n) {
+    result += digits;
+    result.append(static_cast<std::size_t>(n - digits_count), '0');
+  } else if (n > 0 && n <= 21) {
+    result += digits.substr(0, static_cast<std::size_t>(n));
+    result += '.';
+    result += digits.substr(static_cast<std::size_t>(n));
+  } else if (n > -6 && n <= 0) {
+    result += "0.";
+    result.append(static_cast<std::size_t>(-n), '0');
+    result += digits;
+  } else {
+    result += digits.substr(0, 1);
+    if (digits.size() > 1) {
+      result += '.';
+      result += digits.substr(1);
+    }
+    result += 'e';
+    const int written_exponent = n - 1;
+    result += written_exponent >= 0 ? '+' : '-';
+    result += std::to_string(written_exponent >= 0 ? written_exponent : -written_exponent);
+  }
   return result;
 }
 
@@ -103,9 +202,14 @@ std::string number_to_json(double value) {
   if (!std::isfinite(value)) {
     return "null";
   }
+  if (value == 0.0) {
+    return "0";
+  }
   std::array<char, 32> buffer{};
-  const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  return std::string(buffer.data(), result.ptr);
+  const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
+                                    std::chars_format::scientific);
+  return ecmascript_number(
+      std::string_view(buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())));
 }
 
 std::string binary_to_json(std::span<const byte> bytes) {
@@ -140,6 +244,9 @@ std::string map_to_json(const AnyMap& map) {
   std::string result = "{";
   bool first = true;
   for (const auto& [key, item] : map.entries) {
+    if (item.kind() == AnyKind::undefined) {
+      continue;
+    }
     if (!first) {
       result += ',';
     }

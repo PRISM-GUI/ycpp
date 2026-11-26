@@ -1,0 +1,174 @@
+{
+  "lib0": "0.2.120",
+  "numbers": [
+    {
+      "name": "zero",
+      "bits": "0000000000000000",
+      "expected": "30"
+    },
+    {
+      "name": "negative_zero",
+      "bits": "8000000000000000",
+      "expected": "30"
+    },
+    {
+      "name": "integer",
+      "bits": "4045000000000000",
+      "expected": "3432"
+    },
+    {
+      "name": "hundred",
+      "bits": "4059000000000000",
+      "expected": "313030"
+    },
+    {
+      "name": "half",
+      "bits": "3fe0000000000000",
+      "expected": "302e35"
+    },
+    {
+      "name": "one_and_a_half",
+      "bits": "3ff8000000000000",
+      "expected": "312e35"
+    },
+    {
+      "name": "negative_one_and_a_half",
+      "bits": "bff8000000000000",
+      "expected": "2d312e35"
+    },
+    {
+      "name": "third",
+      "bits": "3fd5555555555555",
+      "expected": "302e33333333333333333333333333333333"
+    },
+    {
+      "name": "one_e_minus_6",
+      "bits": "3eb0c6f7a0b5ed8d",
+      "expected": "302e303030303031"
+    },
+    {
+      "name": "one_e_minus_5",
+      "bits": "3ee4f8b588e368f1",
+      "expected": "302e3030303031"
+    },
+    {
+      "name": "one_e_minus_7",
+      "bits": "3e7ad7f29abcaf48",
+      "expected": "31652d37"
+    },
+    {
+      "name": "half_e_minus_7",
+      "bits": "3e8421f5f40d8376",
+      "expected": "312e35652d37"
+    },
+    {
+      "name": "negative_one_e_minus_7",
+      "bits": "be7ad7f29abcaf48",
+      "expected": "2d31652d37"
+    },
+    {
+      "name": "one_e_20",
+      "bits": "4415af1d78b58c40",
+      "expected": "313030303030303030303030303030303030303030"
+    },
+    {
+      "name": "one_e_21",
+      "bits": "444b1ae4d6e2ef50",
+      "expected": "31652b3231"
+    },
+    {
+      "name": "huge_integer",
+      "bits": "441ac53a7e04bcda",
+      "expected": "313233343536373839303132333435363830303030"
+    },
+    {
+      "name": "two_to_53",
+      "bits": "4340000000000000",
+      "expected": "39303037313939323534373430393932"
+    },
+    {
+      "name": "max_double",
+      "bits": "7fefffffffffffff",
+      "expected": "312e37393736393331333438363233313537652b333038"
+    },
+    {
+      "name": "min_subnormal",
+      "bits": "0000000000000001",
+      "expected": "35652d333234"
+    },
+    {
+      "name": "nan",
+      "bits": "7ff8000000000000",
+      "expected": "6e756c6c"
+    },
+    {
+      "name": "infinity",
+      "bits": "7ff0000000000000",
+      "expected": "6e756c6c"
+    },
+    {
+      "name": "negative_infinity",
+      "bits": "fff0000000000000",
+      "expected": "6e756c6c"
+    }
+  ],
+  "strings": [
+    {
+      "name": "plain",
+      "input": "68656c6c6f",
+      "expected": "2268656c6c6f22"
+    },
+    {
+      "name": "accent",
+      "input": "68c3a96c6c6f",
+      "expected": "2268c3a96c6c6f22"
+    },
+    {
+      "name": "emoji",
+      "input": "61f09f988062",
+      "expected": "2261f09f98806222"
+    },
+    {
+      "name": "quotes",
+      "input": "6122625c63",
+      "expected": "22615c22625c5c6322"
+    },
+    {
+      "name": "escapes",
+      "input": "080c0a0d09",
+      "expected": "225c625c665c6e5c725c7422"
+    },
+    {
+      "name": "controls",
+      "input": "001f",
+      "expected": "225c75303030305c753030316622"
+    },
+    {
+      "name": "del",
+      "input": "7f",
+      "expected": "227f22"
+    },
+    {
+      "name": "lone_surrogate",
+      "input": "eda080",
+      "expected": "225c756438303022"
+    }
+  ],
+  "containers": [
+    {
+      "name": "array_undefined",
+      "value": "array_undefined",
+      "expected": "5b6e756c6c5d"
+    },
+    {
+      "name": "object_undefined",
+      "value": "object_undefined",
+      "expected": "7b7d"
+    },
+    {
+      "name": "object_mixed",
+      "value": "object_mixed",
+      "expected": "7b2262223a747275657d"
+    }
+  ]
+}

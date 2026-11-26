@@ -204,3 +204,24 @@ TEST_CASE("done tracks the read position") {
   value_of(decoder.read_uint8());
   CHECK(decoder.done());
 }
+
+TEST_CASE("over-long varints are malformed") {
+  const std::vector<byte> padded_int = {0x80, 0x80, 0x80, 0x80, 0x80,
+                                        0x80, 0x80, 0x80, 0x80, 0x04};
+  Decoder int_decoder(padded_int);
+  CHECK(int_decoder.read_var_int() == std::unexpected(Error::malformed));
+
+  const std::vector<byte> padded_uint = {0x80, 0x80, 0x80, 0x80, 0x80,
+                                         0x80, 0x80, 0x80, 0x00};
+  Decoder uint_decoder(padded_uint);
+  CHECK(uint_decoder.read_var_uint() == std::unexpected(Error::malformed));
+}
+
+TEST_CASE("a wire length beyond the buffer is truncated") {
+  // Length 2^32 + 1 followed by one byte: no size_t truncation may turn this into a one byte read.
+  const std::vector<byte> data = {0x81, 0x80, 0x80, 0x80, 0x10, 0xaa};
+  Decoder string_decoder(data);
+  CHECK(string_decoder.read_var_string() == std::unexpected(Error::truncated));
+  Decoder array_decoder(data);
+  CHECK(array_decoder.read_var_uint8_array() == std::unexpected(Error::truncated));
+}

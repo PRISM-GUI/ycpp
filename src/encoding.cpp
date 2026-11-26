@@ -11,7 +11,7 @@ constexpr std::uint64_t max_safe_integer = (std::uint64_t{1} << 53) - 1;
 constexpr byte continuation_bit = 0x80;
 constexpr byte sign_bit = 0x40;
 constexpr std::size_t max_var_uint_bytes = 8;
-constexpr std::size_t max_var_int_bytes = 9;
+constexpr std::size_t max_var_int_bytes = 8;
 
 std::uint64_t magnitude_of(std::int64_t value) {
   return value < 0 ? ~static_cast<std::uint64_t>(value) + 1 : static_cast<std::uint64_t>(value);
@@ -94,12 +94,12 @@ void Encoder::write_big_int64(std::int64_t value) {
 Decoder::Decoder(std::span<const byte> data, std::pmr::memory_resource* memory)
     : data_(data), memory_(memory) {}
 
-std::expected<std::span<const byte>, Error> Decoder::take(std::size_t count) {
+std::expected<std::span<const byte>, Error> Decoder::take(std::uint64_t count) {
   if (count > data_.size() - position_) {
     return std::unexpected(Error::truncated);
   }
-  const std::span<const byte> taken = data_.subspan(position_, count);
-  position_ += count;
+  const auto taken = data_.subspan(position_, static_cast<std::size_t>(count));
+  position_ += static_cast<std::size_t>(count);
   return taken;
 }
 
@@ -108,6 +108,9 @@ std::expected<std::uint64_t, Error> Decoder::read_var_uint() {
   std::uint64_t number = 0;
   std::uint64_t multiplier = 1;
   while (position_ < data_.size()) {
+    if (position_ - start >= max_var_uint_bytes) {
+      return std::unexpected(Error::malformed);
+    }
     const byte current = data_[position_++];
     number += (current & 0x7f) * multiplier;
     multiplier *= 128;
@@ -116,9 +119,6 @@ std::expected<std::uint64_t, Error> Decoder::read_var_uint() {
         return std::unexpected(Error::malformed);
       }
       return number;
-    }
-    if (position_ - start > max_var_uint_bytes) {
-      return std::unexpected(Error::malformed);
     }
   }
   return std::unexpected(Error::truncated);
@@ -138,6 +138,9 @@ std::expected<std::int64_t, Error> Decoder::read_var_int() {
   }
   std::uint64_t multiplier = 64;
   while (position_ < data_.size()) {
+    if (position_ - start >= max_var_int_bytes) {
+      return std::unexpected(Error::malformed);
+    }
     const byte current = data_[position_++];
     remainder += (current & 0x7f) * multiplier;
     multiplier *= 128;
@@ -146,9 +149,6 @@ std::expected<std::int64_t, Error> Decoder::read_var_int() {
         return std::unexpected(Error::malformed);
       }
       return apply_sign(remainder, negative);
-    }
-    if (position_ - start > max_var_int_bytes) {
-      return std::unexpected(Error::malformed);
     }
   }
   return std::unexpected(Error::truncated);
@@ -159,7 +159,7 @@ std::expected<std::pmr::string, Error> Decoder::read_var_string() {
   if (!length) {
     return std::unexpected(length.error());
   }
-  const auto bytes = take(static_cast<std::size_t>(*length));
+  const auto bytes = take(*length);
   if (!bytes) {
     return std::unexpected(bytes.error());
   }
@@ -174,7 +174,7 @@ std::expected<std::pmr::vector<byte>, Error> Decoder::read_var_uint8_array() {
   if (!length) {
     return std::unexpected(length.error());
   }
-  const auto bytes = take(static_cast<std::size_t>(*length));
+  const auto bytes = take(*length);
   if (!bytes) {
     return std::unexpected(bytes.error());
   }

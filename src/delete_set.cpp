@@ -2,6 +2,7 @@
 #include "ycpp/delete_set.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <utility>
@@ -83,6 +84,10 @@ DeleteSet::DeleteSet(std::pmr::memory_resource* memory) : clients_(memory) {}
 
 void DeleteSet::add(std::uint64_t client, std::uint32_t clock, std::uint32_t len) {
   if (len == 0) {
+    return;
+  }
+  if (static_cast<std::uint64_t>(clock) + len > std::numeric_limits<std::uint32_t>::max()) {
+    assert(false && "delete range clock + len must fit in the uint32 clock space");
     return;
   }
   insert_range(ranges_for(client), DeleteRange{clock, len});

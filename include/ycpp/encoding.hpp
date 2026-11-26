@@ -58,7 +58,7 @@ public:
   std::pmr::memory_resource* memory() const { return memory_; }
 
 private:
-  std::expected<std::span<const byte>, Error> take(std::size_t count);
+  std::expected<std::span<const byte>, Error> take(std::uint64_t count);
   // No reserve() from a count read off the wire: a forged count would make a tiny update allocate a lot.
   std::expected<Any, Error> read_nested(std::expected<Any, Error> (Decoder::*read)());
   std::expected<Any, Error> read_array();
