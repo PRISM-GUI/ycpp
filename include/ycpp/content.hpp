@@ -91,6 +91,6 @@ Content content_suffix(const Content& content, std::uint32_t from,
                        std::pmr::memory_resource* memory);
 
 // The tail of a UTF-8 string after `units` UTF-16 code units.
-std::string_view utf16_tail(std::string_view text, std::uint32_t units);
+std::string utf16_tail(std::string_view text, std::uint32_t units);
 
 }

@@ -154,6 +154,46 @@ std::vector<Partial> load_partials() {
   return cases;
 }
 
+struct Review3 {
+  std::string name;
+  std::vector<std::vector<byte>> updates;
+  std::vector<byte> state;
+  std::vector<byte> state_vector;
+  std::string text;
+  std::vector<byte> emitted;
+};
+
+std::vector<Review3> load_review3() {
+  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/review3.json");
+  std::vector<Review3> cases;
+  std::size_t position = 0;
+  while (position < text.size()) {
+    const std::size_t newline = text.find('\n', position);
+    const std::size_t length = (newline == std::string::npos ? text.size() : newline) - position;
+    const std::string_view line(text.data() + position, length);
+    position += length + 1;
+    if (line.find("\"name\"") == std::string_view::npos) {
+      continue;
+    }
+    Review3 item;
+    item.name = field(line, "\"name\"");
+    item.updates = split_updates(field(line, "\"updates\""));
+    item.state = decode_hex(field(line, "\"state\""));
+    item.state_vector = decode_hex(field(line, "\"state_vector\""));
+    item.text = text_of(field(line, "\"text\""));
+    item.emitted = decode_hex(field(line, "\"emitted\""));
+    cases.push_back(std::move(item));
+  }
+  return cases;
+}
+
+const Review3& review3_named(const std::vector<Review3>& cases, std::string_view name) {
+  const auto match = std::find_if(cases.begin(), cases.end(),
+                                  [name](const Review3& test) { return test.name == name; });
+  REQUIRE_MESSAGE(match != cases.end(), "no review3 case ", name);
+  return *match;
+}
+
 const Scenario& scenario_named(const std::vector<Scenario>& scenarios, std::string_view name) {
   const auto match = std::find_if(scenarios.begin(), scenarios.end(),
                                   [name](const Scenario& test) { return test.name == name; });
@@ -461,5 +501,131 @@ TEST_CASE("update listeners survive being added and removed from a handler") {
   REQUIRE_EQ(first.size(), 1u);
   REQUIRE_EQ(second.size(), 1u);
   CHECK(second.front() > 0u);
+}
+
+namespace {
+
+struct UpdateLog {
+  std::vector<std::vector<byte>> updates;
+};
+
+void keep_update(void* context, std::span<const byte> update) {
+  UpdateLog& log = *static_cast<UpdateLog*>(context);
+  log.updates.emplace_back(update.begin(), update.end());
+}
+
+const ContentString* content_string(const Struct& value) {
+  const auto* item = std::get_if<Item>(&value);
+  if (item == nullptr) {
+    return nullptr;
+  }
+  return std::get_if<ContentString>(&item->content);
+}
+
+}
+
+TEST_CASE("a split inside a surrogate pair replaces both halves") {
+  const std::vector<Review3> cases = load_review3();
+  const Review3& test = review3_named(cases, "surrogate_split");
+  Doc doc(1, true);
+  apply_all(doc, test.updates);
+
+  const std::vector<byte> state = doc.encode_state_as_update();
+  CHECK_EQ(state, test.state);
+
+  const auto decoded = decode_update(state);
+  REQUIRE(decoded.has_value());
+  const StructStore::ClientStructs* block = decoded->store.find(101);
+  REQUIRE(block != nullptr);
+  REQUIRE_EQ(block->structs.size(), 2u);
+  const ContentString* left = content_string(block->structs[0]);
+  const ContentString* right = content_string(block->structs[1]);
+  REQUIRE(left != nullptr);
+  REQUIRE(right != nullptr);
+  const std::string replacement = "\xEF\xBF\xBD";
+  CHECK_EQ(std::string(left->text), "a" + replacement);
+  CHECK_EQ(left->utf16_length, 2u);
+  CHECK_EQ(std::string(right->text), replacement + "b");
+  CHECK_EQ(right->utf16_length, 2u);
+}
+
+TEST_CASE("an item anchored in collected content becomes garbage") {
+  const std::vector<Review3> cases = load_review3();
+  const Review3& test = review3_named(cases, "gc_neighbour");
+  Doc doc(1, true);
+  apply_all(doc, test.updates);
+
+  const std::vector<byte> state = doc.encode_state_as_update();
+  CHECK_EQ(state, test.state);
+
+  const auto decoded = decode_update(state);
+  REQUIRE(decoded.has_value());
+  const StructStore::ClientStructs* block = decoded->store.find(113);
+  REQUIRE(block != nullptr);
+  REQUIRE_EQ(block->structs.size(), 1u);
+  const auto* garbage = std::get_if<Gc>(&block->structs.front());
+  REQUIRE(garbage != nullptr);
+  CHECK_EQ(garbage->len, 2u);
+}
+
+TEST_CASE("an update notification carries the transaction's own delete set") {
+  const std::vector<Review3> cases = load_review3();
+  const Review3& test = review3_named(cases, "apply_superset");
+  Doc doc(1, true);
+  REQUIRE_EQ(test.updates.size(), 2u);
+  REQUIRE(doc.apply_update(test.updates.front()).has_value());
+
+  UpdateLog log;
+  Connection connection = doc.on_update(keep_update, &log);
+  REQUIRE(doc.apply_update(test.updates.back()).has_value());
+  connection.disconnect();
+
+  REQUIRE_EQ(log.updates.size(), 1u);
+  CHECK_EQ(log.updates.front(), test.emitted);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
+}
+
+TEST_CASE("an emitted update carries only its transaction's delete ranges") {
+  const std::vector<Review3> cases = load_review3();
+  const Review3& test = review3_named(cases, "emitted_delete");
+  Doc doc(1, true);
+  REQUIRE_EQ(test.updates.size(), 2u);
+  REQUIRE(doc.apply_update(test.updates.front()).has_value());
+
+  UpdateLog log;
+  Connection connection = doc.on_update(keep_update, &log);
+  REQUIRE(doc.apply_update(test.updates.back()).has_value());
+  connection.disconnect();
+
+  REQUIRE_EQ(log.updates.size(), 1u);
+  CHECK_EQ(log.updates.front(), test.emitted);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
+}
+
+TEST_CASE("a content deleted struct deletes the clock range it covers") {
+  const std::vector<Review3> cases = load_review3();
+  const Review3& test = review3_named(cases, "deleted_content");
+  Doc doc(1, true);
+  REQUIRE_EQ(test.updates.size(), 1u);
+  REQUIRE(doc.apply_update(test.updates.front()).has_value());
+  CHECK_EQ(doc.to_json("root"), "{}");
+
+  const std::vector<byte> state = doc.encode_state_as_update();
+  CHECK_EQ(state, test.state);
+
+  const auto decoded = decode_update(state);
+  REQUIRE(decoded.has_value());
+  const std::span<const DeleteRange> ranges = decoded->deletes.ranges(131);
+  REQUIRE_EQ(ranges.size(), 1u);
+  CHECK_EQ(ranges.front().clock, 0u);
+  CHECK_EQ(ranges.front().len, 2u);
+}
+
+TEST_CASE("yata case two matches origins that live inside merged structs") {
+  const std::vector<Review3> cases = load_review3();
+  const Review3& test = review3_named(cases, "yata_case2");
+  Doc doc(1, true);
+  apply_all(doc, test.updates);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
 }
 

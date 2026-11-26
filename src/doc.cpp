@@ -396,7 +396,9 @@ void Doc::run_cleanup(TransactionState state) {
     return;
   }
   Encoder encoder(memory_);
-  write_state_as_update(encoder, store_, delete_set_from_store(store_, memory_), state.before);
+  // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
+  // transaction's own delete set, never the store's.
+  write_state_as_update(encoder, store_, state.deletes, state.before);
   const std::vector<byte> update(encoder.bytes().begin(), encoder.bytes().end());
   dispatching_ = true;
   // Map observers see the transaction before cleanup throws content away, as Yjs fires them.

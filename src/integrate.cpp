@@ -33,18 +33,33 @@ bool holds_covering(const StructStore& store, const std::pmr::vector<ID>& ids, I
   return std::visit([&ids](const auto& node) { return holds(ids, node.id); }, store.at(*ref));
 }
 
-std::size_t utf8_prefix(std::string_view text, std::uint32_t units) {
+struct Utf16Cut {
+  std::size_t before = 0;
+  std::size_t after = 0;
+  bool inside = false;
+};
+
+// Where a UTF-16 index falls in a UTF-8 string. `inside` means the index sits between the two
+// halves of a surrogate pair, which ContentString.splice repairs with U+FFFD on both sides.
+Utf16Cut utf16_cut(std::string_view text, std::uint32_t units) {
   std::size_t index = 0;
   std::uint32_t seen = 0;
-  while (index < text.size() && seen < units) {
+  while (index < text.size()) {
     const utf8::Decoded decoded = utf8::next(text, index);
     if (decoded.width == 0) {
       break;
     }
-    seen += decoded.code_point > 0xFFFF ? 2 : 1;
+    const std::uint32_t width = decoded.well_formed && decoded.code_point > 0xFFFF ? 2 : 1;
+    if (seen + width > units) {
+      return Utf16Cut{index, index + decoded.width, true};
+    }
+    seen += width;
     index += decoded.width;
+    if (seen == units) {
+      return Utf16Cut{index, index, false};
+    }
   }
-  return index;
+  return Utf16Cut{text.size(), text.size(), false};
 }
 
 template <class T>
@@ -61,6 +76,12 @@ std::pmr::vector<T> copy_tail(const std::pmr::vector<T>& values, std::size_t fro
   const std::size_t start = std::min(from, values.size());
   return std::pmr::vector<T>(values.begin() + static_cast<std::ptrdiff_t>(start), values.end(),
                              memory);
+}
+
+// Item.getMissing collects an item whose left or right neighbour is a GC struct.
+bool neighbour_gc(const StructStore& store, ID id) {
+  const std::optional<ItemRef> ref = store.locate(id);
+  return ref.has_value() && std::holds_alternative<Gc>(store.at(*ref));
 }
 
 std::optional<ID> item_parent_id(const Item& item) {
@@ -107,9 +128,12 @@ Content content_prefix(const Content& content, std::uint32_t len, std::pmr::memo
       return Content{ContentDeleted{len}};
     case ContentKind::string: {
       const auto& value = std::get<ContentString>(content);
-      const std::size_t bytes = utf8_prefix(value.text, len);
-      ContentString head{std::pmr::string(value.text.substr(0, bytes), memory), len};
-      return Content{std::move(head)};
+      const Utf16Cut cut = utf16_cut(value.text, len);
+      std::pmr::string head(value.text.substr(0, cut.before), memory);
+      if (cut.inside) {
+        head.append("\xEF\xBF\xBD");
+      }
+      return Content{ContentString{std::move(head), len}};
     }
     case ContentKind::json:
       return Content{ContentJson{copy_head(std::get<ContentJson>(content).values, len, memory)}};
@@ -126,10 +150,13 @@ Content content_suffix(const Content& content, std::uint32_t from, std::pmr::mem
       return Content{ContentDeleted{std::get<ContentDeleted>(content).len - from}};
     case ContentKind::string: {
       const auto& value = std::get<ContentString>(content);
-      const std::size_t bytes = utf8_prefix(value.text, from);
-      ContentString tail{std::pmr::string(value.text.substr(bytes), memory),
-                         value.utf16_length - from};
-      return Content{std::move(tail)};
+      const Utf16Cut cut = utf16_cut(value.text, from);
+      std::pmr::string tail(memory);
+      if (cut.inside) {
+        tail.append("\xEF\xBF\xBD");
+      }
+      tail.append(value.text.substr(cut.after));
+      return Content{ContentString{std::move(tail), value.utf16_length - from}};
     }
     case ContentKind::json:
       return Content{ContentJson{copy_tail(std::get<ContentJson>(content).values, from, memory)}};
@@ -140,8 +167,14 @@ Content content_suffix(const Content& content, std::uint32_t from, std::pmr::mem
   }
 }
 
-std::string_view utf16_tail(std::string_view text, std::uint32_t units) {
-  return text.substr(utf8_prefix(text, units));
+std::string utf16_tail(std::string_view text, std::uint32_t units) {
+  const Utf16Cut cut = utf16_cut(text, units);
+  std::string tail;
+  if (cut.inside) {
+    tail.append("\xEF\xBF\xBD");
+  }
+  tail.append(text.substr(cut.after));
+  return tail;
 }
 
 Doc::Container& Doc::container_root(std::string_view name) {
@@ -332,7 +365,10 @@ void Doc::integrate(Item item) {
   const std::optional<ID> parent_id = item_parent_id(item);
   Container* box = nullptr;
   if (parent_id.has_value()) {
-    if (store_.item_at(*parent_id) == nullptr) {
+    const Item* parent_item = store_.item_at(*parent_id);
+    // Item.getMissing: a parent that was collected no longer holds a type, so its children are
+    // garbage too.
+    if (parent_item == nullptr || content_kind(parent_item->content) != ContentKind::type) {
       integrate_gc(std::move(item));
       return;
     }
@@ -345,6 +381,13 @@ void Doc::integrate(Item item) {
   }
 
   const bool is_key_value = item.parent_sub.has_value();
+
+  // Item.getMissing turns an item next to collected content into garbage as well.
+  if ((item.origin.has_value() && neighbour_gc(store_, *item.origin)) ||
+      (item.right_origin.has_value() && neighbour_gc(store_, *item.right_origin))) {
+    integrate_gc(std::move(item));
+    return;
+  }
   const std::optional<ID> head =
       is_key_value ? key_head(*box, *item.parent_sub) : std::optional<ID>(box->start);
 
@@ -412,11 +455,13 @@ void Doc::integrate(Item item) {
   const Item* parent = parent_id.has_value() ? store_.item_at(*parent_id) : nullptr;
   const bool parent_deleted = parent != nullptr && parent->deleted;
   const bool not_key_value = is_key_value && item.right.has_value();
+  const bool already_deleted = content_kind(item.content) == ContentKind::deleted;
   const std::uint32_t length = content_length(item.content);
   const ID inserted = item.id;
   store_.insert(std::move(item));
 
-  if (parent_deleted || not_key_value) {
+  // ContentDeleted.integrate records its range in the delete set and marks the item deleted.
+  if (parent_deleted || not_key_value || already_deleted) {
     delete_range(inserted, length);
   }
 }

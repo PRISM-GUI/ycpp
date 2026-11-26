@@ -298,8 +298,11 @@ struct ContentWriter {
   }
 
   void operator()(const ContentString& value) const {
-    encoder.write_var_string(offset == 0 ? std::string_view(value.text)
-                                         : utf16_tail(value.text, offset));
+    if (offset == 0) {
+      encoder.write_var_string(value.text);
+    } else {
+      encoder.write_var_string(utf16_tail(value.text, offset));
+    }
   }
 
   void operator()(const ContentEmbed& value) const { encoder.write_var_string(to_json(value.embed)); }
