@@ -30,6 +30,7 @@ public:
 
   std::span<const byte> bytes() const { return buffer_; }
   std::size_t size() const { return buffer_.size(); }
+  std::pmr::memory_resource* memory() const { return buffer_.get_allocator().resource(); }
 
 private:
   std::pmr::vector<byte> buffer_;

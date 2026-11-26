@@ -6,6 +6,7 @@ foreach name, source : {
   'encoding': 'test_encoding.cpp',
   'any': 'test_any.cpp',
   'ids': 'test_ids.cpp',
+  'update': 'test_update.cpp',
 }
   test_exe = executable(
     'test_' + name,

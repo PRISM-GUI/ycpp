@@ -139,6 +139,14 @@ void DeleteSet::canonicalize() {
   clients_.resize(write);
 }
 
+std::size_t DeleteSet::range_count() const {
+  std::size_t total = 0;
+  for (const ClientRanges& entry : clients_) {
+    total += entry.ranges.size();
+  }
+  return total;
+}
+
 std::span<const DeleteRange> DeleteSet::ranges(std::uint64_t client) const {
   const auto position = std::lower_bound(clients_.begin(), clients_.end(), client, client_before);
   if (position == clients_.end() || position->client != client) {

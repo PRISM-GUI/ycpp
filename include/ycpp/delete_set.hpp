@@ -32,6 +32,7 @@ public:
   void merge(const DeleteSet& other);
 
   std::size_t client_count() const { return clients_.size(); }
+  std::size_t range_count() const;
   std::span<const DeleteRange> ranges(std::uint64_t client) const;
 
   void encode(Encoder& encoder) const;

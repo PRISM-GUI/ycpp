@@ -18,6 +18,9 @@ ycpp_sources = files(
   'src/any.cpp',
   'src/state_vector.cpp',
   'src/delete_set.cpp',
+  'src/content.cpp',
+  'src/store.cpp',
+  'src/update.cpp',
 )
 
 ycpp_lib = library(

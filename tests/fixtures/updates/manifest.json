@@ -1,0 +1,116 @@
+{
+  "yjs": "13.6.33",
+  "skipped": "json: this Yjs version never writes ContentJSON",
+  "updates": [
+    {
+      "name": "any",
+      "file": "any.bin",
+      "bytes": 128,
+      "clients": 1,
+      "structs": 7,
+      "contents": "any",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "binary",
+      "file": "binary.bin",
+      "bytes": 22,
+      "clients": 1,
+      "structs": 1,
+      "contents": "binary",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "types",
+      "file": "types.bin",
+      "bytes": 44,
+      "clients": 1,
+      "structs": 3,
+      "contents": "type",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "xml",
+      "file": "xml.bin",
+      "bytes": 44,
+      "clients": 1,
+      "structs": 4,
+      "contents": "any,string,type",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "text",
+      "file": "text.bin",
+      "bytes": 74,
+      "clients": 1,
+      "structs": 5,
+      "contents": "embed,format,string",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "deleted",
+      "file": "deleted.bin",
+      "bytes": 29,
+      "clients": 1,
+      "structs": 1,
+      "contents": "any",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 1
+    },
+    {
+      "name": "gc",
+      "file": "gc.bin",
+      "bytes": 46,
+      "clients": 1,
+      "structs": 3,
+      "contents": "any,deleted,gc",
+      "gc": 1,
+      "skip": 0,
+      "deletes": 1
+    },
+    {
+      "name": "doc",
+      "file": "doc.bin",
+      "bytes": 55,
+      "clients": 1,
+      "structs": 1,
+      "contents": "doc",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "skip",
+      "file": "skip.bin",
+      "bytes": 23,
+      "clients": 1,
+      "structs": 3,
+      "contents": "skip,string",
+      "gc": 0,
+      "skip": 1,
+      "deletes": 0
+    },
+    {
+      "name": "clients",
+      "file": "clients.bin",
+      "bytes": 62,
+      "clients": 4,
+      "structs": 4,
+      "contents": "any",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    }
+  ]
+}
