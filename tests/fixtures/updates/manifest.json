@@ -1,6 +1,6 @@
 {
   "yjs": "13.6.33",
-  "skipped": "json: this Yjs version never writes ContentJSON",
+  "skipped": "none: ContentJSON is hand-built because Yjs 13 no longer writes it",
   "updates": [
     {
       "name": "any",
@@ -108,6 +108,39 @@
       "clients": 4,
       "structs": 4,
       "contents": "any",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "right_origin",
+      "file": "right_origin.bin",
+      "bytes": 26,
+      "clients": 1,
+      "structs": 3,
+      "contents": "string",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "partial",
+      "file": "partial.bin",
+      "bytes": 17,
+      "clients": 1,
+      "structs": 1,
+      "contents": "any",
+      "gc": 0,
+      "skip": 0,
+      "deletes": 0
+    },
+    {
+      "name": "json",
+      "file": "json.bin",
+      "bytes": 18,
+      "clients": 1,
+      "structs": 1,
+      "contents": "json",
       "gc": 0,
       "skip": 0,
       "deletes": 0

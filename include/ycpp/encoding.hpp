@@ -37,7 +37,14 @@ private:
 };
 
 // Deeper Any nesting is refused: decoding recurses, and a board's stack is small.
-inline constexpr std::size_t max_any_depth = 256;
+// simplify: the recursion is capped instead of using an explicit stack, about 600 bytes of stack per
+// nesting level on x86-64 (-O2). Upgrade path: an explicit heap stack in read_any, to_json,
+// operator== and ~Any.
+#ifndef YCPP_MAX_ANY_DEPTH
+#define YCPP_MAX_ANY_DEPTH 32
+#endif
+
+inline constexpr std::size_t max_any_depth = YCPP_MAX_ANY_DEPTH;
 
 class Decoder {
 public:

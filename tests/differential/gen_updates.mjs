@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import * as Y from 'yjs'
+import * as encoding from 'lib0/encoding'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const directory = join(here, '..', 'fixtures', 'updates')
@@ -169,6 +170,39 @@ const severalClients = () => {
   return Y.encodeStateAsUpdate(merged)
 }
 
+const rightOriginInsert = () => {
+  const document = doc(15)
+  const text = document.getText('text')
+  text.insert(0, 'ab')
+  text.insert(1, 'X')
+  return Y.encodeStateAsUpdate(document)
+}
+
+const partialClientBlock = () => {
+  const document = doc(16)
+  document.getMap('root').set('a', 1)
+  const older = Y.encodeStateVector(document)
+  document.getMap('root').set('b', 2)
+  return Y.encodeStateAsUpdate(document, older)
+}
+
+const jsonContent = () => {
+  // No Yjs 13 path writes ContentJSON any more, so this follows ContentJSON.write by hand: a len,
+  // then one JSON string per value.
+  const encoder = encoding.createEncoder()
+  encoding.writeVarUint(encoder, 1)  // one client block
+  encoding.writeVarUint(encoder, 1)  // one struct
+  encoding.writeVarUint(encoder, 1)  // client 1
+  encoding.writeVarUint(encoder, 0)  // clock 0
+  encoding.writeUint8(encoder, 2)  // ContentJSON, no origin or right origin
+  encoding.writeVarUint(encoder, 1)  // parent is a root key
+  encoding.writeVarString(encoder, 'k')
+  encoding.writeVarUint(encoder, 1)  // one value
+  encoding.writeVarString(encoder, '{"a":1}')
+  encoding.writeVarUint(encoder, 0)  // empty delete set
+  return encoding.toUint8Array(encoder)
+}
+
 const fixtures = [
   ['any', anyValues()],
   ['binary', binaryValue()],
@@ -179,7 +213,10 @@ const fixtures = [
   ['gc', garbageCollected()],
   ['doc', subdocument()],
   ['skip', skippedGap()],
-  ['clients', severalClients()]
+  ['clients', severalClients()],
+  ['right_origin', rightOriginInsert()],
+  ['partial', partialClientBlock()],
+  ['json', jsonContent()]
 ]
 
 const updates = fixtures.map(([name, bytes]) => {
@@ -189,7 +226,7 @@ const updates = fixtures.map(([name, bytes]) => {
 
 const manifest = {
   yjs: '13.6.33',
-  skipped: "json: this Yjs version never writes ContentJSON",
+  skipped: "none: ContentJSON is hand-built because Yjs 13 no longer writes it",
   updates
 }
 

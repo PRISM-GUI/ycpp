@@ -329,6 +329,22 @@ TEST_CASE("truncated updates report an error") {
   }
 }
 
+TEST_CASE("decode_update keeps the last block for a duplicated client") {
+  // Two blocks for client 1: the store keeps the second, as readClientsStructRefs overwrites it.
+  const std::vector<byte> data = {0x02,                                // two client blocks
+                                  0x01, 0x01, 0x00, 0x00, 0x01,        // client 1, clock 0, gc len 1
+                                  0x01, 0x01, 0x05, 0x00, 0x02,        // client 1, clock 5, gc len 2
+                                  0x00};                               // empty delete set
+  const auto update = decode_update(data);
+  REQUIRE(update.has_value());
+  CHECK_EQ(update->store.clients.size(), 1u);
+  REQUIRE_EQ(update->store.clients.front().structs.size(), 1u);
+  const auto* gc = std::get_if<Gc>(&update->store.clients.front().structs.front());
+  REQUIRE(gc != nullptr);
+  CHECK_EQ(gc->id.clock, 5u);
+  CHECK_EQ(gc->len, 2u);
+}
+
 TEST_CASE("decode_update rejects a struct that ends past the clock space") {
   Encoder past_the_end;
   past_the_end.write_var_uint(1);              // one client

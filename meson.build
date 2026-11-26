@@ -24,16 +24,19 @@ ycpp_sources = files(
   'src/update.cpp',
 )
 
+ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))
+
 ycpp_lib = library(
   'ycpp',
   ycpp_sources,
   include_directories: ycpp_include,
-  cpp_args: ['-fno-exceptions'],
+  cpp_args: ['-fno-exceptions', ycpp_depth_arg],
 )
 
 ycpp_dep = declare_dependency(
   link_with: ycpp_lib,
   include_directories: ycpp_include,
+  compile_args: [ycpp_depth_arg],
 )
 
 subdir('tests')

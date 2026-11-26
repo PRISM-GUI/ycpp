@@ -228,6 +228,19 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
                      std::move(parent_sub), std::move(*content)}};
 }
 
+// readClientsStructRefs keeps the last block for a client: its clientRefs Map overwrites.
+void store_client(StructStore& store, StructStore::ClientStructs entry) {
+  const std::uint64_t client = entry.client;
+  const auto existing =
+      std::find_if(store.clients.begin(), store.clients.end(),
+                   [client](const StructStore::ClientStructs& value) { return value.client == client; });
+  if (existing == store.clients.end()) {
+    store.clients.push_back(std::move(entry));
+  } else {
+    *existing = std::move(entry);
+  }
+}
+
 std::uint32_t struct_clock(const Struct& value) {
   if (const auto* item = std::get_if<Item>(&value)) {
     return item->id.clock;
@@ -236,9 +249,7 @@ std::uint32_t struct_clock(const Struct& value) {
     return gc->id.clock;
   }
   return std::get<Skip>(value).id.clock;
-}
-
-struct ContentWriter {
+}struct ContentWriter {
   Encoder& encoder;
 
   void operator()(const ContentDeleted& value) const {
@@ -376,7 +387,7 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
       *clock = end;
     }
     if (!entry.structs.empty()) {
-      update.store.clients.push_back(std::move(entry));
+      store_client(update.store, std::move(entry));
     }
   }
 
