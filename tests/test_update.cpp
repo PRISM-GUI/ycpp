@@ -231,6 +231,20 @@ std::vector<byte> encode(const DecodedUpdate& update) {
   return {encoder.bytes().begin(), encoder.bytes().end()};
 }
 
+std::vector<byte> string_update(std::span<const byte> text) {
+  Encoder encoder;
+  encoder.write_var_uint(1);  // one client
+  encoder.write_var_uint(1);  // one struct
+  encoder.write_var_uint(1);  // client 1
+  encoder.write_var_uint(0);  // clock 0
+  encoder.write_uint8(4);     // string content, no origin or right origin
+  encoder.write_var_uint(1);  // parent is a root key
+  encoder.write_var_string("t");
+  encoder.write_var_uint8_array(text);
+  encoder.write_var_uint(0);  // empty delete set
+  return {encoder.bytes().begin(), encoder.bytes().end()};
+}
+
 }
 
 TEST_CASE("every fixture update decodes like yjs wrote it") {
@@ -313,4 +327,51 @@ TEST_CASE("truncated updates report an error") {
     INFO(entry.name);
     CHECK_FALSE(decode_update(shorter).has_value());
   }
+}
+
+TEST_CASE("decode_update rejects a struct that ends past the clock space") {
+  Encoder past_the_end;
+  past_the_end.write_var_uint(1);              // one client
+  past_the_end.write_var_uint(1);              // one struct
+  past_the_end.write_var_uint(1);              // client 1
+  past_the_end.write_var_uint(0xfffffff0u);    // clock, plus 32 units wraps past uint32
+  past_the_end.write_uint8(4);                 // string content, no origin or right origin
+  past_the_end.write_var_uint(1);              // parent is a root key
+  past_the_end.write_var_string("t");
+  past_the_end.write_var_string(std::string(32, 'a'));
+  past_the_end.write_var_uint(0);              // empty delete set
+  CHECK(decode_update(past_the_end.bytes()) == std::unexpected(Error::malformed));
+
+  Encoder at_the_end;
+  at_the_end.write_var_uint(1);
+  at_the_end.write_var_uint(1);
+  at_the_end.write_var_uint(1);
+  at_the_end.write_var_uint(0xffffffdfu);      // 4294967263, ends exactly at the max clock
+  at_the_end.write_uint8(4);
+  at_the_end.write_var_uint(1);
+  at_the_end.write_var_string("t");
+  at_the_end.write_var_string(std::string(32, 'a'));
+  at_the_end.write_var_uint(0);
+  const auto update = decode_update(at_the_end.bytes());
+  REQUIRE(update.has_value());
+  CHECK_EQ(update->store.state_of(1), 0xffffffffu);
+}
+
+TEST_CASE("decode_update rejects malformed utf-8 in a string") {
+  const std::vector<std::vector<byte>> malformed = {
+      {0xf0, 0x9f, 0x98},      // four byte sequence cut short
+      {0x61, 0x80, 0x62},      // stray continuation byte
+      {0xc0, 0x80},            // overlong NUL
+      {0xed, 0xa0, 0x80},      // encoded surrogate
+  };
+  for (const std::vector<byte>& text : malformed) {
+    CHECK(decode_update(string_update(text)) == std::unexpected(Error::malformed));
+  }
+
+  const std::vector<byte> valid = {0x61, 0xf0, 0x9f, 0x98, 0x80, 0x62};
+  const auto update = decode_update(string_update(valid));
+  REQUIRE(update.has_value());
+  const auto* item = std::get_if<Item>(&update->store.clients.front().structs.front());
+  REQUIRE(item != nullptr);
+  CHECK_EQ(content_length(item->content), 4u);
 }

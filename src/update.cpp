@@ -84,8 +84,11 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!text) {
         return std::unexpected(text.error());
       }
-      const std::uint32_t length = utf16_length(*text);
-      return Content{ContentString{std::move(*text), length}};
+      const auto length = utf16_length(*text);
+      if (!length) {
+        return std::unexpected(length.error());
+      }
+      return Content{ContentString{std::move(*text), *length}};
     }
     case 5: {
       auto json = decoder.read_var_string();
@@ -359,15 +362,16 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
 
     StructStore::ClientStructs entry{*client, std::pmr::vector<Struct>(memory)};
     for (std::uint64_t struct_index = 0; struct_index < *struct_count; ++struct_index) {
-      if (*clock > max_clock) {
-        return std::unexpected(Error::malformed);
-      }
       auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock));
       if (!value) {
         return std::unexpected(value.error());
       }
       entry.structs.push_back(std::move(*value));
-      *clock += struct_length(entry.structs.back());
+      const std::uint64_t end = *clock + struct_length(entry.structs.back());
+      if (end > max_clock) {
+        return std::unexpected(Error::malformed);
+      }
+      *clock = end;
     }
     if (!entry.structs.empty()) {
       update.store.clients.push_back(std::move(entry));
