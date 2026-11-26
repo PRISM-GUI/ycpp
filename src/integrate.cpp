@@ -177,7 +177,7 @@ Doc::Container& Doc::container_item(ID parent) {
 
 void Doc::add_container(std::optional<ID> parent, std::string_view name) {
   containers_.push_back(
-      Container{parent, std::pmr::string(name, memory_), std::nullopt, KeyIndex(memory_)});
+      Container{parent, keys_.intern(name), std::nullopt, KeyIndex(memory_)});
   // The table holds container indices, so it survives containers_ moving; a rehash asks each
   // container for its own key again.
   container_table_.reserve(containers_.size(), [this](std::size_t index) {
@@ -341,7 +341,6 @@ void Doc::adopt_keys(Struct& value) {
 }
 
 void Doc::integrate(Item item) {
-  adopt_keys(item);
   std::optional<ID> left;
   std::optional<ID> right;
   if (item.origin.has_value()) {

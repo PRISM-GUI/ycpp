@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <memory_resource>
 #include <optional>
 #include <span>
@@ -90,7 +91,8 @@ private:
   // pointing at the last item written for that key.
   struct Container {
     std::optional<ID> parent;
-    std::pmr::string name;
+    // A view into the document's key pool: a nested type's name is stored once, never per item.
+    std::string_view name;
     std::optional<ID> start;
     KeyIndex keys;
   };
@@ -129,6 +131,9 @@ private:
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
   struct TransactionState {
+    explicit TransactionState(std::pmr::memory_resource* memory)
+        : before(memory), changed_keys(memory), deletes(memory), touched(memory) {}
+
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
     DeleteSet deletes;
@@ -136,6 +141,7 @@ private:
     // client's state alone, so it has to be remembered separately or the halves stay apart.
     std::pmr::vector<ID> touched;
   };
+  using StatePointer = std::unique_ptr<TransactionState>;
 
   friend class Connection;
   friend class MapRef;
@@ -188,7 +194,9 @@ private:
   void begin_local();
   void finish_local();
   void cancel_local();
-  void run_cleanup(TransactionState state);
+  void run_cleanup(TransactionState& state);
+  StatePointer take_state();
+  void recycle(StatePointer state);
   DeleteSet& current_deletes();
   std::pmr::vector<KeyChange>& current_keys();
   bool observer_registered(std::uint64_t id) const;
@@ -235,7 +243,10 @@ private:
   std::pmr::vector<PendingDelete> pending_deletes_;
   // Open transactions, oldest first. A transaction opened from an observer callback is queued and
   // cleaned up once the dispatch that opened it has finished, as Yjs's transaction cleanup queue.
-  std::pmr::vector<TransactionState> transactions_;
+  // Open transactions, oldest first, plus the states of finished ones: a document that writes a
+  // million small updates should not allocate four containers per write.
+  std::pmr::vector<StatePointer> transactions_;
+  std::pmr::vector<StatePointer> state_pool_;
   bool dispatching_ = false;
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<Observer> observers_;

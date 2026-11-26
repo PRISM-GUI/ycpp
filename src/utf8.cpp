@@ -2,6 +2,8 @@
 // decoder (TextDecoder) does, so an ill-formed byte never reaches a string raw.
 #include "ycpp/utf8.hpp"
 
+#include <cstring>
+
 namespace ycpp::utf8 {
 
 namespace {
@@ -65,6 +67,18 @@ Decoded next(std::string_view text, std::size_t index) {
 bool is_valid(std::string_view text) {
   std::size_t index = 0;
   while (index < text.size()) {
+    // Keys, names and most payloads are ASCII, where a word at a time settles eight bytes at once.
+    while (index + sizeof(std::uint64_t) <= text.size()) {
+      std::uint64_t word = 0;
+      std::memcpy(&word, text.data() + index, sizeof(word));
+      if ((word & 0x8080808080808080ull) != 0) {
+        break;
+      }
+      index += sizeof(word);
+    }
+    if (index == text.size()) {
+      return true;
+    }
     const Decoded decoded = next(text, index);
     if (!decoded.well_formed) {
       return false;

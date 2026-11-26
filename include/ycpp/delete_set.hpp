@@ -36,6 +36,8 @@ public:
   void add(std::uint64_t client, std::uint32_t clock, std::uint32_t len);
   bool contains(ID id) const;
   void merge(const DeleteSet& other);
+  // Keeps the buffers: a transaction state is reused for the next write.
+  void clear();
 
   std::size_t client_count() const { return clients_.size(); }
   std::size_t range_count() const;

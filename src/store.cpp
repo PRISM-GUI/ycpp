@@ -83,6 +83,16 @@ std::optional<ItemRef> StructStore::locate(ID id) const {
   if (entry == nullptr || entry->structs.empty()) {
     return std::nullopt;
   }
+  // Most lookups repeat the neighbourhood of the last one (a map write resolves the same value it
+  // just read). A stale hint only costs the binary search below.
+  if (hint_client_ < clients.size() && clients[hint_client_].client == id.client &&
+      hint_struct_ < entry->structs.size()) {
+    const Struct& candidate = entry->structs[hint_struct_];
+    const std::uint32_t clock = struct_clock(candidate);
+    if (clock <= id.clock && id.clock < clock + struct_length(candidate)) {
+      return ItemRef{static_cast<std::uint32_t>(hint_client_), static_cast<std::uint32_t>(hint_struct_)};
+    }
+  }
   // The first struct starting after id.clock, then the one before it.
   std::size_t low = 0;
   std::size_t high = entry->structs.size();
@@ -101,8 +111,10 @@ std::optional<ItemRef> StructStore::locate(ID id) const {
   if (id.clock >= struct_clock(entry->structs[match]) + struct_length(entry->structs[match])) {
     return std::nullopt;
   }
-  return ItemRef{static_cast<std::uint32_t>(entry - clients.data()),
-                 static_cast<std::uint32_t>(match)};
+  const auto client_index = static_cast<std::uint32_t>(entry - clients.data());
+  hint_client_ = client_index;
+  hint_struct_ = static_cast<std::uint32_t>(match);
+  return ItemRef{client_index, static_cast<std::uint32_t>(match)};
 }
 
 ItemRef StructStore::insert(Struct value) {

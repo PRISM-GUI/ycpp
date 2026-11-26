@@ -54,6 +54,9 @@ public:
   std::expected<std::uint64_t, Error> read_var_uint();
   std::expected<std::int64_t, Error> read_var_int();
   std::expected<std::pmr::string, Error> read_var_string();
+  // The same bytes without the copy: a key is interned into the document's pool anyway, so only
+  // the validation has to happen here.
+  std::expected<std::string_view, Error> read_var_string_view();
   std::expected<std::pmr::vector<byte>, Error> read_var_uint8_array();
   std::expected<byte, Error> read_uint8();
   std::expected<float, Error> read_float32();

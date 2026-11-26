@@ -152,6 +152,8 @@ std::size_t DeleteSet::range_count() const {
   return total;
 }
 
+void DeleteSet::clear() { clients_.clear(); }
+
 std::span<const DeleteRange> DeleteSet::ranges(std::uint64_t client) const {
   const auto position = std::lower_bound(clients_.begin(), clients_.end(), client, client_before);
   if (position == clients_.end() || position->client != client) {

@@ -156,7 +156,7 @@ std::expected<std::int64_t, Error> Decoder::read_var_int() {
   return std::unexpected(Error::truncated);
 }
 
-std::expected<std::pmr::string, Error> Decoder::read_var_string() {
+std::expected<std::string_view, Error> Decoder::read_var_string_view() {
   const auto length = read_var_uint();
   if (!length) {
     return std::unexpected(length.error());
@@ -165,14 +165,19 @@ std::expected<std::pmr::string, Error> Decoder::read_var_string() {
   if (!bytes) {
     return std::unexpected(bytes.error());
   }
-  if (bytes->empty()) {
-    return std::pmr::string(memory_);
-  }
   const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
   if (!utf8::is_valid(text)) {
     return std::unexpected(Error::malformed);
   }
-  return std::pmr::string(text, memory_);
+  return text;
+}
+
+std::expected<std::pmr::string, Error> Decoder::read_var_string() {
+  const auto text = read_var_string_view();
+  if (!text) {
+    return std::unexpected(text.error());
+  }
+  return std::pmr::string(*text, memory_);
 }
 
 std::expected<std::pmr::vector<byte>, Error> Decoder::read_var_uint8_array() {

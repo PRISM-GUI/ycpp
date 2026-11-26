@@ -14,4 +14,13 @@ executable(
   benchmarks_sources,
   dependencies: benchmarks_deps,
   cpp_args: benchmarks_args,
+  # One heap tracker for both engines: libyrs.a calls malloc, and so does the C library.
+  link_args: [
+    '-Wl,--wrap=malloc',
+    '-Wl,--wrap=calloc',
+    '-Wl,--wrap=realloc',
+    '-Wl,--wrap=free',
+    '-Wl,--wrap=aligned_alloc',
+    '-Wl,--wrap=posix_memalign',
+  ],
 )

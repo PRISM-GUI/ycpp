@@ -26,47 +26,95 @@ namespace heap {
 std::size_t live = 0;
 std::size_t peak = 0;
 
-// Every block carries its size in front of it: the compiler is free to call the unsized delete, so
-// the size cannot be taken from the call, and a 16-byte header keeps malloc's alignment intact.
-struct Block {
-  std::size_t size;
-  void* raw;
-};
-
-constexpr std::size_t header = sizeof(Block);
-static_assert(header >= __STDCPP_DEFAULT_NEW_ALIGNMENT__,
-              "the block header must keep the default new alignment");
-
-void* allocate(std::size_t size, std::size_t alignment) {
-  const std::size_t bytes = size == 0 ? 1 : size;
-  const std::size_t slack = alignment > header ? alignment : 0;
-  void* const raw = std::malloc(bytes + header + slack);
-  if (raw == nullptr) {
-    throw std::bad_alloc{};
-  }
-  const auto start = reinterpret_cast<std::uintptr_t>(raw) + header;
-  const auto address = (start + alignment - 1) / alignment * alignment;
-  auto* const block = reinterpret_cast<Block*>(address - header);
-  block->size = bytes;
-  block->raw = raw;
-  live += bytes;
-  if (live > peak) {
-    peak = live;
-  }
-  return reinterpret_cast<void*>(address);
-}
-
-void release(void* pointer) noexcept {
+// One measure for both engines: the live bytes of every block the malloc family hands out, as
+// malloc_usable_size reports them (ycpp: the C++ allocator inside libstdc++ calls malloc, so it is
+// counted here too; Yrs: Rust allocates through malloc directly).
+void note(void* pointer) {
   if (pointer == nullptr) {
     return;
   }
-  auto* const block = reinterpret_cast<Block*>(static_cast<char*>(pointer) - header);
-  live -= block->size;
-  std::free(block->raw);
+  live += malloc_usable_size(pointer);
+  if (live > peak) {
+    peak = live;
+  }
+}
+
+void release(void* pointer) {
+  if (pointer == nullptr) {
+    return;
+  }
+  live -= malloc_usable_size(pointer);
 }
 
 void reset_peak() { peak = live; }
 
+}  // namespace heap
+
+// libstdc++ is a shared library, so its operator new cannot be wrapped at link time; C++
+// allocations are therefore counted here, at the operator, which calls malloc itself (counted
+// once, not twice) so that the --wrap'd malloc stays for libyrs.a and the C library.
+extern "C" {
+void* __real_malloc(std::size_t);
+void* __real_calloc(std::size_t, std::size_t);
+void* __real_realloc(void*, std::size_t);
+void __real_free(void*);
+void* __real_aligned_alloc(std::size_t, std::size_t);
+int __real_posix_memalign(void**, std::size_t, std::size_t);
+}
+
+namespace heap {
+
+void* allocate(std::size_t size, std::size_t alignment) {
+  const std::size_t bytes = size == 0 ? 1 : size;
+  void* pointer =
+      alignment <= __STDCPP_DEFAULT_NEW_ALIGNMENT__
+          ? __real_malloc(bytes)
+          : __real_aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment);
+  if (pointer == nullptr) {
+    throw std::bad_alloc{};
+  }
+  note(pointer);
+  return pointer;
+}
+
+void release_and_free(void* pointer) {
+  release(pointer);
+  __real_free(pointer);
+}
+
+}
+
+extern "C" void* __wrap_malloc(std::size_t size) {
+  void* pointer = __real_malloc(size);
+  heap::note(pointer);
+  return pointer;
+}
+extern "C" void* __wrap_calloc(std::size_t count, std::size_t size) {
+  void* pointer = __real_calloc(count, size);
+  heap::note(pointer);
+  return pointer;
+}
+extern "C" void* __wrap_realloc(void* pointer, std::size_t size) {
+  heap::release(pointer);
+  void* moved = __real_realloc(pointer, size);
+  heap::note(moved);
+  return moved;
+}
+extern "C" void __wrap_free(void* pointer) {
+  heap::release(pointer);
+  __real_free(pointer);
+}
+extern "C" void* __wrap_aligned_alloc(std::size_t alignment, std::size_t size) {
+  void* pointer = __real_aligned_alloc(alignment, size);
+  heap::note(pointer);
+  return pointer;
+}
+extern "C" int __wrap_posix_memalign(void** out, std::size_t alignment, std::size_t size) {
+  const int code = __real_posix_memalign(out, alignment, size);
+  if (code == 0) {
+    heap::note(*out);
+  }
+  return code;
 }
 
 void* operator new(std::size_t size) {
@@ -81,17 +129,17 @@ void* operator new(std::size_t size, std::align_val_t alignment) {
 void* operator new[](std::size_t size, std::align_val_t alignment) {
   return heap::allocate(size, static_cast<std::size_t>(alignment));
 }
-void operator delete(void* pointer) noexcept { heap::release(pointer); }
-void operator delete[](void* pointer) noexcept { heap::release(pointer); }
-void operator delete(void* pointer, std::size_t) noexcept { heap::release(pointer); }
-void operator delete[](void* pointer, std::size_t) noexcept { heap::release(pointer); }
-void operator delete(void* pointer, std::align_val_t) noexcept { heap::release(pointer); }
-void operator delete[](void* pointer, std::align_val_t) noexcept { heap::release(pointer); }
+void operator delete(void* pointer) noexcept { heap::release_and_free(pointer); }
+void operator delete[](void* pointer) noexcept { heap::release_and_free(pointer); }
+void operator delete(void* pointer, std::size_t) noexcept { heap::release_and_free(pointer); }
+void operator delete[](void* pointer, std::size_t) noexcept { heap::release_and_free(pointer); }
+void operator delete(void* pointer, std::align_val_t) noexcept { heap::release_and_free(pointer); }
+void operator delete[](void* pointer, std::align_val_t) noexcept { heap::release_and_free(pointer); }
 void operator delete(void* pointer, std::size_t, std::align_val_t) noexcept {
-  heap::release(pointer);
+  heap::release_and_free(pointer);
 }
 void operator delete[](void* pointer, std::size_t, std::align_val_t) noexcept {
-  heap::release(pointer);
+  heap::release_and_free(pointer);
 }
 
 namespace {
@@ -105,25 +153,9 @@ using bench::MakeDoc;
 int repeats = 5;
 constexpr std::size_t keys = 10000;
 
-// yrs allocates through malloc, where a counting operator new cannot see it; glibc's mallinfo2
-// can, sampled after every operation (which is why it runs outside the timed repeats).
-std::size_t malloc_bytes() {
-  const struct mallinfo2 info = mallinfo2();
-  return static_cast<std::size_t>(info.uordblks) + static_cast<std::size_t>(info.hblkhd);
-}
-
-struct MemorySampler {
-  std::size_t base = malloc_bytes();
-  std::size_t peak = base;
-
-  void tick() {
-    const std::size_t used = malloc_bytes();
-    if (used > peak) {
-      peak = used;
-    }
-  }
-};
-
+// malloc_usable_size reports whole blocks, so both engines are measured on the same basis.
+// The tracking is a plain add/subtract on the path of every allocation; the timed repeats pay it,
+// but both engines pay the same, and it is the only way to see a Rust allocation from here.
 std::string key_of(std::size_t index) {
   char text[32];
   std::snprintf(text, sizeof(text), "key%05zu", index);
@@ -155,54 +187,42 @@ struct Result {
   std::vector<byte> produced;
 };
 
-using Run = Result (*)(MakeDoc make, MemorySampler* sample);
+using Run = Result (*)(MakeDoc make);
 
-Result run_distinct_keys(MakeDoc make, MemorySampler* sample) {
+Result run_distinct_keys(MakeDoc make) {
   std::unique_ptr<EngineDoc> doc = make(1, true);
   for (std::size_t index = 0; index < keys; ++index) {
     doc->set(key_of(index), value_of(index));
-    if (sample != nullptr) {
-      sample->tick();
-    }
   }
   return Result{std::move(doc), {}};
 }
 
-Result run_one_key(MakeDoc make, MemorySampler* sample) {
+Result run_one_key(MakeDoc make) {
   std::unique_ptr<EngineDoc> doc = make(1, true);
   for (std::size_t index = 0; index < keys; ++index) {
     doc->set("k", value_of(index));
-    if (sample != nullptr) {
-      sample->tick();
-    }
   }
   return Result{std::move(doc), {}};
 }
 
-Result run_many_clients(MakeDoc make, MemorySampler* sample) {
+Result run_many_clients(MakeDoc make) {
   std::vector<std::vector<byte>> updates;
   for (std::size_t peer = 0; peer < 100; ++peer) {
     std::unique_ptr<EngineDoc> source = make(100 + peer, true);
     for (std::size_t index = 0; index < 100; ++index) {
       source->set("peer" + std::to_string(peer) + "_" + key_of(index),
                   value_of(peer * 100 + index));
-      if (sample != nullptr) {
-        sample->tick();
-      }
     }
     updates.push_back(source->encode_state());
   }
   std::unique_ptr<EngineDoc> merged = make(1, true);
   for (const std::vector<byte>& update : updates) {
     merged->apply(update);
-    if (sample != nullptr) {
-      sample->tick();
-    }
   }
   return Result{std::move(merged), {}};
 }
 
-Result run_sync_stream(MakeDoc make, MemorySampler* sample) {
+Result run_sync_stream(MakeDoc make) {
   std::unique_ptr<EngineDoc> source = make(2, true);
   std::unique_ptr<EngineDoc> target = make(1, true);
   std::vector<byte> seen = source->state_vector();
@@ -210,20 +230,14 @@ Result run_sync_stream(MakeDoc make, MemorySampler* sample) {
     source->set(key_of(index), value_of(index));
     target->apply(source->encode_state(seen));
     seen = source->state_vector();
-    if (sample != nullptr) {
-      sample->tick();
-    }
   }
   return Result{std::move(target), {}};
 }
 
-Result run_full_state(MakeDoc make, MemorySampler* sample) {
+Result run_full_state(MakeDoc make) {
   std::unique_ptr<EngineDoc> source = make(1, true);
   for (std::size_t index = 0; index < keys; ++index) {
     source->set(key_of(index), value_of(index));
-    if (sample != nullptr) {
-      sample->tick();
-    }
   }
   const std::vector<byte> state = source->encode_state();
   std::unique_ptr<EngineDoc> copy = make(2, true);
@@ -231,15 +245,12 @@ Result run_full_state(MakeDoc make, MemorySampler* sample) {
   return Result{std::move(copy), {}};
 }
 
-Result run_state_diff(MakeDoc make, MemorySampler* sample) {
+Result run_state_diff(MakeDoc make) {
   std::unique_ptr<EngineDoc> server = make(1, true);
   std::unique_ptr<EngineDoc> peer = make(2, true);
   for (std::size_t index = 0; index < keys; ++index) {
     server->set(key_of(index), value_of(index));
     peer->set("peer_" + key_of(index), value_of(index + 1));
-    if (sample != nullptr) {
-      sample->tick();
-    }
   }
   const std::vector<byte> state = peer->state_vector();
   const std::vector<byte> diff = server->encode_state(state);
@@ -274,9 +285,8 @@ double median(std::vector<double> samples) {
   return samples[samples.size() / 2];
 }
 
-// `sampled_heap` is for the engine whose heap the counting operator new cannot see: its peak comes
-// from a mallinfo2 sample after every operation of one extra, untimed run.
-Measurement measure(MakeDoc make, Run run, bool sampled_heap) {
+// Both engines report the same way: the peak live heap the tracker saw during the run.
+Measurement measure(MakeDoc make, Run run) {
   std::vector<double> samples;
   samples.reserve(repeats);
   std::size_t heap_peak = 0;
@@ -286,29 +296,21 @@ Measurement measure(MakeDoc make, Run run, bool sampled_heap) {
     heap::reset_peak();
     const std::size_t before = heap::live;
     const auto start = std::chrono::steady_clock::now();
-    Result result = run(make, nullptr);
+    Result result = run(make);
     const auto stop = std::chrono::steady_clock::now();
     samples.push_back(std::chrono::duration<double, std::milli>(stop - start).count());
-    if (!sampled_heap) {
-      heap_peak = std::max(heap_peak, heap::peak - before);
-    }
+    heap_peak = std::max(heap_peak, heap::peak - before);
     if (repeat + 1 == repeats) {
       json = result.doc->json();
       encoded = result.produced.empty() ? result.doc->encode_state() : result.produced;
     }
   }
-  if (sampled_heap) {
-    MemorySampler sampler;
-    const Result result = run(make, &sampler);
-    heap_peak = sampler.peak - sampler.base;
-  }
   return Measurement{median(std::move(samples)), heap_peak, std::move(json), std::move(encoded)};
 }
 
-void print_engine_row(const Workload& work, const char* engine, const char* method,
-                      const Measurement& result) {
-  std::printf("| %s %s | %s | %.3f | %zu | %zu (%s) |\n", work.name, work.detail, engine,
-              result.milliseconds, result.encoded.size(), result.heap, method);
+void print_engine_row(const Workload& work, const char* engine, const Measurement& result) {
+  std::printf("| %s %s | %s | %.3f | %zu | %zu |\n", work.name, work.detail, engine,
+              result.milliseconds, result.encoded.size(), result.heap);
 }
 
 // The two containers dominate an item's footprint, so their size decides what a document costs.
@@ -336,11 +338,12 @@ void print_intro() {
   std::printf("Median of %d runs; the clock (`std::chrono::steady_clock`) covers the workload only, "
               "encoding and JSON rendering happen after it stops.\n\n",
               repeats);
-  std::printf("- **ycpp heap**: peak of a counting global `operator new`/`delete`, exact, max over "
-              "the runs.\n");
-  std::printf("- **yrs heap**: `mallinfo2()` (uordblks + hblkhd) sampled after every operation of "
-              "one extra, untimed run: Rust allocates through malloc, where the counting operator "
-              "cannot see it.\n\n");
+  std::printf("- **heap peak**: live bytes of every allocation the engine makes, measured the same "
+              "way for both: `malloc_usable_size` over blocks seen by a `--wrap` on "
+              "malloc/calloc/realloc/free/aligned_alloc/posix_memalign (that is how libyrs.a and "
+              "libc allocate) plus the global `operator new`/`delete`, because libstdc++ is a "
+              "shared library whose own allocator cannot be wrapped at link time. Peak over the "
+              "runs, taken inside the timed repeats.\n\n");
 }
 
 }
@@ -370,18 +373,18 @@ int main(int argc, char** argv) {
   yrs_results.reserve(selected.size());
   for (const std::size_t index : selected) {
     const Workload& work = workloads[index];
-    ycpp_results.push_back(measure(bench::make_ycpp_doc, work.run, false));
+    ycpp_results.push_back(measure(bench::make_ycpp_doc, work.run));
 #if BENCH_YRS
-    yrs_results.push_back(measure(bench::make_yrs_doc, work.run, true));
+    yrs_results.push_back(measure(bench::make_yrs_doc, work.run));
 #endif
   }
 
   std::printf("| workload | engine | median ms | encoded bytes | heap peak bytes |\n");
   std::printf("| --- | --- | --- | --- | --- |\n");
   for (std::size_t row = 0; row < selected.size(); ++row) {
-    print_engine_row(workloads[selected[row]], "ycpp", "new/delete", ycpp_results[row]);
+    print_engine_row(workloads[selected[row]], "ycpp", ycpp_results[row]);
 #if BENCH_YRS
-    print_engine_row(workloads[selected[row]], "yrs", "mallinfo2", yrs_results[row]);
+    print_engine_row(workloads[selected[row]], "yrs", yrs_results[row]);
 #endif
   }
 

@@ -221,7 +221,7 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
       return std::unexpected(parent_info.error());
     }
     if (*parent_info == 1) {
-      auto key = decoder.read_var_string();
+      auto key = decoder.read_var_string_view();
       if (!key) {
         return std::unexpected(key.error());
       }
@@ -234,7 +234,7 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
       parent = ParentItem{*id};
     }
     if ((*info & parent_sub_bit) != 0) {
-      auto sub = decoder.read_var_string();
+      auto sub = decoder.read_var_string_view();
       if (!sub) {
         return std::unexpected(sub.error());
       }

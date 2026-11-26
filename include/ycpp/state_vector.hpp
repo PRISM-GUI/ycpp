@@ -24,6 +24,7 @@ public:
   std::uint32_t get(std::uint64_t client) const;
   std::size_t size() const { return entries_.size(); }
   std::span<const std::pair<std::uint64_t, std::uint32_t>> entries() const { return entries_; }
+  void clear() { entries_.clear(); }
 
   void encode(Encoder& encoder) const;
   static std::expected<StateVector, Error> decode(Decoder& decoder);

@@ -101,6 +101,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       deletes_cache_(memory),
       pending_deletes_(memory),
       transactions_(memory),
+      state_pool_(memory),
       map_observers_(memory),
       observers_(memory) {}
 
@@ -237,6 +238,7 @@ Doc::Take Doc::take_struct(Struct& value) {
       invalidate_deletes();
       return Take::integrated;
     }
+    adopt_keys(*item);
     if (missing_client(*item)) {
       return Take::pending;
     }
@@ -244,6 +246,7 @@ Doc::Take Doc::take_struct(Struct& value) {
     return Take::integrated;
   }
   if (item != nullptr) {
+    adopt_keys(*item);
     Item shifted = shifted_item(*item, offset, memory_);
     if (missing_client(shifted)) {
       return Take::pending;
@@ -340,35 +343,58 @@ std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
 std::string Doc::to_json(std::string_view root) const { return container_json(std::nullopt, root); }
 
 void Doc::begin_local() {
-  StateVector before(memory_);
+  StatePointer state = take_state();
   for (const StructStore::ClientStructs& block : store_.clients) {
-    before.set(block.client, store_.state_of(block.client));
+    state->before.set(block.client, store_.state_of(block.client));
   }
-  transactions_.push_back(TransactionState{std::move(before), std::pmr::vector<KeyChange>(memory_),
-                                           DeleteSet(memory_), std::pmr::vector<ID>(memory_)});
+  transactions_.push_back(std::move(state));
 }
 
-DeleteSet& Doc::current_deletes() { return transactions_.back().deletes; }
+Doc::StatePointer Doc::take_state() {
+  if (state_pool_.empty()) {
+    return std::make_unique<TransactionState>(memory_);
+  }
+  StatePointer state = std::move(state_pool_.back());
+  state_pool_.pop_back();
+  state->before.clear();
+  state->changed_keys.clear();
+  state->deletes.clear();
+  state->touched.clear();
+  return state;
+}
+
+void Doc::recycle(StatePointer state) {
+  state->before.clear();
+  state->changed_keys.clear();
+  state->deletes.clear();
+  state->touched.clear();
+  state_pool_.push_back(std::move(state));
+}
+
+DeleteSet& Doc::current_deletes() { return transactions_.back()->deletes; }
 
 void Doc::note_touched(ID id) {
   if (!transactions_.empty()) {
-    transactions_.back().touched.push_back(id);
+    transactions_.back()->touched.push_back(id);
   }
 }
 
-std::pmr::vector<Doc::KeyChange>& Doc::current_keys() { return transactions_.back().changed_keys; }
+std::pmr::vector<Doc::KeyChange>& Doc::current_keys() {
+  return transactions_.back()->changed_keys;
+}
 
 void Doc::cancel_local() {
   if (transactions_.empty()) {
     return;
   }
-  TransactionState state = std::move(transactions_.back());
+  StatePointer state = std::move(transactions_.back());
   transactions_.pop_back();
   // A split with nothing else to show for it still has to merge its halves back, as the cleanup of
   // a Yjs transaction does; nothing is emitted because nothing changed.
-  if (!state.touched.empty()) {
-    merge_structs(state);
+  if (!state->touched.empty()) {
+    merge_structs(*state);
   }
+  recycle(std::move(state));
 }
 
 // Cleanup runs oldest first, and a transaction opened while this one dispatches waits its turn, so
@@ -378,9 +404,10 @@ void Doc::finish_local() {
     return;
   }
   while (!transactions_.empty()) {
-    TransactionState state = std::move(transactions_.front());
+    StatePointer state = std::move(transactions_.front());
     transactions_.erase(transactions_.begin());
-    run_cleanup(std::move(state));
+    run_cleanup(*state);
+    recycle(std::move(state));
   }
 }
 
@@ -401,7 +428,7 @@ ID last_id(const Item& item) {
 
 }
 
-void Doc::run_cleanup(TransactionState state) {
+void Doc::run_cleanup(TransactionState& state) {
   // A split alone changes no state and touches no key, but it leaves two halves that Yjs would
   // have merged again, so `touched` counts as a change.
   const bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
@@ -435,20 +462,21 @@ void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string
                     Content content) {
   begin_local();
   Container& box = parent.has_value() ? container_item(*parent) : container_root(name);
+  const KeyIndex::Entry* existing = box.keys.entry(key);
   std::optional<ID> origin;
-  if (const ID* current = box.keys.find(key)) {
-    if (const Item* item = store_.item_at(*current)) {
+  if (existing != nullptr) {
+    if (const Item* item = store_.item_at(existing->id)) {
       origin = last_id(*item);
     }
   }
-  const Parent target = parent.has_value()
-                            ? Parent{ParentItem{*parent}}
-                            : Parent{ParentKey{keys_.intern(name)}};
+  // A key that is already in the container is already interned; a new one is interned once here
+  // rather than twice (once for the parent block, once for the key).
+  const std::string_view stored_key = existing != nullptr ? existing->key : keys_.intern(key);
   Item item{};
   item.id = ID{client_id_, store_.state_of(client_id_)};
   item.origin = origin;
-  item.parent = target;
-  item.parent_sub = keys_.intern(key);
+  item.parent = parent.has_value() ? Parent{ParentItem{*parent}} : Parent{ParentKey{box.name}};
+  item.parent_sub = stored_key;
   item.content = std::move(content);
   integrate(std::move(item));
   finish_local();

@@ -505,8 +505,9 @@ TEST_CASE("an observer added during dispatch hears only later transactions") {
   std::vector<std::string> late;
   Connection added;
   AddingObserver state{&map, &first, &late, &added};
-  Connection watcher = map.observe(add_late_observer, &state);
-  Connection other = map.observe(record, &second);
+  // anonymous: both must stay subscribed for the rest of the test
+  [[maybe_unused]] Connection watcher = map.observe(add_late_observer, &state);
+  [[maybe_unused]] Connection other = map.observe(record, &second);
 
   map.set("a", Any{1});
   CHECK_EQ(joined(first), "a:add");
@@ -586,7 +587,8 @@ TEST_CASE("a transaction opened by an observer runs after the current one") {
 TEST_CASE("an update listener may apply an update while being notified") {
   Doc doc(49);
   doc.on_update([](void* context, std::span<const byte> update) {
-    static_cast<Doc*>(context)->apply_update(update);
+    // The redelivery is a no-op; what the test watches is that it terminates.
+    (void)static_cast<Doc*>(context)->apply_update(update);
   }, &doc);
   MapRef map = doc.map("root");
   map.set("a", Any{1});

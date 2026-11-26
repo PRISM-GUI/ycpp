@@ -42,6 +42,11 @@ struct StructStore {
   Item* item_containing(ID id);
 
   std::pmr::vector<ClientStructs> clients;
+
+private:
+  // The last struct locate() landed on, revalidated before use.
+  mutable std::size_t hint_client_ = 0;
+  mutable std::size_t hint_struct_ = 0;
 };
 
 std::uint32_t struct_length(const Struct& value);

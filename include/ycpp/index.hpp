@@ -91,9 +91,16 @@ public:
   std::string_view intern(std::string_view key);
 
 private:
+  // The hash travels with the key: a pool rehash and every later probe would otherwise pay for it
+  // again, and a key is hashed several times per document (intern, assign, find).
+  struct Key {
+    std::string_view text;
+    std::uint64_t hash = 0;
+  };
+
   // Held by pointer so that moving the pool does not move the arena the keys live in.
   std::unique_ptr<std::pmr::monotonic_buffer_resource> arena_;
-  std::pmr::vector<std::string_view> keys_;
+  std::pmr::vector<Key> keys_;
   IndexTable table_;
 };
 
@@ -105,11 +112,13 @@ public:
   struct Entry {
     std::string_view key;
     ID id;
+    std::uint64_t hash = 0;
   };
 
   explicit KeyIndex(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
 
   const ID* find(std::string_view key) const;
+  const Entry* entry(std::string_view key) const;
   void assign(std::string_view key, ID id);
   void clear();
 

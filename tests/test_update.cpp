@@ -300,8 +300,13 @@ TEST_CASE("encode_update writes higher client ids first") {
   // The store holds the clients in a deliberately unsorted order: the wire order must not depend on it.
   DecodedUpdate update{StructStore(), DeleteSet(), KeyPool()};
   for (const std::uint64_t client : {12u, 13u, 11u}) {
-    const Item item{ID{client, 0}, ID{1, 0}, std::nullopt, std::monostate{}, std::nullopt,
-                    Content{ContentDeleted{1}}};
+    const Item item = [&] {
+      Item built{};
+      built.id = ID{client, 0};
+      built.origin = ID{1, 0};
+      built.content = Content{ContentDeleted{1}};
+      return built;
+    }();
     StructArray structs;
     structs.push_back(Struct{item});
     update.store.clients.push_back(StructStore::ClientStructs{client, std::move(structs)});
