@@ -154,6 +154,44 @@ std::vector<Partial> load_partials() {
   return cases;
 }
 
+struct Sec8 {
+  std::string name;
+  std::vector<byte> update;
+  std::vector<byte> state;
+  std::vector<byte> state_vector;
+  std::string json;
+};
+
+std::vector<Sec8> load_sec8() {
+  const std::string text = read_text_file(std::string(TEST_FIXTURE_DIR) + "/sec8.json");
+  std::vector<Sec8> cases;
+  std::size_t position = 0;
+  while (position < text.size()) {
+    const std::size_t newline = text.find('\n', position);
+    const std::size_t length = (newline == std::string::npos ? text.size() : newline) - position;
+    const std::string_view line(text.data() + position, length);
+    position += length + 1;
+    if (line.find("\"name\"") == std::string_view::npos) {
+      continue;
+    }
+    Sec8 item;
+    item.name = field(line, "\"name\"");
+    item.update = decode_hex(field(line, "\"update\""));
+    item.state = decode_hex(field(line, "\"state\""));
+    item.state_vector = decode_hex(field(line, "\"state_vector\""));
+    item.json = text_of(field(line, "\"json\""));
+    cases.push_back(std::move(item));
+  }
+  return cases;
+}
+
+const Sec8& sec8_named(const std::vector<Sec8>& cases, std::string_view name) {
+  const auto match = std::find_if(cases.begin(), cases.end(),
+                                  [name](const Sec8& test) { return test.name == name; });
+  REQUIRE_MESSAGE(match != cases.end(), "no case ", name);
+  return *match;
+}
+
 struct Review3 {
   std::string name;
   std::vector<std::vector<byte>> updates;
@@ -626,6 +664,29 @@ TEST_CASE("yata case two matches origins that live inside merged structs") {
   const Review3& test = review3_named(cases, "yata_case2");
   Doc doc(1, true);
   apply_all(doc, test.updates);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
+}
+
+TEST_CASE("a delete range over collected content still deletes what follows") {
+  const std::vector<Sec8> cases = load_sec8();
+  const Sec8& test = sec8_named(cases, "gc_span_delete");
+  Doc doc(1, true);
+  REQUIRE(doc.apply_update(test.update).has_value());
+  CHECK_EQ(doc.to_json("root"), test.json);
+  CHECK_EQ(encode_state_vector(doc), test.state_vector);
+  CHECK_EQ(doc.encode_state_as_update(), test.state);
+}
+
+TEST_CASE("a long run of single key transactions merges as yjs does") {
+  const std::vector<Sec8> cases = load_sec8();
+  const Sec8& test = sec8_named(cases, "many_sets");
+  Doc doc(161, true);
+  MapRef map = doc.map("root");
+  for (std::int64_t value = 0; value < 20000; ++value) {
+    map.set("k", Any{value});
+  }
+  CHECK_EQ(doc.to_json("root"), test.json);
+  CHECK_EQ(encode_state_vector(doc), test.state_vector);
   CHECK_EQ(doc.encode_state_as_update(), test.state);
 }
 

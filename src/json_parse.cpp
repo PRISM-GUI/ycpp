@@ -202,11 +202,6 @@ struct Parser {
       if (done()) {
         return std::unexpected(Error::malformed);
       }
-      if (peek() == ']') {
-        --depth;
-        ++position;
-        return Any{std::move(array)};
-      }
       auto value = parse_value();
       if (!value) {
         return std::unexpected(value.error());

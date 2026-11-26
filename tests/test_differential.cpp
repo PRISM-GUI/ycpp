@@ -209,7 +209,7 @@ TEST_CASE("random sessions replay in the recorded order") {
   // regression shows up as a number, and the gap stays visible instead of hidden.
   MESSAGE(exact_sessions << " of " << sessions << " sessions reproduce yjs byte for byte, "
                          << struct_mismatches << " differ in their structs");
-  CHECK_MESSAGE(exact_sessions >= 23, "byte parity regressed: " << exact_sessions);
+  CHECK_EQ(exact_sessions, sessions);
   CHECK_EQ(struct_mismatches, 0u);
 }
 

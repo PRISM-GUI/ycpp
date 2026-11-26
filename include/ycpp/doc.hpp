@@ -161,7 +161,10 @@ private:
   void collect_garbage(const DeleteSet& deletes);
   void gc_item(ID id, bool parent_gc);
   void gc_children(ID parent);
-    void merge_structs();
+    void merge_structs(const TransactionState& state);
+    void merge_delete_ranges(const DeleteSet& deletes);
+    void merge_state_ranges(const StateVector& before);
+    void merge_touched(const std::pmr::vector<ID>& touched);
   void note_touched(ID id);
   std::size_t merge_with_lefts(StructStore::ClientStructs& block, std::size_t position);
   bool merge_pair(Struct& left, Struct& right);

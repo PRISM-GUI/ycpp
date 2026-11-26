@@ -352,8 +352,15 @@ void Doc::note_touched(ID id) {
 std::pmr::vector<Doc::KeyChange>& Doc::current_keys() { return transactions_.back().changed_keys; }
 
 void Doc::cancel_local() {
-  if (!transactions_.empty()) {
-    transactions_.pop_back();
+  if (transactions_.empty()) {
+    return;
+  }
+  TransactionState state = std::move(transactions_.back());
+  transactions_.pop_back();
+  // A split with nothing else to show for it still has to merge its halves back, as the cleanup of
+  // a Yjs transaction does; nothing is emitted because nothing changed.
+  if (!state.touched.empty()) {
+    merge_structs(state);
   }
 }
 
@@ -407,7 +414,7 @@ void Doc::run_cleanup(TransactionState state) {
   if (gc_) {
     collect_garbage(state.deletes);
   }
-  merge_structs();
+  merge_structs(state);
   notify(update);
   dispatching_ = false;
 }

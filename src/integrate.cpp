@@ -522,28 +522,36 @@ bool Doc::delete_span(ID id, std::uint32_t len,
       break;
     }
     const ID start = std::visit([](const auto& node) { return node.id; }, store_.at(*ref));
+    const std::uint32_t length = struct_length(store_.at(*ref));
+    // readAndApplyDeleteSet splits only a live item at the range edge and steps over anything
+    // already deleted or collected, so a range that starts inside a Gc still deletes what follows.
+    Item* live = std::get_if<Item>(&store_.at(*ref));
+    if (live == nullptr || live->deleted) {
+      position = std::uint64_t{start.clock} + length;
+      continue;
+    }
     if (start.clock < position) {
       if (!split_at(ID{id.client, static_cast<std::uint32_t>(position)}).has_value()) {
         break;
       }
       continue;
     }
-    const std::uint32_t length = struct_length(store_.at(*ref));
     if (position + length > end) {
       split_at(ID{id.client, static_cast<std::uint32_t>(end)});
     }
-    if (Item* item = std::get_if<Item>(&store_.at(*ref))) {
-      if (!item->deleted) {
-        item->deleted = true;
-        changed = true;
-        current_deletes().add(id.client, item->id.clock, content_length(item->content));
-        if (item->parent_sub.has_value()) {
-          note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
-        }
-        if (content_kind(item->content) == ContentKind::type) {
-          append_children(item->id, pending);
-        }
-      }
+    Item* item = std::get_if<Item>(&store_.at(*ref));
+    if (item == nullptr || item->deleted) {
+      position = std::uint64_t{start.clock} + length;
+      continue;
+    }
+    item->deleted = true;
+    changed = true;
+    current_deletes().add(id.client, item->id.clock, content_length(item->content));
+    if (item->parent_sub.has_value()) {
+      note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
+    }
+    if (content_kind(item->content) == ContentKind::type) {
+      append_children(item->id, pending);
     }
     position = std::uint64_t{start.clock} + length;
   }
@@ -718,22 +726,76 @@ std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t
   return merged;
 }
 
-// Yjs merges the clients whose state moved and the ranges its delete set covers. Sweeping every
-// client reaches the same fixpoint without tracking who moved, and a split of one client's struct
-// can come from another client's integration, which the narrower rule used to miss.
-// simplify: O(structs) per transaction; track the changed clocks when a document grows large.
-void Doc::merge_structs() {
+// Transaction.js cleanupTransactions merges in this order: the ranges its delete set covers, the
+// clients whose state moved during the transaction, then the structs it split.
+void Doc::merge_structs(const TransactionState& state) {
+  merge_delete_ranges(state.deletes);
+  merge_state_ranges(state.before);
+  merge_touched(state.touched);
+}
+
+// tryMergeDeleteSet: merge backwards from the last struct the range touches.
+void Doc::merge_delete_ranges(const DeleteSet& deletes) {
+  for (const DeleteClient& entry : deletes.clients()) {
+    StructStore::ClientStructs* block = store_.find(entry.client);
+    if (block == nullptr || block->structs.size() < 2) {
+      continue;
+    }
+    for (auto range = entry.ranges.rbegin(); range != entry.ranges.rend(); ++range) {
+      if (range->len == 0) {
+        continue;
+      }
+      const std::uint64_t last = std::uint64_t{range->clock} + range->len - 1;
+      const std::uint32_t capped =
+          static_cast<std::uint32_t>(std::min<std::uint64_t>(last, UINT32_MAX));
+      std::size_t index = std::min(block->structs.size() - 1, index_of_clock(*block, capped) + 1);
+      while (index > 0 && struct_clock(block->structs[index]) >= range->clock) {
+        const std::size_t step = 1 + merge_with_lefts(*block, index);
+        if (index < step) {
+          break;
+        }
+        index -= step;
+      }
+    }
+  }
+}
+
+// The clients whose state moved: merge right to left from the first struct the transaction touched.
+void Doc::merge_state_ranges(const StateVector& before) {
   for (StructStore::ClientStructs& block : store_.clients) {
     if (block.structs.size() < 2) {
       continue;
     }
+    const std::uint32_t first_change = before.get(block.client);
+    if (first_change == store_.state_of(block.client)) {
+      continue;
+    }
     std::size_t index = block.structs.size() - 1;
-    while (index >= 1) {
+    const std::size_t first = std::max<std::size_t>(index_of_clock(block, first_change), 1);
+    while (index >= first) {
       const std::size_t step = 1 + merge_with_lefts(block, index);
       if (index < step) {
         break;
       }
       index -= step;
+    }
+  }
+}
+
+// The structs the transaction split: a merge started at the split can cascade one step further.
+void Doc::merge_touched(const std::pmr::vector<ID>& touched) {
+  for (auto entry = touched.rbegin(); entry != touched.rend(); ++entry) {
+    StructStore::ClientStructs* block = store_.find(entry->client);
+    if (block == nullptr || block->structs.empty()) {
+      continue;
+    }
+    const std::size_t position = index_of_clock(*block, entry->clock);
+    if (position + 1 < block->structs.size() &&
+        merge_with_lefts(*block, position + 1) > 1) {
+      continue;
+    }
+    if (position > 0) {
+      merge_with_lefts(*block, position);
     }
   }
 }

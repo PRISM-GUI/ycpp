@@ -250,6 +250,8 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
   item.parent = std::move(parent);
   item.parent_sub = std::move(parent_sub);
   item.content = std::move(*content);
+  // Item's constructor sets deleted from its content; a deleted struct arrives already deleted.
+  item.deleted = content_kind(item.content) == ContentKind::deleted;
   return Struct{std::move(item)};
 }
 
