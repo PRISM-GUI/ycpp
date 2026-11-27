@@ -19,6 +19,7 @@
 #include "ycpp/store.hpp"
 #include "ycpp/update.hpp"
 #include "ycpp/json.hpp"
+#include "ycpp/text.hpp"
 
 using namespace ycpp;
 
@@ -243,5 +244,116 @@ TEST_CASE("random sessions converge from a shuffled delivery order") {
       REQUIRE(doc.apply_update(session.updates[index]).has_value());
     }
     check_converged(doc, session, false);
+  }
+}
+
+// ---- rich-text sessions (tests/differential/gen_text_sessions.mjs) ----
+
+std::string text_of(std::string_view hex) {
+  const std::vector<byte> bytes = decode_hex(hex);
+  return std::string(bytes.begin(), bytes.end());
+}
+
+struct TextSession {
+  std::uint64_t seed = 0;
+  bool gc = true;
+  // (peer that produced it, bytes) in the order Yjs produced them.
+  std::vector<std::pair<std::size_t, std::vector<byte>>> updates;
+  std::vector<byte> state;
+  std::vector<byte> state_vector;
+  struct View {
+    std::string text;
+    std::string delta;
+  };
+  std::vector<View> finals;
+};
+
+std::vector<TextSession> load_text_sessions(std::size_t expected = 50) {
+  const std::string text =
+      read_text_file(std::string(TEST_FIXTURE_DIR) + "/text_sessions.json");
+  const auto parsed = parse_json(text);
+  REQUIRE(parsed.has_value());
+
+  std::vector<TextSession> sessions;
+  for (const Any& entry : field(*parsed, "sessions").as_array().items) {
+    TextSession session;
+    session.seed = static_cast<std::uint64_t>(field(entry, "seed").as_integer());
+    session.gc = field(entry, "gc").as_bool();
+    for (const Any& update : field(entry, "updates").as_array().items) {
+      const auto& pair = update.as_array().items;
+      REQUIRE_EQ(pair.size(), 2u);
+      session.updates.emplace_back(static_cast<std::size_t>(pair[0].as_integer()),
+                                   decode_hex(pair[1].as_string()));
+    }
+    session.state = decode_hex(field(entry, "state").as_string());
+    session.state_vector = decode_hex(field(entry, "state_vector").as_string());
+    for (const Any& view : field(entry, "finals").as_array().items) {
+      session.finals.push_back(TextSession::View{text_of(field(view, "text").as_string()),
+                                                text_of(field(view, "delta").as_string())});
+    }
+    sessions.push_back(std::move(session));
+  }
+  REQUIRE_EQ(sessions.size(), expected);
+  return sessions;
+}
+
+std::string delta_of(Doc& doc) {
+  const std::vector<Any> ops = doc.text("root").to_delta();
+  AnyArray array{std::pmr::vector<Any>(ops.begin(), ops.end())};
+  return ycpp::to_json(Any{std::move(array)});
+}
+
+void check_text_session(Doc& doc, const TextSession& session, std::size_t peer) {
+  CHECK_EQ(doc.text("root").to_string(), session.finals[peer].text);
+  CHECK_EQ(delta_of(doc), session.finals[peer].delta);
+}
+
+// may_fail until text sessions reach byte parity (post-transaction formatting cleanup).
+TEST_CASE("text sessions replay in the recorded order" * doctest::may_fail()) {
+  const std::vector<TextSession> sessions = load_text_sessions();
+  std::size_t exact = 0;
+  for (const TextSession& session : sessions) {
+    CAPTURE(session.seed);
+    CAPTURE(session.gc);
+    std::vector<Doc> docs;
+    const std::size_t peers = session.finals.size();
+    for (std::size_t peer = 0; peer < peers; ++peer) {
+      docs.emplace_back(900 + peer, session.gc);
+    }
+    for (const auto& update : session.updates) {
+      REQUIRE(docs[update.first].apply_update(update.second).has_value());
+    }
+    for (std::size_t peer = 0; peer < peers; ++peer) {
+      const std::vector<byte> state = docs[peer].encode_state_as_update();
+      if (state == session.state) {
+        ++exact;
+      }
+      check_text_session(docs[peer], session, peer);
+    }
+  }
+  MESSAGE(exact << " of " << sessions.size() * sessions.front().finals.size()
+                << " peer states reproduce yjs byte for byte");
+  CHECK_EQ(exact, sessions.size() * sessions.front().finals.size());
+}
+
+TEST_CASE("text sessions converge from a shuffled delivery order" * doctest::may_fail()) {
+  const std::vector<TextSession> sessions = load_text_sessions();
+  for (const TextSession& session : sessions) {
+    CAPTURE(session.seed);
+    CAPTURE(session.gc);
+    Doc doc(999, session.gc);
+    std::vector<std::size_t> order(session.updates.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::uint64_t state = session.seed * 6364136223846793005ull + 1442695040888963407ull;
+    for (std::size_t index = order.size(); index > 1; --index) {
+      state = state * 6364136223846793005ull + 1442695040888963407ull;
+      std::swap(order[index - 1], order[static_cast<std::size_t>((state >> 33) % index)]);
+    }
+    for (const std::size_t index : order) {
+      REQUIRE(doc.apply_update(session.updates[index].second).has_value());
+    }
+    CHECK(doc.encode_state_as_update() == session.state);
+    CHECK_EQ(doc.text("root").to_string(), session.finals[0].text);
+    CHECK_EQ(delta_of(doc), session.finals[0].delta);
   }
 }

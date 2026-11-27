@@ -17,6 +17,7 @@ namespace ycpp {
 
 // Rich text: a sequence of characters and embeds carrying formatting attributes, shared like the
 // rest of the document. Positions are UTF-16 code units, the units Yjs itself counts in.
+// A handle to a text; it does not outlive its Doc (a Connection does, and is safe).
 class TextRef {
 public:
   TextRef() = default;
@@ -33,7 +34,8 @@ public:
 
   // `attributes` maps a name to an Any; Any{nullptr} is JavaScript's null, which removes the
   // attribute. Positions past the end are clamped, as Yjs does.
-  void insert(std::size_t index, std::string_view text, const AnyMap& attributes = {});
+  std::expected<void, Error> insert(std::size_t index, std::string_view text,
+                                    const AnyMap& attributes = {});
   std::expected<void, Error> insert_embed(std::size_t index, const Any& embed,
                                          const AnyMap& attributes = {});
   void erase(std::size_t index, std::size_t length);

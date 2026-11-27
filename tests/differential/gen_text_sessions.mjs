@@ -1,0 +1,126 @@
+// Generates tests/fixtures/text_sessions.json: random rich-text sessions driven by Yjs and replayed
+// by tests/test_differential.cpp. Usage: node gen_text_sessions.mjs [--seeds 50] [--peers 3]
+//   [--ops 300] [--seed-from N] [--only 12,34] [--out ../fixtures/text_sessions.json]
+import * as fs from 'node:fs'
+import * as Y from 'yjs'
+
+const options = { seeds: 50, peers: 3, ops: 300 }
+let only = null
+let out = new URL('../fixtures/text_sessions.json', import.meta.url)
+for (let index = 2; index < process.argv.length; index += 2) {
+  const key = process.argv[index].replace(/^--/, '')
+  const argument = process.argv[index + 1]
+  if (key === 'out') {
+    out = new URL(argument, `file://${process.cwd()}/`)
+  } else if (key === 'only') {
+    only = argument.split(',').map(value => Number(value))
+  } else if (key === 'seed-from') {
+    options['seed-from'] = Number(argument)
+  } else if (key in options) {
+    options[key] = Number(argument)
+  } else {
+    throw new Error(`unknown option ${process.argv[index]}`)
+  }
+}
+
+const hex = bytes => Buffer.from(bytes).toString('hex')
+const jsonHex = value => hex(Buffer.from(JSON.stringify(value), 'utf8'))
+
+const mulberry32 = seed => () => {
+  seed |= 0
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
+const firstSeed = options['seed-from'] ?? 0
+const seedList = only ?? Array.from({ length: options.seeds }, (_, index) => firstSeed + index + 1)
+
+const words = ['hello ', 'world', 'x', 'a😀b', 'naïve ', 'Z', '\n', 'the quick brown fox ']
+const attributes = [
+  {},
+  { bold: true },
+  { italic: true },
+  { color: 'red' },
+  { bold: true, color: 'blue' },
+  { bold: null },
+  { italic: null }
+]
+const embeds = [{ image: 'a.png' }, { video: 'b.mp4', width: 320 }, { formula: 'x^2' }]
+
+const runSession = (seed, peers, ops) => {
+  const random = mulberry32(seed)
+  const pick = values => values[Math.floor(random() * values.length)]
+  const docs = []
+  const updates = []
+  // The convergence exchange at the end is not part of the session: replaying it would only add
+  // bulk, and its result is what `finals` check.
+  let recording = true
+  for (let index = 0; index < peers; index += 1) {
+    const doc = new Y.Doc()
+    doc.clientID = 900 + index
+    doc.gc = seed % 2 === 0
+    doc.on('update', update => { if (recording) { updates.push([index, hex(update)]) } })
+    docs.push(doc)
+  }
+  for (let step = 0; step < ops; step += 1) {
+    const index = Math.floor(random() * docs.length)
+    const doc = docs[index]
+    const text = doc.getText('root')
+    const roll = random()
+    const length = text.length
+    if (roll < 0.35) {
+      const position = Math.floor(random() * (length + 1))
+      text.insert(position, pick(words), pick(attributes))
+    } else if (roll < 0.5) {
+      const position = Math.floor(random() * (length + 1))
+      text.insertEmbed(position, pick(embeds), pick(attributes))
+    } else if (roll < 0.78) {
+      if (length > 0) {
+        const position = Math.floor(random() * length)
+        text.delete(position, 1 + Math.floor(random() * Math.min(4, length - position)))
+      }
+    } else if (roll < 0.92) {
+      if (length > 0) {
+        const start = Math.floor(random() * length)
+        text.format(start, 1 + Math.floor(random() * Math.min(6, length - start)), pick(attributes))
+      }
+    } else if (roll >= 0.96) {
+      const other = Math.floor(random() * docs.length)
+      if (other !== index) {
+        Y.applyUpdate(docs[other], Y.encodeStateAsUpdate(doc, Y.encodeStateVector(docs[other])))
+      }
+    }
+  }
+  recording = false
+  for (const doc of docs) {
+    for (const peer of docs) {
+      Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(peer)))
+    }
+  }
+  const text = docs[0].getText('root')
+  // Converged peers encode the same state, so it is recorded once; what differs is each peer's view
+  // while it replays, which is why every peer still gets its text and delta checked.
+  const finals = docs.map(doc => ({
+    text: hex(Buffer.from(doc.getText('root').toString(), 'utf8')),
+    delta: jsonHex(doc.getText('root').toDelta())
+  }))
+  return {
+    seed,
+    gc: docs[0].gc,
+    ops,
+    updates,
+    finals,
+    state: hex(Y.encodeStateAsUpdate(docs[0])),
+    state_vector: hex(Y.encodeStateVector(docs[0])),
+    kind: 'text',
+    text: hex(Buffer.from(text.toString(), 'utf8')),
+    delta: jsonHex(text.toDelta())
+  }
+}
+
+const sessions = seedList.map(seed => runSession(seed, options.peers, options.ops))
+const body = sessions.map(session => JSON.stringify(session)).join(',\n')
+fs.writeFileSync(out, `{\n  "yjs": "13.6.33",\n  "sessions": [\n${body}\n  ]\n}\n`)
+console.error(`text sessions: ${sessions.length}`)

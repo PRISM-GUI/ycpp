@@ -17,14 +17,17 @@ namespace ycpp {
 
 namespace {
 
-// A format value or an attribute value is written as an Any too.
-bool attributes_fit(const AnyMap& attributes) {
+// Attribute keys and values are written as strings and Anys, so both have to survive a reload.
+std::optional<Error> attributes_check(const AnyMap& attributes) {
   for (const auto& entry : attributes.entries) {
-    if (!any_fits(entry.second, max_any_depth)) {
-      return false;
+    if (!utf8::is_valid(entry.first)) {
+      return Error::malformed;
+    }
+    if (const auto problem = any_writable(entry.second, max_any_depth)) {
+      return problem;
     }
   }
-  return true;
+  return std::nullopt;
 }
 
 
@@ -68,7 +71,6 @@ void attr_erase(AnyMap& attributes, std::string_view key) {
 }
 
 // Yjs reads a missing attribute as null, and null as "no attribute"; both compare equal.
-
 bool same_attr(const AnyMap& attributes, std::string_view key, const Any& value) {
   const Any* found = attr_get(attributes, key);
   if (found == nullptr) {
@@ -181,9 +183,10 @@ TextRef::Pos TextRef::position(Doc::Container& container, std::uint32_t index,
   Pos pos{std::nullopt, container.start, 0, map_with(doc_->memory_)};
   if (use_marker) {
     const auto marker = doc_->find_marker(container, index);
-    if (marker.has_value() && marker->item.has_value()) {
-      if (doc_->store_.item_at(*marker->item) != nullptr) {
-        pos.left = doc_->store_.item_at(*marker->item)->left;
+    // A marker a remote change left behind can sit past the wanted index; walk from the head then.
+    if (marker.has_value() && marker->item.has_value() && marker->index <= index) {
+      if (const Item* node = doc_->store_.item_at(*marker->item)) {
+        pos.left = node->left;
         pos.right = marker->item;
         pos.index = marker->index;
         advance(pos, index - marker->index);
@@ -492,9 +495,16 @@ std::string TextRef::to_string() const {
   return text;
 }
 
-void TextRef::insert(std::size_t index, std::string_view text, const AnyMap& attributes) {
+std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view text,
+                                           const AnyMap& attributes) {
+  if (const auto problem = attributes_check(attributes)) {
+    return std::unexpected(*problem);
+  }
+  if (!utf8::is_valid(text)) {
+    return std::unexpected(Error::malformed);
+  }
   if (text.empty()) {
-    return;
+    return {};
   }
   doc_->begin_local();
   Doc::Container& container = box();
@@ -508,12 +518,16 @@ void TextRef::insert(std::size_t index, std::string_view text, const AnyMap& att
   }
   write(container, pos, Content{std::move(value)}, filled);
   doc_->finish_local();
+  return {};
 }
 
 std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& embed,
                                                 const AnyMap& attributes) {
-  if (!any_fits(embed, max_any_depth) || !attributes_fit(attributes)) {
-    return std::unexpected(Error::too_deep);
+  if (const auto problem = any_writable(embed, max_any_depth)) {
+    return std::unexpected(*problem);
+  }
+  if (const auto problem = attributes_check(attributes)) {
+    return std::unexpected(*problem);
   }
   doc_->begin_local();
   Doc::Container& container = box();
@@ -536,8 +550,8 @@ void TextRef::erase(std::size_t index, std::size_t length) {
 
 std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length,
                                           const AnyMap& attributes) {
-  if (!attributes_fit(attributes)) {
-    return std::unexpected(Error::too_deep);
+  if (const auto problem = attributes_check(attributes)) {
+    return std::unexpected(*problem);
   }
   if (length == 0) {
     return {};
@@ -553,8 +567,9 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
 }
 
 std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool sanitize) {
-  if (!any_fits(Any{AnyArray{std::pmr::vector<Any>(delta.begin(), delta.end())}}, max_any_depth)) {
-    return std::unexpected(Error::too_deep);
+  if (const auto problem = any_writable(Any{AnyArray{std::pmr::vector<Any>(delta.begin(), delta.end())}},
+                                        max_any_depth)) {
+    return std::unexpected(*problem);
   }
   doc_->begin_local();
   Doc::Container& container = box();
@@ -588,9 +603,20 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
       } else {
         write(container, pos, Content{ContentEmbed{*insert}}, attributes);
       }
-    } else if (retain != nullptr && retain->kind() == AnyKind::integer) {
+    } else if (retain != nullptr) {
+      // A negative or oversized count would wrap into a huge unsigned position.
+      if (retain->kind() != AnyKind::integer || retain->as_integer() < 0 ||
+          retain->as_integer() > std::int64_t{0x7fffffff}) {
+        doc_->finish_local();
+        return std::unexpected(Error::malformed);
+      }
       rewrite(container, pos, static_cast<std::uint32_t>(retain->as_integer()), attributes);
-    } else if (remove_count != nullptr && remove_count->kind() == AnyKind::integer) {
+    } else if (remove_count != nullptr) {
+      if (remove_count->kind() != AnyKind::integer || remove_count->as_integer() < 0 ||
+          remove_count->as_integer() > std::int64_t{0x7fffffff}) {
+        doc_->finish_local();
+        return std::unexpected(Error::malformed);
+      }
       remove(container, pos, static_cast<std::uint32_t>(remove_count->as_integer()));
     }
   }
@@ -874,13 +900,18 @@ Connection TextRef::observe(TextObserver observer, void* context) {
   if (doc_ == nullptr) {
     return Connection{};
   }
-  return Connection{doc_, doc_->add_text_observer(parent_, name_, observer, context)};
+  return Connection{doc_->lifetime_, doc_->add_text_observer(parent_, name_, observer, context)};
 }
 
 bool TextRef::same_as(const TextRef& other) const {
   return doc_ == other.doc_ && parent_ == other.parent_ && name_ == other.name_;
 }
 
-TextRef Doc::text(std::string_view root_name) { return TextRef{this, std::nullopt, root_name}; }
+TextRef Doc::text(std::string_view root_name) {
+  if (!utf8::is_valid(root_name)) {
+    return TextRef{};
+  }
+  return TextRef{this, std::nullopt, root_name};
+}
 
 }

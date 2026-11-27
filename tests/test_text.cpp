@@ -17,6 +17,7 @@
 #include "ycpp/encoding.hpp"
 #include "ycpp/json.hpp"
 #include "ycpp/state_vector.hpp"
+#include "ycpp/map.hpp"
 #include "ycpp/text.hpp"
 
 namespace {
@@ -154,8 +155,9 @@ void replay(const Any& test) {
   for (const Any& step : steps.as_array().items) {
     const std::string_view kind = member(step, "kind").as_string();
     if (kind == "insert") {
-      text.insert(static_cast<std::size_t>(member(step, "index").as_integer()),
-                  member(step, "value").as_string(), attributes_of(step));
+      CHECK(text.insert(static_cast<std::size_t>(member(step, "index").as_integer()),
+                        member(step, "value").as_string(), attributes_of(step))
+                .has_value());
     } else if (kind == "insert_embed") {
       (void)text.insert_embed(static_cast<std::size_t>(member(step, "index").as_integer()),
                         member(step, "value"), attributes_of(step));
@@ -230,7 +232,7 @@ TEST_CASE("a text handle knows what it points at") {
   CHECK(text.connected());
   CHECK(text.same_as(doc.text("root")));
   CHECK_FALSE(text.same_as(doc.text("other")));
-  text.insert(0, "abc");
+  (void)text.insert(0, "abc");
   CHECK_EQ(text.length(), 3u);
   CHECK_EQ(text.to_string(), "abc");
   text.erase(1, 1);
@@ -239,4 +241,46 @@ TEST_CASE("a text handle knows what it points at") {
   text.erase(1, 10);
   CHECK_EQ(text.to_string(), "a");
   CHECK_EQ(text.cleanup_formatting(), 0u);
+}
+
+TEST_CASE("a text refuses what a peer could not read back") {
+  Doc doc(8);
+  TextRef text = doc.text("root");
+  CHECK(text.insert(0, "abc").has_value());
+  // An ill-formed byte has no UTF-16 length, so it would corrupt every clock after it.
+  CHECK_EQ(text.insert(0, "\xff"), std::unexpected(Error::malformed));
+  AnyMap attributes;
+  attributes.entries.emplace_back("\xff", Any{true});
+  CHECK_EQ(text.format(0, 1, attributes), std::unexpected(Error::malformed));
+  AnyMap bad_value;
+  bad_value.entries.emplace_back("bold", Any{"\xff"});
+  CHECK_EQ(text.format(0, 1, bad_value), std::unexpected(Error::malformed));
+  CHECK_EQ(text.insert(0, "x", bad_value), std::unexpected(Error::malformed));
+  CHECK_EQ(text.to_string(), "abc");
+  CHECK_EQ(text.length(), 3u);
+
+  // A negative or oversized retain/delete would wrap into a huge unsigned position.
+  std::vector<Any> negative_retain{Any{AnyMap{std::pmr::vector<std::pair<std::pmr::string, Any>>{
+      {"retain", Any{std::int64_t{-1}}}}}}};
+  CHECK_EQ(text.apply_delta(negative_retain), std::unexpected(Error::malformed));
+  std::vector<Any> negative_delete{Any{AnyMap{std::pmr::vector<std::pair<std::pmr::string, Any>>{
+      {"delete", Any{std::int64_t{-5}}}}}}};
+  CHECK_EQ(text.apply_delta(negative_delete), std::unexpected(Error::malformed));
+  std::vector<Any> huge_retain{Any{AnyMap{std::pmr::vector<std::pair<std::pmr::string, Any>>{
+      {"retain", Any{std::int64_t{0x100000000}}}}}}};
+  CHECK_EQ(text.apply_delta(huge_retain), std::unexpected(Error::malformed));
+  CHECK_EQ(text.to_string(), "abc");
+}
+
+TEST_CASE("a map refuses keys and values a peer could not read back") {
+  Doc doc(9);
+  ycpp::MapRef map = doc.map("root");
+  CHECK_EQ(map.set("\xff", Any{1}), std::unexpected(Error::malformed));
+  CHECK_EQ(map.set("ok", Any{std::string_view("\xff", 1)}), std::unexpected(Error::malformed));
+  CHECK_FALSE(map.erase("\xff"));
+  CHECK(map.set("ok", Any{1}).has_value());
+  CHECK_EQ(doc.to_json("root"), R"({"ok":1})");
+  // A root name is a string a peer reads back too, so it gets no handle at all.
+  CHECK_FALSE(doc.map("\xff").connected());
+  CHECK_FALSE(doc.text("\xff").connected());
 }

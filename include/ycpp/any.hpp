@@ -5,11 +5,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory_resource>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
+
+#include "ycpp/error.hpp"
 #include <vector>
 
 namespace ycpp {
@@ -106,6 +109,11 @@ std::string to_json(const Any& value);
 // Whether a value is shallow enough to be written: lib0's reader refuses an Any nested deeper than
 // max_any_depth, so a document must not create one. The walk stops at the limit.
 bool any_fits(const Any& value, std::size_t limit);
+
+// Why a value cannot be written locally, if it cannot: a peer (and a reload) would refuse it.
+// `too_deep` for a value nested deeper than the decoder accepts, `malformed` for a string that is
+// not valid UTF-8, which has no UTF-16 length and would corrupt a text's clocks.
+std::optional<Error> any_writable(const Any& value, std::size_t limit);
 
 // A JSON string literal, escaped as lib0's JSON output does.
 std::string to_json_string(std::string_view text);

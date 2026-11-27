@@ -5,6 +5,13 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+// The write calls return std::expected since the depth cap; these adversarial cases deliberately
+// ignore most of those results and assert on the document instead.
+#pragma GCC diagnostic ignored "-Wunused-result"
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wunused-value"
+#endif
+
 #include <cmath>
 #include <cstdint>
 #include <limits>

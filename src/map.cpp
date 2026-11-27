@@ -1,6 +1,8 @@
 // yjs/src/types/YMap.js and the map helpers of yjs/src/types/AbstractType.js
 #include "ycpp/map.hpp"
 
+#include "ycpp/utf8.hpp"
+
 #include "ycpp/encoding.hpp"
 
 #include <cstddef>
@@ -29,6 +31,10 @@ Content value_content(const Any& value, std::pmr::memory_resource* memory) {
 }
 
 MapRef Doc::map(std::string_view root_name) {
+  // A root name is a string a peer will read back, so an ill-formed one gets no handle at all.
+  if (!utf8::is_valid(root_name)) {
+    return MapRef{};
+  }
   container_root(root_name);
   return MapRef{this, std::nullopt, root_name};
 }
@@ -82,15 +88,18 @@ std::expected<void, Error> MapRef::set(std::string_view key, const Any& value) {
   if (doc_ == nullptr) {
     return std::unexpected(Error::unsupported);
   }
-  if (!any_fits(value, max_any_depth)) {
-    return std::unexpected(Error::too_deep);
+  if (!utf8::is_valid(key)) {
+    return std::unexpected(Error::malformed);
+  }
+  if (const auto problem = any_writable(value, max_any_depth)) {
+    return std::unexpected(*problem);
   }
   doc_->local_set(parent_, name_, key, value_content(value, doc_->memory()));
   return {};
 }
 
 bool MapRef::erase(std::string_view key) {
-  if (doc_ == nullptr || !contains(key)) {
+  if (doc_ == nullptr || !utf8::is_valid(key) || !contains(key)) {
     return false;
   }
   doc_->local_erase(parent_, name_, key);
@@ -135,6 +144,21 @@ MapRef MapRef::map(std::string_view key) {
   return MapRef{doc_, created->id, {}};
 }
 
+std::optional<MapRef> MapRef::child(std::string_view key) const {
+  if (doc_ == nullptr) {
+    return std::nullopt;
+  }
+  const Item* item = value_item(key);
+  if (item == nullptr || item->deleted) {
+    return std::nullopt;
+  }
+  const ContentType* type = std::get_if<ContentType>(&item->content);
+  if (type == nullptr || type->type_ref != map_ref) {
+    return std::nullopt;
+  }
+  return std::optional<MapRef>(MapRef{doc_, item->id, {}});
+}
+
 void MapRef::for_each(Visitor visitor, void* context) const {
   if (doc_ == nullptr || visitor == nullptr) {
     return;
@@ -167,7 +191,7 @@ Connection MapRef::observe(MapObserver handler, void* context) {
   if (doc_ == nullptr) {
     return Connection{};
   }
-  return Connection{doc_, doc_->add_map_observer(parent_, name_, handler, context)};
+  return Connection{doc_->lifetime_, doc_->add_map_observer(parent_, name_, handler, context)};
 }
 
 }

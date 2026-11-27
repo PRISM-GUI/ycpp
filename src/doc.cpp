@@ -84,15 +84,87 @@ const DeleteSet& Doc::deletes() const {
 
 void Doc::invalidate_deletes() const { deletes_valid_ = false; }
 
-void Connection::disconnect() {
-  if (doc_ != nullptr) {
-    doc_->remove_observer(id_);
-    doc_ = nullptr;
+Doc::Doc(Doc&& other) noexcept
+    : lifetime_(std::move(other.lifetime_)),
+      client_id_(other.client_id_),
+      gc_(other.gc_),
+      memory_(other.memory_),
+      store_(std::move(other.store_)),
+      containers_(std::move(other.containers_)),
+      keys_(std::move(other.keys_)),
+      container_table_(std::move(other.container_table_)),
+      pending_structs_(std::move(other.pending_structs_)),
+      deletes_cache_(std::move(other.deletes_cache_)),
+      deletes_valid_(other.deletes_valid_),
+      pending_deletes_(std::move(other.pending_deletes_)),
+      transactions_(std::move(other.transactions_)),
+      state_pool_(std::move(other.state_pool_)),
+      dispatching_(other.dispatching_),
+      local_depth_(other.local_depth_),
+      pending_origin_(std::move(other.pending_origin_)),
+      active_origin_(nullptr),
+      no_origin_(),
+      map_observers_(std::move(other.map_observers_)),
+      text_observers_(std::move(other.text_observers_)),
+      observers_(std::move(other.observers_)),
+      last_observer_(other.last_observer_),
+      marker_clock_(other.marker_clock_) {
+  lifetime_->doc = this;
+  // The moved-from document keeps a block of its own so its destructor has something to clear.
+  other.lifetime_ = std::make_shared<DocLifetime>(DocLifetime{nullptr});
+}
+
+Doc& Doc::operator=(Doc&& other) noexcept {
+  if (this != &other) {
+    lifetime_->doc = nullptr;
+    lifetime_ = std::move(other.lifetime_);
+    client_id_ = other.client_id_;
+    gc_ = other.gc_;
+    memory_ = other.memory_;
+    store_ = std::move(other.store_);
+    containers_ = std::move(other.containers_);
+    keys_ = std::move(other.keys_);
+    container_table_ = std::move(other.container_table_);
+    pending_structs_ = std::move(other.pending_structs_);
+    deletes_cache_ = std::move(other.deletes_cache_);
+    deletes_valid_ = other.deletes_valid_;
+    pending_deletes_ = std::move(other.pending_deletes_);
+    transactions_ = std::move(other.transactions_);
+    state_pool_ = std::move(other.state_pool_);
+    dispatching_ = other.dispatching_;
+    map_observers_ = std::move(other.map_observers_);
+    text_observers_ = std::move(other.text_observers_);
+    observers_ = std::move(other.observers_);
+    last_observer_ = other.last_observer_;
+    marker_clock_ = other.marker_clock_;
+    lifetime_->doc = this;
+    other.lifetime_ = std::make_shared<DocLifetime>(DocLifetime{nullptr});
   }
+  return *this;
+}
+
+Doc::~Doc() {
+  // Every handle that outlived the document sees this and stays inert.
+  lifetime_->doc = nullptr;
+}
+
+bool Connection::connected() const {
+  const std::shared_ptr<DocLifetime> lifetime = lifetime_.lock();
+  return lifetime != nullptr && lifetime->doc != nullptr;
+}
+
+void Connection::disconnect() {
+  if (const std::shared_ptr<DocLifetime> lifetime = lifetime_.lock()) {
+    if (lifetime->doc != nullptr && id_ != 0) {
+      lifetime->doc->remove_observer(id_);
+    }
+  }
+  lifetime_.reset();
 }
 
 Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
-    : client_id_(client_id),
+    : lifetime_(std::make_shared<DocLifetime>(DocLifetime{this})),
+      client_id_(client_id),
       gc_(gc),
       memory_(memory),
       store_(memory),
@@ -159,7 +231,7 @@ void Doc::notify(std::span<const byte> update) {
 
 Connection Doc::on_update(UpdateHandler handler, void* context) {
   observers_.push_back(Observer{++last_observer_, handler, context});
-  return Connection{this, last_observer_};
+  return Connection{lifetime_, last_observer_};
 }
 
 namespace {
@@ -344,20 +416,85 @@ StateVector Doc::state_vector() const {
   return vector;
 }
 
+Doc::TransactionGuard Doc::transact(const Any& origin) {
+  TransactionGuard guard{lifetime_};
+  if (local_depth_ == 0) {
+    pending_origin_ = origin;
+  }
+  begin_local(true);
+  return guard;
+}
+
+Doc::TransactionGuard::~TransactionGuard() {
+  if (const std::shared_ptr<DocLifetime> block = lifetime_.lock()) {
+    if (block->doc != nullptr) {
+      block->doc->finish_local();
+    }
+  }
+}
+
+Doc::TransactionGuard& Doc::TransactionGuard::operator=(TransactionGuard&& other) noexcept {
+  if (this != &other) {
+    // The transaction this guard stood for ends here; only then does it take the other's place.
+    if (const std::shared_ptr<DocLifetime> block = lifetime_.lock()) {
+      if (block->doc != nullptr) {
+        block->doc->finish_local();
+      }
+    }
+    lifetime_ = std::move(other.lifetime_);
+  }
+  return *this;
+}
+
+void Doc::TransactionGuard::commit() {
+  if (const std::shared_ptr<DocLifetime> block = lifetime_.lock()) {
+    if (block->doc != nullptr) {
+      block->doc->finish_local();
+    }
+  }
+  lifetime_.reset();
+}
+
+const Any& Doc::origin() const {
+  return active_origin_ != nullptr ? *active_origin_ : no_origin_;
+}
+
+std::vector<std::string> Doc::root_names() const {
+  std::vector<std::string> names;
+  for (const std::unique_ptr<Container>& box : containers_) {
+    if (!box->parent.has_value()) {
+      names.emplace_back(box->name);
+    }
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+void Doc::encode_state_as_update(Encoder& encoder, const StateVector& state) const {
+  write_state_as_update(encoder, store_, deletes(), state);
+}
+
 std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
   Encoder encoder(memory_);
-  write_state_as_update(encoder, store_, deletes(), state);
+  encode_state_as_update(encoder, state);
   return {encoder.bytes().begin(), encoder.bytes().end()};
 }
 
 std::string Doc::to_json(std::string_view root) const { return container_json(std::nullopt, root); }
 
 void Doc::begin_local(bool local) {
+  // Yjs transact nesting: a write inside an open transaction joins it.
+  ++local_depth_;
+  if (local_depth_ > 1) {
+    return;
+  }
   StatePointer state = take_state();
   for (const StructStore::ClientStructs& block : store_.clients) {
     (void)state->before.set(block.client, store_.state_of(block.client));
   }
   state->local = local;
+  state->origin = pending_origin_;
+  pending_origin_ = Any{};
   transactions_.push_back(std::move(state));
 }
 
@@ -402,6 +539,11 @@ std::pmr::vector<Doc::KeyChange>& Doc::current_keys() {
 }
 
 void Doc::cancel_local() {
+  if (local_depth_ > 1) {
+    --local_depth_;
+    return;
+  }
+  local_depth_ = 0;
   if (transactions_.empty()) {
     return;
   }
@@ -418,7 +560,11 @@ void Doc::cancel_local() {
 // Cleanup runs oldest first, and a transaction opened while this one dispatches waits its turn, so
 // an observer that edits the document sees its own changes as the next transaction.
 void Doc::finish_local() {
-  if (dispatching_) {
+  if (local_depth_ == 0) {
+    return;
+  }
+  --local_depth_;
+  if (local_depth_ != 0 || dispatching_) {
     return;
   }
   while (!transactions_.empty()) {
@@ -466,6 +612,8 @@ void Doc::run_cleanup(TransactionState& state) {
     update.assign(encoder.bytes().begin(), encoder.bytes().end());
   }
   dispatching_ = true;
+  // Observers ask origin() for what the caller of transact() passed.
+  active_origin_ = &state.origin;
   // Observers see the transaction before cleanup throws content away, as Yjs fires them.
   dispatch_map_changes(state);
   if (!text_observers_.empty()) {
@@ -478,6 +626,7 @@ void Doc::run_cleanup(TransactionState& state) {
   merge_structs(state);
   notify(update);
   dispatching_ = false;
+  active_origin_ = nullptr;
 }
 
 void Doc::dispatch_text_changes(const TransactionState& state) {

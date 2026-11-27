@@ -422,4 +422,39 @@ bool fits_depth(const Any& value, std::size_t depth, std::size_t limit) {
 
 bool any_fits(const Any& value, std::size_t limit) { return fits_depth(value, 0, limit); }
 
+namespace {
+
+std::optional<Error> check_value(const Any& value, std::size_t depth, std::size_t limit) {
+  if (depth > limit) {
+    return Error::too_deep;
+  }
+  if (value.kind() == AnyKind::string) {
+    return utf8::is_valid(value.as_string()) ? std::nullopt
+                                             : std::optional<Error>{Error::malformed};
+  }
+  if (value.kind() == AnyKind::array) {
+    for (const Any& item : value.as_array().items) {
+      if (const auto problem = check_value(item, depth + 1, limit)) {
+        return problem;
+      }
+    }
+  } else if (value.kind() == AnyKind::map) {
+    for (const auto& entry : value.as_map().entries) {
+      if (!utf8::is_valid(entry.first)) {
+        return Error::malformed;
+      }
+      if (const auto problem = check_value(entry.second, depth + 1, limit)) {
+        return problem;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+}
+
+std::optional<Error> any_writable(const Any& value, std::size_t limit) {
+  return check_value(value, 0, limit);
+}
+
 }

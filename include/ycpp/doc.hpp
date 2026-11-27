@@ -26,22 +26,29 @@ class Doc;
 class MapRef;
 class TextRef;
 
-// Handle to an update observer. disconnecting is idempotent, and a Connection that outlives its Doc
-// is inert.
+// The document's own address, kept alive by every Connection it handed out: the Doc clears it when
+// it dies, so a handle held by a garbage-collected object becomes inert instead of dangling.
+struct DocLifetime {
+  Doc* doc = nullptr;
+};
+
+// Handle to an observer. Disconnecting is idempotent, and a Connection that outlives its Doc is
+// inert: it holds a weak reference to the document's lifetime block, not the Doc itself.
 class Connection {
 public:
   Connection() = default;
 
   void disconnect();
-  bool connected() const { return doc_ != nullptr; }
+  bool connected() const;
 
 private:
   friend class Doc;
   friend class MapRef;
   friend class TextRef;
-  Connection(Doc* doc, std::uint64_t id) : doc_(doc), id_(id) {}
+  Connection(std::shared_ptr<DocLifetime> lifetime, std::uint64_t id)
+      : lifetime_(std::move(lifetime)), id_(id) {}
 
-  Doc* doc_ = nullptr;
+  std::weak_ptr<DocLifetime> lifetime_;
   std::uint64_t id_ = 0;
 };
 
@@ -73,6 +80,14 @@ public:
   explicit Doc(std::uint64_t client_id, bool gc = true,
                std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
 
+  // A document can move, and the handles it handed out follow it: they reach it through its
+  // lifetime block, which the move retargets.
+  Doc(const Doc&) = delete;
+  Doc& operator=(const Doc&) = delete;
+  Doc(Doc&& other) noexcept;
+  Doc& operator=(Doc&& other) noexcept;
+  ~Doc();
+
   std::uint64_t client_id() const { return client_id_; }
   bool gc() const { return gc_; }
   std::pmr::memory_resource* memory() const { return memory_; }
@@ -85,6 +100,41 @@ public:
   StateVector state_vector() const;
 
   std::vector<byte> encode_state_as_update(const StateVector& state = StateVector{}) const;
+
+  // The same bytes straight into a caller's encoder, so a binding need not copy the result again.
+  void encode_state_as_update(Encoder& encoder,
+                              const StateVector& state = StateVector{}) const;
+
+  // Every root type the document knows: one written here, or one first seen in an update.
+  std::vector<std::string> root_names() const;
+
+  // A group of writes that becomes one transaction: one update and one event batch, as Yjs
+  // transact. A guard opened inside another joins it; destroying the outer guard commits.
+  class TransactionGuard {
+  public:
+    TransactionGuard() = default;
+    TransactionGuard(TransactionGuard&& other) noexcept : lifetime_(std::move(other.lifetime_)) {}
+    TransactionGuard& operator=(TransactionGuard&& other) noexcept;
+    TransactionGuard(const TransactionGuard&) = delete;
+    TransactionGuard& operator=(const TransactionGuard&) = delete;
+    ~TransactionGuard();
+
+    void commit();
+    bool active() const { return !lifetime_.expired(); }
+
+  private:
+    friend class Doc;
+    explicit TransactionGuard(std::weak_ptr<DocLifetime> lifetime)
+        : lifetime_(std::move(lifetime)) {}
+
+    // Weak, like a Connection: a guard outliving its document commits nothing.
+    std::weak_ptr<DocLifetime> lifetime_;
+  };
+
+  TransactionGuard transact(const Any& origin = Any{});
+
+  // What Yjs calls transaction.origin, while an observer callback runs; undefined otherwise.
+  const Any& origin() const;
 
   // Current values of a root map as JSON with sorted keys, matching Y.Map.toJSON(). Content this
   // build cannot read yet renders as an empty object.
@@ -189,12 +239,14 @@ private:
   struct TransactionState {
     explicit TransactionState(std::pmr::memory_resource* memory, bool local = true)
         : before(memory), changed_keys(memory), changed_texts(memory), deletes(memory),
-          local(local), touched(memory) {}
+          origin{}, local(local), touched(memory) {}
 
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
     std::pmr::vector<TextChange> changed_texts;
     DeleteSet deletes;
+    // Whatever the caller of transact() passed, handed back to observers through Doc::origin().
+    Any origin;
     // A local transaction is one this document started; a remote one came from an update, and a
     // remote change clears the search markers of every list it touches, as AbstractType does.
     bool local = true;
@@ -307,6 +359,7 @@ private:
   std::string container_json(std::optional<ID> parent, std::string_view name) const;
   std::string scalar_json(const Item& item) const;
 
+  std::shared_ptr<DocLifetime> lifetime_;
   std::uint64_t client_id_;
   bool gc_;
   std::pmr::memory_resource* memory_;
@@ -332,6 +385,15 @@ private:
   std::pmr::vector<StatePointer> transactions_;
   std::pmr::vector<StatePointer> state_pool_;
   bool dispatching_ = false;
+  // How many begin_local() calls are open: the inner ones join the transaction the outer one opened.
+  std::uint32_t local_depth_ = 0;
+  // Set by transact() before it opens the transaction the state is copied into.
+  Any pending_origin_;
+  // The origin of the transaction being dispatched, so origin() can answer from an observer.
+  const Any* active_origin_ = nullptr;
+  // What origin() hands out between transactions. A member, not a function-local static: a static
+  // with a destructor registers an atexit hook, and a bare-metal link has no fini array.
+  Any no_origin_;
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<TextObserverEntry> text_observers_;
   std::pmr::vector<Observer> observers_;

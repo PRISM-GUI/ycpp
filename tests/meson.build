@@ -23,6 +23,8 @@ test_sources = {
   'map': 'test_map.cpp',
   'sequence': 'test_sequence.cpp',
   'differential': 'test_differential.cpp',
+  'monkey': 'test_monkey.cpp',
+  'observe_race': 'test_observe_race.cpp',
 }
 if get_option('text').enabled()
   test_sources += {'text': 'test_text.cpp'}

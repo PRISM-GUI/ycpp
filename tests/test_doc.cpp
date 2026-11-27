@@ -750,3 +750,110 @@ TEST_CASE("an empty client block does not shift the keep-last mask") {
   CHECK_EQ(rebuilt.to_json("root"), streamed.to_json("root"));
   CHECK(rebuilt.encode_state_as_update() == streamed.encode_state_as_update());
 }
+
+TEST_CASE("transact groups writes into one update that carries its origin") {
+  Doc doc(70);
+  MapRef map = doc.map("root");
+  struct Log {
+    Doc* doc;
+    std::vector<std::vector<byte>> updates;
+    std::vector<std::string> origins;
+  } log{&doc, {}, {}};
+  (void)doc.on_update([](void* context, std::span<const byte> update) {
+    auto* log = static_cast<Log*>(context);
+    log->updates.emplace_back(update.begin(), update.end());
+    log->origins.push_back(ycpp::to_json(log->doc->origin()));
+  }, &log);
+
+  {
+    Doc::TransactionGuard guard = doc.transact(Any{"sync"});
+    CHECK(guard.active());
+    REQUIRE(map.set("a", Any{std::int64_t{1}}).has_value());
+    REQUIRE(map.set("b", Any{std::int64_t{2}}).has_value());
+    REQUIRE(map.set("c", Any{std::int64_t{3}}).has_value());
+  }
+  REQUIRE_EQ(log.updates.size(), 1u);
+  CHECK_EQ(log.origins.front(), "\"sync\"");
+  CHECK_EQ(doc.to_json("root"), R"({"a":1,"b":2,"c":3})");
+
+  Doc peer(71);
+  REQUIRE(peer.apply_update(log.updates.front()).has_value());
+  CHECK_EQ(peer.to_json("root"), R"({"a":1,"b":2,"c":3})");
+
+  // A guard inside a guard joins the outer transaction, as Yjs transact does.
+  {
+    Doc::TransactionGuard outer = doc.transact();
+    {
+      Doc::TransactionGuard inner = doc.transact(Any{"ignored"});
+      REQUIRE(map.set("d", Any{std::int64_t{4}}).has_value());
+    }
+    CHECK_EQ(log.updates.size(), 1u);
+    REQUIRE(map.set("e", Any{std::int64_t{5}}).has_value());
+  }
+  CHECK_EQ(log.updates.size(), 2u);
+  CHECK_EQ(doc.to_json("root"), R"({"a":1,"b":2,"c":3,"d":4,"e":5})");
+}
+
+TEST_CASE("a committed guard commits once and a moved one still commits") {
+  Doc doc(72);
+  MapRef map = doc.map("root");
+  std::size_t updates = 0;
+  (void)doc.on_update([](void* context, std::span<const byte>) {
+    ++*static_cast<std::size_t*>(context);
+  }, &updates);
+  Doc::TransactionGuard guard = doc.transact();
+  REQUIRE(map.set("a", Any{std::int64_t{1}}).has_value());
+  guard.commit();
+  CHECK_EQ(updates, 1u);
+  guard.commit();
+  CHECK_EQ(updates, 1u);
+
+  Doc::TransactionGuard moved = doc.transact(Any{"m"});
+  REQUIRE(map.set("b", Any{std::int64_t{2}}).has_value());
+  Doc::TransactionGuard taken = std::move(moved);
+  CHECK_EQ(updates, 1u);
+  taken.commit();
+  CHECK_EQ(updates, 2u);
+}
+
+TEST_CASE("root names list what a peer put there") {
+  Doc doc(73);
+  (void)doc.map("local");
+  Doc peer(74);
+  REQUIRE(peer.map("remote").set("k", Any{std::int64_t{1}}).has_value());
+  REQUIRE(peer.map("aaa").set("k", Any{std::int64_t{2}}).has_value());
+  REQUIRE(doc.apply_update(peer.encode_state_as_update()).has_value());
+  const std::vector<std::string> names = doc.root_names();
+  REQUIRE_EQ(names.size(), 3u);
+  CHECK_EQ(names[0], "aaa");
+  CHECK_EQ(names[1], "local");
+  CHECK_EQ(names[2], "remote");
+}
+
+TEST_CASE("encode_state_as_update writes into a caller's encoder") {
+  Doc doc(75);
+  MapRef map = doc.map("root");
+  REQUIRE(map.set("k", Any{"v"}).has_value());
+  Encoder encoder;
+  doc.encode_state_as_update(encoder);
+  const std::vector<byte> written(encoder.bytes().begin(), encoder.bytes().end());
+  CHECK(written == doc.encode_state_as_update());
+  CHECK(encoder.size() == written.size());
+}
+
+TEST_CASE("a map child is the map a key already holds") {
+  Doc doc(76);
+  MapRef map = doc.map("root");
+  CHECK_FALSE(map.child("nested").has_value());
+  REQUIRE(map.set("scalar", Any{std::int64_t{1}}).has_value());
+  MapRef nested = map.map("nested");
+  REQUIRE(nested.connected());
+  REQUIRE(nested.set("inner", Any{"x"}).has_value());
+  const std::optional<MapRef> child = map.child("nested");
+  REQUIRE(child.has_value());
+  CHECK(child->connected());
+  CHECK(child->same_as(nested));
+  CHECK_EQ(child->to_json(), R"({"inner":"x"})");
+  CHECK_FALSE(map.child("scalar").has_value());
+  CHECK_FALSE(child->child("inner").has_value());
+}
