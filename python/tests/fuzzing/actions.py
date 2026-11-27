@@ -81,6 +81,13 @@ class ActionRegistry:
 
         class_dict["_start"] = _start
 
+        def teardown(self):
+            # Each example gets its own node process: yjs keeps every client id it has seen in a
+            # module-level registry, and a reused process can silently reassign one mid-run.
+            self.session.close()
+
+        class_dict["teardown"] = teardown
+
         @invariant()
         def _invariants(self):
             self.session.check()

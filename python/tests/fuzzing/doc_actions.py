@@ -39,6 +39,17 @@ POSITION = st.integers(min_value=0, max_value=24)
 SPAN = st.integers(min_value=0, max_value=4)
 
 
+def has_integer_like_keys(value) -> bool:
+    """Objects written by ycpp keep insertion order; JavaScript orders integer-like keys first."""
+    if isinstance(value, dict):
+        if any(key.isdigit() for key in value if isinstance(key, str)):
+            return True
+        return any(has_integer_like_keys(item) for item in value.values())
+    if isinstance(value, list):
+        return any(has_integer_like_keys(item) for item in value)
+    return False
+
+
 def _clamp(position: int, length: int) -> int:
     return min(position, length)
 
@@ -50,6 +61,7 @@ def _clamp(position: int, length: int) -> int:
     strategies={"key": KEYS, "value": VALUES},
 )
 def map_set(self, peer: int, key: str, value) -> None:
+    self.session.integer_like_dict_keys |= has_integer_like_keys(value)
     self.session.maps[peer][key] = value
 
 
@@ -61,6 +73,7 @@ def map_set(self, peer: int, key: str, value) -> None:
 )
 def map_nested(self, peer: int, key: str, value) -> None:
     self.session.uses_nested_map = True
+    self.session.integer_like_dict_keys |= has_integer_like_keys(value)
     self.session.maps[peer][key] = ycpp.Map({"n": value})
 
 
@@ -86,6 +99,7 @@ def map_delete(self, peer: int, key: str) -> None:
     },
 )
 def map_transaction(self, peer: int, key: str, value, origin) -> None:
+    self.session.integer_like_dict_keys |= has_integer_like_keys(value)
     with self.session.docs[peer].transaction(origin):
         self.session.maps[peer][key] = value
         self.session.maps[peer]["after-" + key] = value

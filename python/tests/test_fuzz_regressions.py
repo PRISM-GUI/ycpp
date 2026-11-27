@@ -68,3 +68,29 @@ def test_an_unformatted_insert_after_a_formatted_one_has_no_attributes():
 
     assert str(text) == "aa"
     assert text.diff() == [("a", {"bold": True}), ("a", None)]
+
+
+@pytest.mark.xfail(
+    strict=True, reason="a plain insert after a formatted run writes an extra format struct"
+)
+def test_state_of_a_plain_insert_after_a_formatted_run_matches_yjs():
+    """Same root cause as the delta: yjs writes three structs, ycpp writes four."""
+    doc = ycpp.Doc(client_id=8000)
+    text = doc.get("text", type=ycpp.Text)
+    text.insert(0, "a", {"bold": True})
+    text.insert(1, "a", {})
+
+    # yjs: 0104c03e000601047465787404626f6c64047472756584c03e00016186c03e0104626f6c6404
+    #      6e756c6c84c03e02016100
+    assert doc.get_update().hex().endswith("84c03e02016100")
+
+
+@pytest.mark.xfail(
+    strict=True, reason="dict keys are written in Python order, JavaScript puts integer-like keys first"
+)
+def test_object_keys_are_written_in_javascript_order():
+    doc = ycpp.Doc(client_id=8100)
+    doc.get("root", type=ycpp.Map)["a"] = {"": None, "0": None}
+
+    # yjs: 0101a43f00280104726f6f74016101760201307e007e00
+    assert doc.get_update().hex() == "0101a43f00280104726f6f74016101760201307e007e00"
