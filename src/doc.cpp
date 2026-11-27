@@ -514,6 +514,8 @@ Doc::StatePointer Doc::take_state() {
   state->deletes.clear();
   state->touched.clear();
   state->local = true;
+  state->need_formatting_cleanup = false;
+  state->origin = Any{};
   return state;
 }
 
@@ -619,6 +621,13 @@ void Doc::run_cleanup(TransactionState& state) {
   if (!text_observers_.empty()) {
     dispatch_text_changes(state);
   }
+  if (state.need_formatting_cleanup) {
+    // Transaction.js runs this right after the observers, in a transaction of its own, and before
+    // the garbage collection below.
+    dispatching_ = false;
+    cleanup_text_after_transaction(state);
+    dispatching_ = true;
+  }
   // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
   if (gc_) {
     collect_garbage(state.deletes);
@@ -705,6 +714,10 @@ std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view n
 
 std::pmr::vector<Doc::TextChange>& Doc::current_texts() {
   return transactions_.back()->changed_texts;
+}
+
+Doc::TransactionState& Doc::current_state() {
+  return *transactions_.back();
 }
 
 void Doc::note_text_change(std::optional<ID> parent, std::string_view name) {

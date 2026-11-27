@@ -56,7 +56,7 @@ Doc copy_by_update(std::uint64_t client_id, Doc& source, std::string_view root) 
   return copy;
 }
 
-void exchange(std::vector<Doc*>& docs, std::string_view root) {
+void exchange(std::vector<Doc*>& docs, std::string_view /*root*/) {
   std::vector<std::vector<byte>> updates;
   updates.reserve(docs.size());
   for (Doc* doc : docs) {

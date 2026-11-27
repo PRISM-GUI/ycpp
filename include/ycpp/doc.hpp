@@ -187,6 +187,9 @@ private:
     std::uint32_t length = 0;
     // Positions already walked to, so typing does not re-walk from the head every keystroke.
     mutable std::pmr::vector<SequenceMarker> markers;
+    // Yjs type._hasFormatting: whether a format item was ever integrated here. Only such a list can
+    // hold redundant formatting that a remote transaction has to clean up.
+    bool has_formatting = false;
   };
 
   struct Observer {
@@ -250,6 +253,9 @@ private:
     // A local transaction is one this document started; a remote one came from an update, and a
     // remote change clears the search markers of every list it touches, as AbstractType does.
     bool local = true;
+    // Set when a remote transaction touched a list that has formatting: Yjs then cleans redundant
+    // format items up in a transaction of its own (cleanupYTextAfterTransaction).
+    bool need_formatting_cleanup = false;
     // Clients a split, delete or integrate touched. Yjs merges whoever changed; a split leaves the
     // client's state alone, so it has to be remembered separately or the halves stay apart.
     std::pmr::vector<ID> touched;
@@ -334,7 +340,10 @@ private:
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
   std::pmr::vector<TextChange>& current_texts();
+  TransactionState& current_state();
   void note_text_change(std::optional<ID> parent, std::string_view name);
+  // Yjs cleanupYTextAfterTransaction: drop the format items a remote transaction left redundant.
+  void cleanup_text_after_transaction(const TransactionState& state);
   void dispatch_text_changes(const TransactionState& state);
   std::uint64_t add_text_observer(std::optional<ID> parent, std::string_view name,
                                   TextObserver handler, void* context);

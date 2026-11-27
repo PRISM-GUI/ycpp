@@ -173,7 +173,9 @@ void replay(const Any& test) {
       for (const Any& operation : member(step, "ops").as_array().items) {
         delta.push_back(operation);
       }
-      (void)text.apply_delta(delta);
+      const Any* sanitize = find(step, "sanitize");
+      const bool clean = sanitize == nullptr || sanitize->as_bool();
+      (void)text.apply_delta(delta, clean);
     } else if (kind == "update") {
       const std::vector<byte> update = decode_hex(member(step, "hex").as_string());
       REQUIRE(doc.apply_update(update).has_value());
@@ -191,6 +193,7 @@ void replay(const Any& test) {
 
   const Any& events = member(test, "events");
   const std::size_t observed = collected.deltas.size();
+
   REQUIRE_EQ(observed, events.as_array().items.size());
   for (std::size_t index = 0; index < observed; ++index) {
     CAPTURE(index);
@@ -205,7 +208,8 @@ void replay(const Any& test) {
 TEST_CASE("local text steps match yjs") {
   const std::expected<Any, Error> fixture = load_fixture();
   REQUIRE(fixture.has_value());
-  for (const std::string_view name : {"local_typing", "format_edits", "emoji"}) {
+  for (const std::string_view name :
+       {"local_typing", "format_edits", "format_run", "sanitize_newline", "restore_skip", "emoji"}) {
     CAPTURE(name);
     replay(case_named(*fixture, name));
   }

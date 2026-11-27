@@ -189,6 +189,7 @@ TextRef::Pos TextRef::position(Doc::Container& container, std::uint32_t index,
         pos.left = node->left;
         pos.right = marker->item;
         pos.index = marker->index;
+        attributes_before(pos);
         advance(pos, index - marker->index);
         return pos;
       }
@@ -198,63 +199,105 @@ TextRef::Pos TextRef::position(Doc::Container& container, std::uint32_t index,
   return pos;
 }
 
+// A marker starts the walk mid-list, so the formats to its left still apply to what is written there.
+// The nearest format for a key wins, including a null one that turns the attribute off.
+// simplify: one left walk per marker seek; a text with thousands of format items wants the marker to
+// carry the attributes in force instead.
+void TextRef::attributes_before(Pos& pos) const {
+  if (!pos.right.has_value()) {
+    return;
+  }
+  std::pmr::vector<std::string_view> decided(doc_->memory_);
+  const Item* node = doc_->store_.item_at(*pos.right);
+  std::optional<ID> cursor = node == nullptr ? std::nullopt : node->left;
+  while (cursor.has_value()) {
+    const Item* left = doc_->store_.item_at(*cursor);
+    if (left == nullptr) {
+      break;
+    }
+    const ContentFormat* format = left->deleted ? nullptr : as_format(left->content);
+    if (format != nullptr) {
+      bool seen = false;
+      for (const std::string_view key : decided) {
+        if (key == format->key) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) {
+        decided.push_back(format->key);
+        if (format->value.kind() != AnyKind::null) {
+          attr_set(pos.attributes, format->key, format->value, doc_->memory_);
+        }
+      }
+    }
+    cursor = left->left;
+  }
+}
+
 void TextRef::style(Doc::Container& container, Pos& pos, const AnyMap& attributes,
                     AnyMap& negated) const {
   for (const auto& entry : attributes.entries) {
+    // insertAttributes: a run that already says this needs no format item.
+    if (same_attr(pos.attributes, entry.first, entry.second)) {
+      continue;
+    }
     const Any current = attr_get(pos.attributes, entry.first) != nullptr
                             ? *attr_get(pos.attributes, entry.first)
                             : Any{nullptr};
-    if (!(current == entry.second)) {
-      attr_set(negated, entry.first, current, doc_->memory_);
-    }
+    attr_set(negated, entry.first, current, doc_->memory_);
     ContentFormat format{std::pmr::string(entry.first, doc_->memory_), entry.second};
-    const std::optional<ID> id = emit(container, pos.left, pos.right, Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
+    const std::optional<ID> id = emit(container, pos.left, pos.right,
+                                      Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
     pos.right = id;
     forward(pos);
   }
 }
 
 void TextRef::restore(Doc::Container& container, Pos& pos, AnyMap& negated) const {
-  std::size_t position = 0;
-  while (position < negated.entries.size()) {
+  while (pos.right.has_value()) {
+    const Item* node = doc_->store_.item_at(*pos.right);
+    if (node == nullptr) {
+      break;
+    }
+    if (node->deleted) {
+      forward(pos);
+      continue;
+    }
+    const ContentFormat* format = as_format(node->content);
+    if (format == nullptr || !same_attr(negated, format->key, format->value)) {
+      break;
+    }
+    attr_erase(negated, format->key);
+    forward(pos);
+  }
+  for (std::size_t position = 0; position < negated.entries.size(); ++position) {
     const std::pmr::string key(negated.entries[position].first, doc_->memory_);
-    while (pos.right.has_value()) {
-      const Item* node = doc_->store_.item_at(*pos.right);
-      if (node == nullptr) {
-        break;
-      }
-      bool skip = node->deleted;
-      if (!skip && is_format(node->content)) {
-        const ContentFormat* format = as_format(node->content);
-        if (format != nullptr && same_attr(negated, format->key, format->value)) {
-          attr_erase(negated, format->key);
-          skip = true;
-        }
-      }
-      if (!skip) {
-        break;
-      }
-      forward(pos);
-    }
-    if (attr_get(negated, key) != nullptr) {
-      ContentFormat format{std::pmr::string(key, doc_->memory_), *attr_get(negated, key)};
-      const std::optional<ID> id = emit(container, pos.left, pos.right, Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
-      pos.right = id;
-      forward(pos);
-    }
-    ++position;
+    const Any value = negated.entries[position].second;
+    ContentFormat format{key, value};
+    const std::optional<ID> id = emit(container, pos.left, pos.right,
+                                      Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
+    pos.right = id;
+    forward(pos);
   }
 }
 
 void TextRef::write(Doc::Container& container, Pos& pos, Content content,
                     const AnyMap& attributes) const {
   AnyMap filled = map_with(doc_->memory_);
-  for (const auto& entry : attributes.entries) {
-    attr_set(filled, entry.first, entry.second, doc_->memory_);
-  }
-  for (const auto& entry : pos.attributes.entries) {
-    if (attr_get(filled, entry.first) == nullptr) {
-      attr_set(filled, entry.first, Any{nullptr}, doc_->memory_);
+  if (attributes.entries.empty()) {
+    // YText.insert with no attributes inherits the run's: insertText only nulls what the caller named.
+    for (const auto& entry : pos.attributes.entries) {
+      attr_set(filled, entry.first, entry.second, doc_->memory_);
+    }
+  } else {
+    for (const auto& entry : attributes.entries) {
+      attr_set(filled, entry.first, entry.second, doc_->memory_);
+    }
+    for (const auto& entry : pos.attributes.entries) {
+      if (attr_get(filled, entry.first) == nullptr) {
+        attr_set(filled, entry.first, Any{nullptr}, doc_->memory_);
+      }
     }
   }
   // minimizeAttributeChanges: step over items that already say what we are about to say.
@@ -593,8 +636,12 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
     if (insert != nullptr) {
       if (insert->kind() == AnyKind::string) {
         std::string_view text = insert->as_string();
-        if (!(sanitize == false && index + 1 == last && !pos.right.has_value() &&
-              !text.empty() && text.back() == '\n')) {
+        if (!sanitize && index + 1 == last && !pos.right.has_value() && !text.empty() &&
+            text.back() == '\n') {
+          // Quill assumes the content ends with an empty paragraph; hide one newline of it.
+          text.remove_suffix(1);
+        }
+        {
           if (!text.empty()) {
             ContentString value{std::pmr::string(text, doc_->memory_), utf8::utf16_length(text).value_or(0)};
             write(container, pos, Content{std::move(value)}, attributes);
@@ -626,6 +673,12 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
 
 std::size_t TextRef::cleanup_formatting() {
   doc_->begin_local();
+  const std::size_t cleanups = formatting_pass();
+  doc_->finish_local();
+  return cleanups;
+}
+
+std::size_t TextRef::formatting_pass() {
   Doc::Container& container = box();
   std::size_t cleanups = 0;
   std::optional<ID> start = container.start;
@@ -657,12 +710,73 @@ std::size_t TextRef::cleanup_formatting() {
     const Item* next = doc_->store_.item_at(*end);
     end = next == nullptr ? std::nullopt : next->right;
   }
-  doc_->finish_local();
+  return cleanups;
+}
+
+// cleanupContextlessFormattingGap: a format item next to deleted ones may repeat a key its neighbour
+// already sets, and the second one is redundant. The attributes of the position do not matter here,
+// which is why this pass is cheap.
+std::size_t TextRef::contextless_pass(std::optional<ID> item) {
+  std::optional<ID> cursor = item;
+  while (cursor.has_value()) {
+    const Item* node = doc_->store_.item_at(*cursor);
+    if (node == nullptr || !node->right.has_value()) {
+      break;
+    }
+    const Item* right = doc_->store_.item_at(*node->right);
+    if (right != nullptr && !right->deleted && content_countable(right->content)) {
+      break;
+    }
+    cursor = node->right;
+  }
+  std::pmr::vector<std::string_view> seen(doc_->memory_);
+  std::size_t cleanups = 0;
+  while (cursor.has_value()) {
+    const Item* node = doc_->store_.item_at(*cursor);
+    if (node == nullptr) {
+      break;
+    }
+    if (!node->deleted && !content_countable(node->content)) {
+      const ContentFormat* format = as_format(node->content);
+      if (format != nullptr) {
+        bool known = false;
+        for (const std::string_view key : seen) {
+          if (key == format->key) {
+            known = true;
+            break;
+          }
+        }
+        if (known) {
+          doc_->delete_range(node->id, content_length(node->content));
+          ++cleanups;
+        } else {
+          seen.push_back(format->key);
+        }
+      }
+    }
+    cursor = node->left;
+  }
   return cleanups;
 }
 
 
 namespace {
+
+// The container an item was written into: its parent item, or the root name. Same two helpers as
+// src/integrate.cpp, which keeps them to itself.
+std::optional<ID> item_parent_id(const Item& item) {
+  if (const auto* parent = std::get_if<ParentItem>(&item.parent)) {
+    return parent->id;
+  }
+  return std::nullopt;
+}
+
+std::string_view item_root_key(const Item& item) {
+  if (const auto* parent = std::get_if<ParentKey>(&item.parent)) {
+    return parent->key;
+  }
+  return {};
+}
 
 // One delta operation: {insert: value} / {retain: n} / {delete: n}, plus its attributes when it has
 // any. Yjs builds the same objects by hand in YTextEvent.
@@ -905,6 +1019,101 @@ Connection TextRef::observe(TextObserver observer, void* context) {
 
 bool TextRef::same_as(const TextRef& other) const {
   return doc_ == other.doc_ && parent_ == other.parent_ && name_ == other.name_;
+}
+
+// cleanupYTextAfterTransaction: a remote change can leave a format item that says what the list
+// already says. Yjs deletes those in a transaction of its own, so their delete ranges travel as their
+// own update; that is why this opens one instead of folding the work into the caller's transaction.
+void Doc::cleanup_text_after_transaction(const TransactionState& state) {
+  std::pmr::vector<Container*> full_cleanup(memory_);
+  const auto remember = [&](Container* box) {
+    for (const Container* seen : full_cleanup) {
+      if (seen == box) {
+        return;
+      }
+    }
+    full_cleanup.push_back(box);
+  };
+  const auto container_of = [&](const Item& item) {
+    return find_container(item_parent_id(item), item_root_key(item));
+  };
+  const auto touched = [&](Container* box) {
+    return box != nullptr && box->has_formatting;
+  };
+
+  // A format item this transaction added means the attributes around it changed, and only a full pass
+  // can tell which of them are now redundant.
+  for (const StructStore::ClientStructs& block : store_.clients) {
+    const std::uint32_t from = state.before.get(block.client);
+    const std::uint32_t after = store_.state_of(block.client);
+    if (from == after || block.structs.empty()) {
+      continue;
+    }
+    std::size_t index = struct_index_at(block, from);
+    while (index < block.structs.size() && struct_clock(block.structs[index]) < after) {
+      const Item* item = std::get_if<Item>(&block.structs[index]);
+      if (item != nullptr && !item->deleted &&
+          content_kind(item->content) == ContentKind::format) {
+        Container* box = container_of(*item);
+        if (touched(box)) {
+          remember(box);
+        }
+      }
+      ++index;
+    }
+  }
+
+  StatePointer inner = take_state();
+  for (const StructStore::ClientStructs& block : store_.clients) {
+    (void)inner->before.set(block.client, store_.state_of(block.client));
+  }
+  transactions_.push_back(std::move(inner));
+  for (const DeleteClient& client : state.deletes.clients()) {
+    for (const DeleteRange& range : client.ranges) {
+      const std::uint64_t end = std::uint64_t{range.clock} + range.len;
+      std::uint64_t position = range.clock;
+      while (position < end) {
+        const std::optional<ItemRef> ref = store_.locate(ID{client.client, static_cast<std::uint32_t>(position)});
+        if (!ref.has_value()) {
+          break;
+        }
+        const Struct& value = store_.at(*ref);
+        const Item* item = std::get_if<Item>(&value);
+        const std::uint32_t clock = struct_clock(value);
+        const std::uint32_t length = struct_length(value);
+        if (item != nullptr) {
+          Container* box = container_of(*item);
+          if (touched(box) && !std::holds_alternative<Gc>(value)) {
+            bool done = false;
+            for (const Container* seen : full_cleanup) {
+              if (seen == box) {
+                done = true;
+                break;
+              }
+            }
+            if (!done) {
+              const ContentFormat* format = as_format(item->content);
+              if (format != nullptr) {
+                remember(box);
+              } else {
+                TextRef ref_text{this, box->parent, box->name};
+                ref_text.contextless_pass(item->id);
+              }
+            }
+          }
+        }
+        position = std::uint64_t{clock} + length;
+      }
+    }
+  }
+  for (Container* box : full_cleanup) {
+    TextRef ref_text{this, box->parent, box->name};
+    ref_text.formatting_pass();
+  }
+  StatePointer done = std::move(transactions_.back());
+  transactions_.pop_back();
+  run_cleanup(*done);
+  recycle(std::move(done));
 }
 
 TextRef Doc::text(std::string_view root_name) {

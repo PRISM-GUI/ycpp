@@ -71,6 +71,7 @@ private:
   void forward(Pos& pos) const;
   void advance(Pos& pos, std::uint32_t count) const;
   Pos position(Doc::Container& box, std::uint32_t index, bool use_marker) const;
+  void attributes_before(Pos& pos) const;
   void style(Doc::Container& box, Pos& pos, const AnyMap& attributes, AnyMap& negated) const;
   void restore(Doc::Container& box, Pos& pos, AnyMap& negated) const;
   void write(Doc::Container& box, Pos& pos, Content content, const AnyMap& attributes) const;
@@ -79,6 +80,10 @@ private:
   void remove(Doc::Container& box, Pos& pos, std::uint32_t length) const;
   std::size_t tidy(std::optional<ID> start, std::optional<ID> current,
                    const AnyMap& start_attributes, AnyMap& current_attributes) const;
+  // The two Yjs cleanup passes without a transaction of their own, so Doc can run them inside the
+  // one cleanupYTextAfterTransaction opens.
+  std::size_t formatting_pass();
+  std::size_t contextless_pass(std::optional<ID> item);
 
   static std::vector<Any> delta(Doc& doc, const Doc::Container& box, const StateVector& before,
                                 const DeleteSet& deletes);

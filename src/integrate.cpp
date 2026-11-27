@@ -390,10 +390,18 @@ void Doc::integrate(Item item) {
 
   const bool is_key_value = item.parent_sub.has_value();
   if (!is_key_value) {
+    const bool formats = content_kind(item.content) == ContentKind::format;
+    if (formats) {
+      // ContentFormat.integrate: a list that has ever held a format can keep redundant ones.
+      box->has_formatting = true;
+    }
     note_text_change(box->parent, box->name);
     if (!local_transaction()) {
       // AbstractType._callObserver: a remote change clears the markers it may have invalidated.
       box->markers.clear();
+      if (box->has_formatting) {
+        current_state().need_formatting_cleanup = true;
+      }
     }
   }
 
@@ -592,6 +600,9 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
       if (!local_transaction()) {
         if (Container* box = find_container(item_parent_id(*item), item_root_key(*item))) {
           box->markers.clear();
+          if (box->has_formatting) {
+            current_state().need_formatting_cleanup = true;
+          }
         }
       }
     }

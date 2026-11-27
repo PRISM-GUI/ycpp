@@ -50,9 +50,9 @@ const runCase = (name, build, gc = true) => {
       text.format(index, length, attributes)
       take({ kind: 'format', index, count: length, attributes })
     },
-    applyDelta: delta => {
-      text.applyDelta(delta)
-      take({ kind: 'apply_delta', ops: delta })
+    applyDelta: (delta, sanitize = true) => {
+      text.applyDelta(delta, { sanitize })
+      take({ kind: 'apply_delta', ops: delta, sanitize })
     },
     apply: update => {
       Y.applyUpdate(doc, new Uint8Array(Buffer.from(update, 'hex')))
@@ -102,6 +102,31 @@ cases.push(runCase('format_edits', t => {
   t.insert(3, 'X', { color: 'blue' })
 }))
 
+cases.push(runCase('format_run', t => {
+  // insertAttributes writes only what the run does not already say (YText.js insertAttributes).
+  t.insert(0, 'ab')
+  t.format(0, 1, { bold: true })
+  t.insert(1, 'X')
+  t.format(0, 2, { bold: true })
+  t.insert(2, 'Y', { italic: true })
+}))
+
+cases.push(runCase('sanitize_newline', t => {
+  // applyDelta with sanitize off hides exactly one trailing newline, not the whole insert.
+  t.applyDelta([{ insert: 'ab\n' }], false)
+  t.applyDelta([{ insert: 'c\n\n' }], false)
+  t.insert(0, 'z')
+}))
+
+cases.push(runCase('restore_skip', t => {
+  // A negated attribute must survive the skip loop of insertNegatedAttributes.
+  t.insert(0, 'ab')
+  t.format(0, 1, { bold: true })
+  t.format(1, 1, { bold: true })
+  t.insert(1, 'X', { bold: false, italic: true })
+  t.insert(2, 'W', { bold: null, italic: true })
+}))
+
 cases.push(runCase('apply_delta', t => {
   t.applyDelta([{ insert: 'Hello ' }, { insert: 'world', attributes: { bold: true } }, { insert: '!' }])
   t.applyDelta([{ retain: 6 }, { delete: 5 }, { insert: 'there', attributes: { italic: true } }])
@@ -112,6 +137,14 @@ cases.push(runCase('emoji', t => {
   t.insert(2, 'x')
   t.format(1, 2, { bold: true })
   t.erase(1, 2)
+}))
+
+// A cut inside the surrogate pair: ContentString.splice replaces both halves with U+FFFD.
+cases.push(runCase('emoji_split', t => {
+  t.insert(0, 'a😀b')
+  t.format(1, 1, { bold: true })
+  t.erase(2, 1)
+  t.insert(1, 'y')
 }))
 
 // Two peers editing in turn: the replay doc applies their updates in the order they happened.
