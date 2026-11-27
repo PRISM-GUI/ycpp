@@ -74,6 +74,19 @@ const replay = (updates, gc, peers) => {
   return docs
 }
 
+// The order tests/test_differential.cpp feeds the recorded updates to one document in.
+const shuffledOrder = (seed, length) => {
+  const order = Array.from({ length }, (_, index) => index)
+  const mask = (1n << 64n) - 1n
+  let state = (BigInt(seed) * 6364136223846793005n + 1442695040888963407n) & mask
+  for (let index = length; index > 1; index -= 1) {
+    state = (state * 6364136223846793005n + 1442695040888963407n) & mask
+    const other = Number((state >> 33n) % BigInt(index))
+    ;[order[index - 1], order[other]] = [order[other], order[index - 1]]
+  }
+  return order
+}
+
 const runSession = (seed, peers, ops) => {
   const random = mulberry32(seed)
   const pick = values => values[Math.floor(random() * values.length)]
@@ -134,6 +147,22 @@ const runSession = (seed, peers, ops) => {
   const peer_states = Object.fromEntries(
     states.map((value, index) => [index, value]).filter(([, value]) => value !== states[0])
   )
+  // A single document fed the same updates in a shuffled order, which is what the differential test
+  // replays: yjs's answer to an out-of-order delivery is recorded so it can be asserted.
+  const shuffle = shuffledOrder(seed, updates.length)
+  const shuffledDoc = new Y.Doc()
+  shuffledDoc.clientID = 999
+  shuffledDoc.gc = docs[0].gc
+  shuffledDoc.getText('root')
+  for (const index of shuffle) {
+    Y.applyUpdate(shuffledDoc, Buffer.from(updates[index][1], 'hex'))
+  }
+  const shuffledText = shuffledDoc.getText('root')
+  const shuffled = {
+    text: hex(Buffer.from(shuffledText.toString(), 'utf8')),
+    delta: jsonHex(shuffledText.toDelta()),
+    state: hex(Y.encodeStateAsUpdate(shuffledDoc))
+  }
   return {
     seed,
     gc: docs[0].gc,
@@ -141,6 +170,8 @@ const runSession = (seed, peers, ops) => {
     updates,
     finals,
     peer_states,
+    shuffle,
+    shuffled,
     state: states[0],
     state_vector: hex(Y.encodeStateVector(replayed[0])),
     kind: 'text',

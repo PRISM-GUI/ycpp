@@ -322,6 +322,9 @@ private:
   // The pending structs as the encoder needs them: sorted by client and clock, with a struct a later
   // update covers whole dropped and one it covers partly trimmed, which is what mergeUpdatesV2 does.
   std::pmr::vector<Struct> canonical_pending() const;
+  // The same merge without the Skip fillers: what yjs integrates when it re-applies its pending
+  // update, which it only does once a missing clock is known.
+  std::pmr::vector<Struct> merged_pending() const;
   bool apply_pending();
   bool apply_pending_structs();
   bool apply_pending_deletes();

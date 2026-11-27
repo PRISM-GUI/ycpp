@@ -305,6 +305,29 @@ TEST_CASE("a struct that arrives before its origin is kept and re-sent") {
   CHECK(hex_of(doc.encode_state_as_update()) == "01010400040104726f6f740961626364656667686900");
 }
 
+TEST_CASE("pending structs are re-sent with the skip that covers their gap") {
+  // A client block is contiguous on the wire, so mergeUpdatesV2 fills a clock gap with a Skip;
+  // without it a decoder places every later struct at the clocks the hole shifted them to.
+  Doc doc(7, true);
+  (void)doc.text("root");
+  REQUIRE(doc.apply_update(hex_bytes("01010506840505046768696a00")).has_value());
+  REQUIRE(doc.apply_update(hex_bytes("010105148405130a75767778797a3031323300")).has_value());
+  CHECK(hex_of(doc.encode_state_as_update()) ==
+        "01030506840505046768696a0a0a8405130a75767778797a3031323300");
+
+  // A diff trims the first pending struct to the clock the target already has, and keeps the skip.
+  StateVector known;
+  known.set(5, 8);
+  CHECK(hex_of(doc.encode_state_as_update(known)) ==
+        "0103050884050702696a0a0a8405130a75767778797a3031323300");
+
+  // Once the leading structs arrive, the skip sits between the document's own structs and the rest.
+  REQUIRE(doc.apply_update(hex_bytes("01010500040104726f6f740a6162636465666768696a00")).has_value());
+  CHECK(doc.text("root").to_string() == "abcdefghij");
+  CHECK(hex_of(doc.encode_state_as_update()) ==
+        "01030500040104726f6f740a6162636465666768696a0a0a8405130a75767778797a3031323300");
+}
+
 TEST_CASE("a pending delete stays pending until the structs arrive") {
   Doc doc(3, true);
   (void)doc.text("root");

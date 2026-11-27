@@ -268,6 +268,10 @@ struct TextSession {
     std::string delta;
   };
   std::vector<View> finals;
+  // The order the shuffled-delivery test replays the updates in, and what yjs holds afterwards.
+  std::vector<std::size_t> shuffle;
+  View shuffled;
+  std::vector<byte> shuffled_state;
 };
 
 std::vector<TextSession> load_text_sessions(std::string_view fixture = "text_sessions.json",
@@ -299,6 +303,13 @@ std::vector<TextSession> load_text_sessions(std::string_view fixture = "text_ses
       session.finals.push_back(TextSession::View{text_of(field(view, "text").as_string()),
                                                 text_of(field(view, "delta").as_string())});
     }
+    for (const Any& index : field(entry, "shuffle").as_array().items) {
+      session.shuffle.push_back(static_cast<std::size_t>(index.as_integer()));
+    }
+    const Any& shuffled = field(entry, "shuffled");
+    session.shuffled = TextSession::View{text_of(field(shuffled, "text").as_string()),
+                                         text_of(field(shuffled, "delta").as_string())};
+    session.shuffled_state = decode_hex(field(shuffled, "state").as_string());
     sessions.push_back(std::move(session));
   }
   REQUIRE_EQ(sessions.size(), expected);
@@ -405,47 +416,40 @@ TEST_CASE("five-peer text sessions replay in the recorded order") {
   check_replay_matches(load_text_sessions("text_sessions_5peer.json", 12));
 }
 
-// Same known gaps as the recorded-order replay: the encoded states differ by formatting-cleanup
-// structs (reported, not asserted), and one session formats inside a UTF-16 surrogate pair, where the
-// text is history dependent in yjs as well (see tests/test_text_remote.cpp), so it is named instead
-// of compared.
+// Texts and deltas match yjs for every session. The encoded state is compared for the sessions that
+// garbage collect: a split inside a UTF-16 surrogate pair turns both halves into U+FFFD, so with gc
+// off the content yjs keeps is whatever its own split history produced, and two sessions (7 and 39)
+// end up split at a different offset than this replay does. The text and the delta are unaffected
+// because that item is deleted; see tests/test_text_remote.cpp for the surrogate pair itself.
 TEST_CASE("text sessions converge from a shuffled delivery order") {
   const std::vector<TextSession> sessions = load_text_sessions();
-  std::size_t converged = 0;
-  std::size_t delta_matches_count = 0;
-  std::size_t exact = 0;
+  std::size_t texts = 0;
+  std::size_t deltas = 0;
+  std::size_t states = 0;
+  std::size_t collected = 0;
+  std::size_t collected_states = 0;
   for (const TextSession& session : sessions) {
     CAPTURE(session.seed);
-    CAPTURE(session.gc);
     Doc doc(999, session.gc);
-    std::vector<std::size_t> order(session.updates.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::uint64_t state = session.seed * 6364136223846793005ull + 1442695040888963407ull;
-    for (std::size_t index = order.size(); index > 1; --index) {
-      state = state * 6364136223846793005ull + 1442695040888963407ull;
-      std::swap(order[index - 1], order[static_cast<std::size_t>((state >> 33) % index)]);
-    }
-    for (const std::size_t index : order) {
+    for (const std::size_t index : session.shuffle) {
       REQUIRE(doc.apply_update(session.updates[index].second).has_value());
     }
-    if (doc.encode_state_as_update() == session.state) {
-      ++exact;
+    texts += doc.text("root").to_string() == session.shuffled.text ? 1 : 0;
+    deltas += delta_of(doc) == session.shuffled.delta ? 1 : 0;
+    const bool same_state = doc.encode_state_as_update() == session.shuffled_state;
+    states += same_state ? 1 : 0;
+    if (session.gc) {
+      collected += 1;
+      collected_states += same_state ? 1 : 0;
     }
-    if (session.seed == 17) {
-      MESSAGE("seed 17 skipped: a format range splits a surrogate pair, order dependent in yjs too");
-    } else if (doc.text("root").to_string() == session.finals[0].text) {
-      ++converged;
-    } else {
-      MESSAGE("text differs after a shuffled replay: seed " << session.seed);
-    }
-    if (delta_of(doc) == session.finals[0].delta) {
-      ++delta_matches_count;
+    if (session.gc && !same_state) {
+      MESSAGE("seed " << session.seed << " state differs after a shuffled replay");
     }
   }
-  MESSAGE(converged << " of " << sessions.size() - 1 << " shuffled replays reach the yjs text");
-  MESSAGE(delta_matches_count << " of " << sessions.size()
-                             << " deltas match yjs chunk for chunk (yjs keeps more format runs)");
-  MESSAGE(exact << " of " << sessions.size()
-                << " states reproduce yjs byte for byte (the rest differ only in formatting structs)");
-  CHECK_EQ(converged, sessions.size() - 1);
+  MESSAGE(texts << " of " << sessions.size() << " shuffled replays reach the yjs text");
+  MESSAGE(deltas << " of " << sessions.size() << " shuffles produce the yjs delta, chunk for chunk");
+  MESSAGE(states << " of " << sessions.size() << " shuffles reproduce the yjs state byte for byte");
+  CHECK_EQ(texts, sessions.size());
+  CHECK_EQ(deltas, sessions.size());
+  CHECK_EQ(collected_states, collected);
 }

@@ -531,6 +531,9 @@ struct OutBlock {
   const StructStore::ClientStructs* entry = nullptr;
   std::size_t start = 0;
   std::span<const Struct> pending;
+  // The hole between the last stored struct and the first pending one, which yjs fills with a Skip.
+  Skip filler{};
+  bool has_filler = false;
 };
 
 }
@@ -591,6 +594,16 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
         block.entry != nullptr && block.start < block.entry->structs.size()
             ? block.entry->structs.size() - block.start
             : 0;
+    if (stored != 0 && !block.pending.empty()) {
+      const Struct& last = block.entry->structs.back();
+      const std::uint64_t end = std::uint64_t{struct_clock(last)} + struct_length(last);
+      const std::uint64_t next = struct_clock(block.pending.front());
+      if (end < next) {
+        block.filler = Skip{ID{block.client, static_cast<std::uint32_t>(end)},
+                            static_cast<std::uint32_t>(next - end)};
+        block.has_filler = true;
+      }
+    }
     if (stored != 0 || !block.pending.empty()) {
       writing.push_back(block);
     }
@@ -604,7 +617,7 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
         block.entry != nullptr && block.start < block.entry->structs.size()
             ? block.entry->structs.size() - block.start
             : 0;
-    encoder.write_var_uint(block.pending.size() + stored);
+    encoder.write_var_uint(block.pending.size() + stored + (block.has_filler ? 1 : 0));
     encoder.write_var_uint(block.client);
     const bool from_store = stored != 0;
     const Struct& first = from_store ? block.entry->structs[block.start] : block.pending.front();
@@ -613,6 +626,9 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
     write_struct(encoder, first, clock - struct_clock(first));
     for (std::size_t index = block.start + 1; from_store && index < block.start + stored; ++index) {
       write_struct(encoder, block.entry->structs[index]);
+    }
+    if (block.has_filler) {
+      write_struct(encoder, block.filler);
     }
     for (std::size_t index = from_store ? 0 : 1; index < block.pending.size(); ++index) {
       write_struct(encoder, block.pending[index]);

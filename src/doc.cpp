@@ -303,6 +303,12 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
       }
     }
   }
+  if (!pending_structs_.empty()) {
+    // Yjs merges its pending structs into one update and re-applies that, so the copies an update
+    // repeats are dropped and overlaps are trimmed before anything is integrated; integrating every
+    // copy would split items at origins that only the duplicates mention.
+    pending_structs_ = merged_pending();
+  }
   if (apply_pending()) {
     changed = true;
   }
@@ -509,7 +515,7 @@ Struct struct_tail(Struct value, std::uint32_t diff, std::pmr::memory_resource* 
 
 }
 
-std::pmr::vector<Struct> Doc::canonical_pending() const {
+std::pmr::vector<Struct> Doc::merged_pending() const {
   std::pmr::vector<Struct> pending(pending_structs_.begin(), pending_structs_.end(), memory_);
   std::sort(pending.begin(), pending.end(), [](const Struct& lhs, const Struct& rhs) {
     if (struct_client(lhs) != struct_client(rhs)) {
@@ -536,6 +542,47 @@ std::pmr::vector<Struct> Doc::canonical_pending() const {
   }
   pending.resize(write);
   return pending;
+}
+
+std::pmr::vector<Struct> Doc::canonical_pending() const {
+  std::pmr::vector<Struct> pending = merged_pending();
+  // mergeUpdatesV2 fills a clock gap with a Skip: a client block is contiguous on the wire, so a
+  // decoder would place everything after a hole at the clocks the hole shifted it to.
+  std::pmr::vector<Struct> spaced(memory_);
+  spaced.reserve(pending.size() * 2);
+  const auto extend = [](Struct& target, const Struct& value) {
+    if (auto* gc = std::get_if<Gc>(&target)) {
+      const auto* other = std::get_if<Gc>(&value);
+      if (other == nullptr) {
+        return false;
+      }
+      gc->len += other->len;
+      return true;
+    }
+    if (auto* skip = std::get_if<Skip>(&target)) {
+      const auto* other = std::get_if<Skip>(&value);
+      if (other == nullptr) {
+        return false;
+      }
+      skip->len += other->len;
+      return true;
+    }
+    return false;
+  };
+  for (Struct& value : pending) {
+    if (!spaced.empty() && struct_client(spaced.back()) == struct_client(value)) {
+      Struct& last = spaced.back();
+      const std::uint64_t end = std::uint64_t{struct_clock(last)} + struct_length(last);
+      if (end < struct_clock(value)) {
+        spaced.push_back(Skip{ID{struct_client(value), static_cast<std::uint32_t>(end)},
+                              static_cast<std::uint32_t>(struct_clock(value) - end)});
+      } else if (end == struct_clock(value) && extend(last, value)) {
+        continue;
+      }
+    }
+    spaced.push_back(std::move(value));
+  }
+  return spaced;
 }
 
 void Doc::encode_state_as_update(Encoder& encoder, const StateVector& state) const {
