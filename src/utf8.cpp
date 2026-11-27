@@ -73,30 +73,26 @@ Mask equal_to(Bytes bytes, unsigned value) {
 }
 
 struct Classes {
-  Mask ascii;
   Mask cont;
-  Mask lead2;
-  Mask lead3;
   Mask lead4;
   Mask invalid;
 };
 
-// `C0` and `C1` are excluded from lead2 on purpose: they are overlong and no continuation is expected
-// after them, which is exactly what the structural check needs. `F5`..`FF` fail every predicate.
-Classes classify(Bytes bytes) {
+// `C0` and `C1` are overlong leads and `F5`..`FF` are above U+10FFFF: neither can open a sequence,
+// and neither asks for a continuation, so the structural rule would let them through.
+inline Classes classify(Bytes bytes) {
   Classes classes;
-  classes.ascii = xsimd::lt(bytes, Bytes{0x80});
   classes.cont = equal_to(bytes & Bytes{0xc0}, 0x80);
-  classes.lead2 = xsimd::ge(bytes, Bytes{0xc2}) & xsimd::le(bytes, Bytes{0xdf});
-  classes.lead3 = equal_to(bytes & Bytes{0xf0}, 0xe0);
-  classes.lead4 = xsimd::ge(bytes, Bytes{0xf0}) & xsimd::le(bytes, Bytes{0xf4});
-  classes.invalid = ~(classes.ascii | classes.cont | classes.lead2 | classes.lead3 | classes.lead4);
+  classes.lead4 = xsimd::ge(bytes, Bytes{0xf0});
+  classes.invalid =
+      (xsimd::ge(bytes, Bytes{0xc0}) & xsimd::lt(bytes, Bytes{0xc2})) | xsimd::ge(bytes, Bytes{0xf5});
   return classes;
 }
 
 // Validates lane_count bytes at `current` given the bytes before them. Returns false only when the
 // block is ill-formed, and then the caller re-runs the scalar walk, which defines the exact result.
-bool scan_block(Bytes bytes, const std::uint8_t* current, std::uint64_t& units, bool count) {
+// Inlined into the block loop: every `Bytes{constant}` would otherwise be broadcast again per call.
+inline bool scan_block(Bytes bytes, const std::uint8_t* current, std::uint64_t& units, bool count) {
   const Classes here = classify(bytes);
   const Bytes one = Bytes::load_unaligned(current - 1);
   const Bytes two = Bytes::load_unaligned(current - 2);
@@ -108,14 +104,14 @@ bool scan_block(Bytes bytes, const std::uint8_t* current, std::uint64_t& units, 
   const Mask opens_longest = equal_to(three & Bytes{0xf8}, 0xf0);
   const Mask expected = opens | opens_long | opens_longest;
   // The second byte decides overlongs (E0 80..9F), surrogates (ED A0..BF) and values above U+10FFFF
-  // (F4 90..BF).
+  // (F4 90..BF). Each equality already implies the lead class, so no mask is needed.
   const Bytes next = Bytes::load_unaligned(current + 1);
   const Mask bad_second =
-      (here.lead3 & equal_to(bytes, 0xe0) & xsimd::lt(next, Bytes{0xa0})) |
-      (here.lead3 & equal_to(bytes, 0xed) & xsimd::ge(next, Bytes{0xa0})) |
-      (here.lead4 & equal_to(bytes, 0xf0) & xsimd::lt(next, Bytes{0x90})) |
-      (here.lead4 & equal_to(bytes, 0xf4) & xsimd::ge(next, Bytes{0x90}));
-  if (xsimd::any(here.invalid | bad_second | (expected ^ here.cont))) {
+      (equal_to(bytes, 0xe0) & xsimd::lt(next, Bytes{0xa0})) |
+      (equal_to(bytes, 0xed) & xsimd::ge(next, Bytes{0xa0})) |
+      (equal_to(bytes, 0xf0) & xsimd::lt(next, Bytes{0x90})) |
+      (equal_to(bytes, 0xf4) & xsimd::ge(next, Bytes{0x90})) | here.invalid;
+  if (xsimd::any(bad_second | (expected ^ here.cont))) {
     return false;
   }
   if (count) {

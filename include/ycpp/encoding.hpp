@@ -68,6 +68,9 @@ public:
   // The same bytes without the copy: a key is interned into the document's pool anyway, so only
   // the validation has to happen here.
   std::expected<std::string_view, Error> read_var_string_view();
+  // The bytes without validation: only for a caller that already validated them (a stream update
+  // validates the whole buffer in one read, then replays the text counts in the second).
+  std::expected<std::string_view, Error> read_var_string_view_unchecked();
   std::expected<std::pmr::vector<byte>, Error> read_var_uint8_array();
   std::expected<byte, Error> read_uint8();
   std::expected<float, Error> read_float32();

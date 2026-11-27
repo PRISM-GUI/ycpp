@@ -52,7 +52,18 @@ void write_id(Encoder& encoder, ID id) {
   encoder.write_var_uint(id.clock);
 }
 
-std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) {
+// Counts recorded by a validating read and replayed by the delivering one: a stream update is read
+// twice, and without this the same megabyte of text would be scanned and copied both times.
+struct TextUnits {
+  explicit TextUnits(std::pmr::memory_resource* memory) : counts(memory) {}
+
+  std::pmr::vector<std::uint32_t> counts;
+  std::size_t next = 0;
+  bool record = false;
+};
+
+std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind,
+                                           TextUnits* units = nullptr) {
   switch (kind) {
     case 1: {
       const auto len = read_u32(decoder);
@@ -93,11 +104,31 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       return Content{ContentBinary{std::move(*bytes)}};
     }
     case 4: {
-      auto text = decoder.read_var_string_counted();
+      if (units == nullptr) {
+        auto text = decoder.read_var_string_counted();
+        if (!text) {
+          return std::unexpected(text.error());
+        }
+        return Content{ContentString{std::move(text->text), text->utf16_length}};
+      }
+      const auto text = decoder.read_var_string_view_unchecked();
       if (!text) {
         return std::unexpected(text.error());
       }
-      return Content{ContentString{std::move(text->text), text->utf16_length}};
+      if (units->record) {
+        const std::optional<std::uint32_t> counted = utf8::utf16_length(*text);
+        if (!counted.has_value()) {
+          return std::unexpected(Error::malformed);
+        }
+        units->counts.push_back(*counted);
+        // The struct is thrown away after validation; its length is all the clock accounting needs.
+        return Content{ContentString{std::pmr::string(decoder.memory()), *counted}};
+      }
+      if (units->next >= units->counts.size()) {
+        return std::unexpected(Error::malformed);
+      }
+      const std::uint32_t counted = units->counts[units->next++];
+      return Content{ContentString{std::pmr::string(*text, decoder.memory()), counted}};
     }
     case 5: {
       auto text = decoder.read_var_string();
@@ -184,7 +215,7 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
 }
 
 std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client, std::uint32_t clock,
-                                         KeyPool& keys) {
+                                         KeyPool& keys, TextUnits* units = nullptr) {
   const auto info = decoder.read_uint8();
   if (!info) {
     return std::unexpected(info.error());
@@ -248,7 +279,7 @@ std::expected<Struct, Error> read_struct(Decoder& decoder, std::uint64_t client,
     }
   }
 
-  auto content = read_content(decoder, kind);
+  auto content = read_content(decoder, kind, units);
   if (!content) {
     return std::unexpected(content.error());
   }
@@ -418,7 +449,8 @@ std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
                                             std::pmr::memory_resource* memory, KeyPool& keys,
                                             StructSink sink, void* context,
                                             std::span<const std::uint8_t> keep = {},
-                                            std::pmr::vector<std::uint64_t>* block_clients = nullptr) {
+                                            std::pmr::vector<std::uint64_t>* block_clients = nullptr,
+                                            TextUnits* units = nullptr) {
   Decoder decoder(data, memory);
   const auto client_count = decoder.read_var_uint();
   if (!client_count) {
@@ -448,7 +480,7 @@ std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
     // but never handed to the sink: readClientsStructRefs keys its refs by client.
     const bool apply_block = keep.empty() || (index < keep.size() && keep[index] != 0);
     for (std::uint64_t struct_index = 0; struct_index < *struct_count; ++struct_index) {
-      auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock), keys);
+      auto value = read_struct(decoder, *client, static_cast<std::uint32_t>(*clock), keys, units);
       if (!value) {
         return std::unexpected(value.error());
       }
@@ -528,12 +560,18 @@ std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
                                               void* context) {
   KeyPool keys(memory);
   std::pmr::vector<std::uint64_t> block_clients(memory);
-  auto checked = read_update(data, memory, keys, nullptr, nullptr, {}, &block_clients);
+  TextUnits units(memory);
+  units.record = true;
+  auto checked = read_update(data, memory, keys, nullptr, nullptr, {}, &block_clients, &units);
   if (!checked) {
     return std::unexpected(checked.error());
   }
-  // The second read interns the same key strings, so the pool is filled once.
-  return read_update(data, memory, keys, sink, context, last_blocks(block_clients, memory));
+  // The second read interns the same key strings, so the pool is filled once, and replays the text
+  // counts the first read took so no string is scanned twice.
+  units.record = false;
+  units.next = 0;
+  return read_update(data, memory, keys, sink, context, last_blocks(block_clients, memory),
+                     nullptr, &units);
 }
 
 namespace {
