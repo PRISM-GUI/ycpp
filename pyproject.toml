@@ -16,10 +16,9 @@ parity = ["pycrdt"]
 setup = ["-Dpython=enabled", "-Dsimd=sse4.2"]
 
 [tool.cibuildwheel]
-# CPython 3.10-3.15 plus the free-threaded 3.14t/3.15t builds (cibuildwheel 4.2+ builds 3.15 by default).
-build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+# CPython 3.11-3.15 (requires-python) plus the free-threaded 3.14t/3.15t builds (cibuildwheel 4.2+ builds 3.15 by default).
+build = "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
 build-frontend = "build"
-before-build = "pip install 'meson-python>=0.16.0'"
 # The tests that need node (the Yjs oracle in python/tests/fuzzing) skip themselves when node is not
 # on PATH, so the wheel tests need only pytest and hypothesis; pycrdt tests skip without it.
 test-command = "python -m pytest {project}/python/tests -q"
@@ -36,4 +35,5 @@ environment = { CXXFLAGS = "-O2 -msse4.2" }
 [tool.cibuildwheel.macos]
 archs = ["x86_64", "arm64"]
 # Same baseline for the Intel wheels. The arm64 job clears the flags in the workflow.
-environment = { CXXFLAGS = "-O2 -msse4.2" }
+# macOS 11.0: nanobind's aligned new/delete need 10.13+, and arm64 wheels start at 11.0 anyway.
+environment = { CXXFLAGS = "-O2 -msse4.2", MACOSX_DEPLOYMENT_TARGET = "11.0" }

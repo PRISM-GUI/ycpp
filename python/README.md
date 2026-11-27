@@ -28,7 +28,7 @@ pip install "ycpp[test]"    # adds pytest and hypothesis for the test suite
 pip install "ycpp[test,parity]"  # also adds pycrdt, for the cross-library tests
 ```
 
-Wheels cover CPython 3.10 to 3.15 and the free-threaded 3.14t/3.15t builds, on
+Wheels cover CPython 3.11 to 3.15 and the free-threaded 3.14t/3.15t builds, on
 Linux (`manylinux_2_28`, x86_64 and aarch64), macOS (x86_64 and arm64) and
 Windows (amd64). Only that one manylinux tag is produced on purpose: building
 against an older glibc means the wheel cannot reference a newer C++ runtime.
