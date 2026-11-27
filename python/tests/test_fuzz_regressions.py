@@ -122,3 +122,28 @@ def test_a_delta_sync_carries_every_run():
     docs[2].apply_update(docs[1].get_update(docs[2].get_state()))
 
     assert [str(text) for text in texts] == ["def", "defa", "defa"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="an update applied out of order leaves structs in the store that encode_state_as_update "
+    "does not emit, so a copy of the document loses them",
+)
+def test_a_document_re_emits_updates_it_received_out_of_order():
+    """Two updates, no threads: the document keeps k9, its own encoding drops it. See
+    .superpowers/finding3.md."""
+    doc = ycpp.Doc(client_id=902)
+    root = doc.get("root", type=ycpp.Map)
+    doc.get("text", type=ycpp.Text)
+    doc.apply_update(
+        bytes.fromhex(
+            "0103840700040104746578740161280104726f6f74036b3135017d8b08280104726f6f74026b39017da20c00"
+        )
+    )
+    doc.apply_update(bytes.fromhex("0101860700a8840702017dad02018407010201"))
+
+    copy = ycpp.Doc(client_id=999)
+    copy.apply_update(doc.get_update())
+
+    assert copy.get("root", type=ycpp.Map).to_py() == root.to_py()
+    assert copy.get_state() == doc.get_state()

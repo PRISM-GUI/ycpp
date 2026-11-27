@@ -44,8 +44,8 @@ def oracle():
 
 @pytest.mark.xfail(
     strict=True,
-    reason="after concurrent map+text writes and syncs a document no longer reproduces itself "
-    "from its own get_update() (3/3 attempts, with delta and with full syncs)",
+    reason="deterministic engine bug: a document that received updates out of order does not "
+    "re-emit them (replays single-threaded, see .superpowers/finding3.md)",
 )
 def test_shared_documents_from_many_threads(oracle):
     """The free-threading variant: several threads on the same documents, checked after joining."""
