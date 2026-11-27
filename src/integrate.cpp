@@ -35,12 +35,14 @@ struct Utf16Cut {
   bool inside = false;
 };
 
-// Where a UTF-16 index falls in a UTF-8 string. `inside` means the index sits between the two
-// halves of a surrogate pair, which ContentString.splice repairs with U+FFFD on both sides.
-Utf16Cut utf16_cut(std::string_view text, std::uint32_t units) {
-  std::size_t index = 0;
-  std::uint32_t seen = 0;
+// Walks code points from `index`, with `seen` units already counted. Only the window around a split
+// gets here: the bulk of the string is counted by utf8::utf16_length.
+Utf16Cut scalar_cut(std::string_view text, std::size_t index, std::uint32_t seen,
+                    std::uint32_t units) {
   while (index < text.size()) {
+    if (seen == units) {
+      return Utf16Cut{index, index, false};
+    }
     const utf8::Decoded decoded = utf8::next(text, index);
     if (decoded.width == 0) {
       break;
@@ -51,11 +53,43 @@ Utf16Cut utf16_cut(std::string_view text, std::uint32_t units) {
     }
     seen += width;
     index += decoded.width;
-    if (seen == units) {
-      return Utf16Cut{index, index, false};
-    }
   }
   return Utf16Cut{text.size(), text.size(), false};
+}
+
+// Where a UTF-16 index falls in a UTF-8 string. `inside` means the index sits between the two
+// halves of a surrogate pair, which ContentString.splice repairs with U+FFFD on both sides.
+Utf16Cut utf16_cut(std::string_view text, std::uint32_t units) {
+  // A zero cut is the start of the string, not a split inside the first code point.
+  if (units == 0) {
+    return Utf16Cut{0, 0, false};
+  }
+  // Counting whole ranges with the helper is a byte loop (vectorised with -Dsimd) instead of a
+  // call per code point; the window halves each step, so the whole walk stays linear in the bytes.
+  std::size_t low = 0;
+  std::size_t high = text.size();
+  std::uint32_t seen = 0;
+  while (high - low > 16) {
+    std::size_t mid = low + (high - low) / 2;
+    while (mid > low && (static_cast<unsigned char>(text[mid]) & 0xC0) == 0x80) {
+      --mid;
+    }
+    if (mid == low) {
+      break;
+    }
+    const std::optional<std::uint32_t> count = utf8::utf16_length(text.substr(low, mid - low));
+    if (!count.has_value()) {
+      // Ill-formed bytes: the decoder never stores them, so walk them the way the byte count does.
+      return scalar_cut(text, 0, 0, units);
+    }
+    if (seen + *count <= units) {
+      seen += *count;
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return scalar_cut(text, low, seen, units);
 }
 
 template <class T>

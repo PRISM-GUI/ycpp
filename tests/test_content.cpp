@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "ycpp/content.hpp"
+#include "ycpp/utf8.hpp"
 
 using namespace ycpp;
 
@@ -149,4 +150,53 @@ TEST_CASE("content any reserves room for a merge") {
   CHECK_EQ(values.size(), 3u);
   CHECK_EQ(integer_at(values, 0), 1);
   CHECK_EQ(integer_at(values, 2), 3);
+}
+
+namespace {
+
+std::string string_content_text(const Content& content) {
+  return std::string(std::get<ContentString>(content).text);
+}
+
+}
+
+// Yjs counts text in UTF-16 units and repairs a split that lands between the halves of a surrogate
+// pair with U+FFFD on both sides (ContentString.splice). The cut must never land inside a UTF-8
+// sequence, and must agree with utf16_length for every unit index.
+TEST_CASE("string splits land on code unit boundaries") {
+  const std::string mixed = "a\xC3\xA9\xF0\x9F\x98\x80" "b";  // a, e-acute, emoji, b: 8 bytes, 5 units
+  const Content content = Content{ContentString{std::pmr::string(mixed), 5}};
+  const auto head = [&](std::uint32_t units) {
+    return string_content_text(content_prefix(content, units, std::pmr::new_delete_resource()));
+  };
+  const auto tail = [&](std::uint32_t units) {
+    return string_content_text(content_suffix(content, units, std::pmr::new_delete_resource()));
+  };
+
+  CHECK_EQ(head(0), "");
+  CHECK_EQ(head(1), "a");
+  CHECK_EQ(head(2), "a\xC3\xA9");
+  CHECK_EQ(head(3), "a\xC3\xA9\xEF\xBF\xBD");  // inside the surrogate pair
+  CHECK_EQ(head(4), "a\xC3\xA9\xF0\x9F\x98\x80");
+  CHECK_EQ(head(5), mixed);
+
+  CHECK_EQ(tail(0), mixed);
+  CHECK_EQ(tail(1), "\xC3\xA9\xF0\x9F\x98\x80" "b");
+  CHECK_EQ(tail(2), "\xF0\x9F\x98\x80" "b");
+  CHECK_EQ(tail(3), "\xEF\xBF\xBD" "b");  // inside the surrogate pair
+  CHECK_EQ(tail(4), "b");
+  CHECK_EQ(tail(5), "");
+}
+
+TEST_CASE("string splits count the same units as the utf8 helper") {
+  const std::string mixed =
+      "ascii \xC3\xA9\xC3\xA8 \xE4\xB8\xAD\xE6\x96\x87 \xF0\x9F\x98\x80\xF0\x9F\x91\x8D tail";
+  const std::uint32_t units = utf8::utf16_length(mixed).value_or(0);
+  REQUIRE(units > 0);
+  const Content content = Content{ContentString{std::pmr::string(mixed), units}};
+  for (std::uint32_t cut = 0; cut <= units; ++cut) {
+    const std::string head = string_content_text(content_prefix(content, cut, std::pmr::new_delete_resource()));
+    CHECK_EQ(utf8::utf16_length(head).value_or(999), cut);
+    CHECK(utf8::is_valid(head));
+  }
 }
