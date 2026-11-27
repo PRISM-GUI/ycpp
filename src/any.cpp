@@ -73,9 +73,19 @@ std::pmr::vector<std::size_t> js_key_indices(const AnyMap& map) {
       order.push_back(index);
     }
   }
-  std::sort(order.begin(), order.end(), [&map](std::size_t left, std::size_t right) {
-    return index_key_before(map.entries[left].first, map.entries[right].first);
-  });
+  // simplify: an object rarely has more than a handful of index keys, so the insertion sort keeps
+  // the sort machinery out of the image; upgrade path is std::sort if a map with thousands of
+  // numeric keys ever shows up.
+  for (std::size_t index = 1; index < order.size(); ++index) {
+    const std::size_t value = order[index];
+    std::size_t write = index;
+    while (write != 0 && index_key_before(map.entries[value].first,
+                                          map.entries[order[write - 1]].first)) {
+      order[write] = order[write - 1];
+      --write;
+    }
+    order[write] = value;
+  }
   for (std::size_t index = 0; index < map.entries.size(); ++index) {
     if (!array_index_key(map.entries[index].first)) {
       order.push_back(index);

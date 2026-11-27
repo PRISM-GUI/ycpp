@@ -314,6 +314,63 @@ TEST_CASE("a struct that arrives before its origin is kept and re-sent") {
   CHECK(hex_of(doc.encode_state_as_update()) == "01010400040104726f6f740961626364656667686900");
 }
 
+TEST_CASE("a fresh document rebuilds the map keys its own state carries") {
+  // A 494-byte state a fuzz session produced; yjs rebuilds all fifteen keys from it, and a document
+  // that parks a value behind an earlier clock of the same client used to lose k0 and k18.
+  Doc doc(7, false);
+  (void)doc.text("text");
+  MapRef root = doc.map("root");
+  REQUIRE(doc.apply_update(hex_bytes(
+      "0301ba1700210104726f6f74036b31380110b91700210104726f6f74036b313001280104726f6f74026b3901"
+      "7d9a06210104726f6f74026b3701280104726f6f74026b33017d9c03210104726f6f74036b31350184b81701"
+      "03efbfbd84b9170503efbfbd280104726f6f74036b3133017d9908280104726f6f74026b34017da304c4b817"
+      "06b81707026162a1b9170201a8b91704017d8a0fc4b91705b91706026162c4b8170bb9170502616221010472"
+      "6f6f74026b3001a8ba1700017db00d1bb817000401047465787404f09f988044b817000161c4b81702b81700"
+      "0562f09f9880c4b81702b817030161c4b81706b817030162210104726f6f74026b3301280104726f6f74026b"
+      "31017dad0484b81701026162a1b9170001210104726f6f74026b3401c4b81705b81700026162280104726f6f"
+      "74036b3137017d9503c4b81705b8170e026162210104726f6f74026b3801210104726f6f74036b3131012101"
+      "04726f6f74026b3701a1b8170d01a8b8170c017d990f280104726f6f74036b3136017d9406210104726f6f74"
+      "036b313301210104726f6f74026b3501a1b8171401a8b8171b017da703a8b8171a017dac02a8b81713017da7"
+      "0e280104726f6f74036b3139017d8d06a8b91711017da80703ba17010001b917050001020104010b011101b8"
+      "170408010c0213041903"
+      )).has_value());
+  CHECK_EQ(root.size(), 15u);
+  for (const char* key : {"k0", "k1", "k3", "k4", "k5", "k8", "k9", "k10", "k11", "k13", "k15",
+                          "k16", "k17", "k18", "k19"}) {
+    CHECK_MESSAGE(root.contains(key), key);
+  }
+}
+
+TEST_CASE("a document that received updates out of order re-emits them") {
+  // .superpowers/finding3.md: two updates delivered out of order used to leave structs that the
+  // state vector counted but the encoded state dropped.
+  Doc doc(902);
+  const auto root = doc.map("root");
+  (void)doc.text("text");
+  REQUIRE(doc.apply_update(hex_bytes("0103840700040104746578740161280104726f6f74036b3135017d8b0828"
+                                     "0104726f6f74026b39017da20c00"))
+              .has_value());
+  REQUIRE(doc.apply_update(hex_bytes("0101860700a8840702017dad02018407010201")).has_value());
+  const auto state = doc.encode_state_as_update();
+  Doc fresh(999);
+  const auto fresh_root = fresh.map("root");
+  (void)fresh.text("text");
+  REQUIRE(fresh.apply_update(std::span<const byte>(state)).has_value());
+  CHECK_EQ(fresh_root.to_json(), root.to_json());
+  CHECK_EQ(hex_of(fresh.encode_state_as_update()), hex_of(state));
+}
+
+TEST_CASE("a struct parked behind another client is retried when that client arrives") {
+  // The struct of client 2002 comes first and reaches back into client 2001, which the update only
+  // carries afterwards. Yjs parks it waiting for 2001 and re-applies it once 2001 lands.
+  Doc doc(1, false);
+  (void)doc.text("t");
+  REQUIRE(doc.apply_update(hex_bytes("0201d20f00c4d10f00d10f01046768696a02d10f0004010174016b84d10f0002626300")).has_value());
+  CHECK(doc.text("t").to_string() == "kghijbc");
+  CHECK(hex_of(doc.encode_state_as_update()) ==
+        "0201d20f00c4d10f00d10f01046768696a02d10f0004010174016b84d10f0002626300");
+}
+
 TEST_CASE("a skip on the wire marks nothing and is not kept") {
   // yjs reads updates with filterSkips, so a Skip only says which clocks nobody has: it never lands in
   // the store and never comes back out. A document that kept one would re-send clocks yjs drops.

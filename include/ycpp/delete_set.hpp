@@ -35,6 +35,7 @@ public:
   // Ranges are kept sorted and merged per client, which is what writeDeleteSet sends.
   void add(std::uint64_t client, std::uint32_t clock, std::uint32_t len);
   bool contains(ID id) const;
+  bool empty() const { return clients_.empty(); }
   void merge(const DeleteSet& other);
   // Keeps the buffers: a transaction state is reused for the next write.
   void clear();

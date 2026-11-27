@@ -205,13 +205,6 @@ private:
   // What take_struct did with one incoming struct.
   enum class Take { integrated, known, pending };
 
-  // A delete range that arrived before the structs it covers.
-  struct PendingDelete {
-    std::uint64_t client = 0;
-    std::uint32_t clock = 0;
-    std::uint32_t len = 0;
-  };
-
   // One key a transaction touched. Yjs keeps the same set per type in transaction.changed.
   struct KeyChange {
     std::optional<ID> parent;
@@ -342,10 +335,6 @@ private:
   // state, and a retry that cannot land must not walk the list again.
   void refresh_missing();
   bool apply_pending_deletes();
-  // Yjs stores its pending delete set encoded and re-encodes it, which sorts each client's ranges and
-  // merges the ones that touch. Splitting the text per range instead cuts string items between the
-  // halves of a surrogate pair.
-  void merge_pending_deletes();
   void notify(std::span<const byte> update);
   void remove_observer(std::uint64_t id);
 
@@ -412,15 +401,18 @@ private:
   // probe, not a scan over every type in the document.
   IndexTable container_table_;
   std::pmr::vector<Struct> pending_structs_;
-  // The clock each pending client waits for. simplify: a pending struct keeps its decoded content
-  // alive for as long as it waits, so a hostile update costs 10-30 times its own size in memory; the
-  // cost is linear. Upgrade path: re-encode the pending structs into one update buffer as Yjs does.
-  std::pmr::vector<std::pair<std::uint64_t, std::uint32_t>> pending_missing_;
+  // What `integrated_` was when the pending structs were last looked at. Yjs retries its pending
+  // update once a clock it waits for has arrived; a struct landing anywhere is the cheap proof that
+  // something moved, and unlike a map of missing clocks it costs nothing to keep.
+  std::uint64_t pending_checked_ = 0;
+  std::uint64_t integrated_ = 0;
   // A full state's delete set is a function of the store, and a sync stream asks for one encoding
   // per update: derive it once and rebuild only when a range of clocks changes its deletedness.
   mutable DeleteSet deletes_cache_;
   mutable bool deletes_valid_ = false;
-  std::pmr::vector<PendingDelete> pending_deletes_;
+  // Yjs keeps its pending delete set encoded, so it sorts each client's ranges and merges the ones
+  // that touch before they reach the text; a DeleteSet does the same while it is built.
+  DeleteSet pending_deletes_;
   // Open transactions, oldest first. A transaction opened from an observer callback is queued and
   // cleaned up once the dispatch that opened it has finished, as Yjs's transaction cleanup queue.
   // Open transactions, oldest first, plus the states of finished ones: a document that writes a

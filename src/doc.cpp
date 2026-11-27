@@ -94,7 +94,8 @@ Doc::Doc(Doc&& other) noexcept
       keys_(std::move(other.keys_)),
       container_table_(std::move(other.container_table_)),
       pending_structs_(std::move(other.pending_structs_)),
-      pending_missing_(std::move(other.pending_missing_)),
+      pending_checked_(other.pending_checked_),
+      integrated_(other.integrated_),
       deletes_cache_(std::move(other.deletes_cache_)),
       deletes_valid_(other.deletes_valid_),
       pending_deletes_(std::move(other.pending_deletes_)),
@@ -127,7 +128,8 @@ Doc& Doc::operator=(Doc&& other) noexcept {
     keys_ = std::move(other.keys_);
     container_table_ = std::move(other.container_table_);
     pending_structs_ = std::move(other.pending_structs_);
-    pending_missing_ = std::move(other.pending_missing_);
+    pending_checked_ = other.pending_checked_;
+    integrated_ = other.integrated_;
     deletes_cache_ = std::move(other.deletes_cache_);
     deletes_valid_ = other.deletes_valid_;
     pending_deletes_ = std::move(other.pending_deletes_);
@@ -174,7 +176,8 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       keys_(memory),
       container_table_(memory),
       pending_structs_(memory),
-      pending_missing_(memory),
+      pending_checked_(0),
+      integrated_(0),
       deletes_cache_(memory),
       pending_deletes_(memory),
       transactions_(memory),
@@ -274,6 +277,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
         switch (state->doc->take_struct(value)) {
           case Take::integrated:
             state->changed = true;
+            ++state->doc->integrated_;
             break;
           case Take::known:
             break;
@@ -299,7 +303,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
     for (const DeleteRange& range : deletes->ranges(client)) {
       const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       if (range.clock >= state) {
-        pending_deletes_.push_back(PendingDelete{client, range.clock, range.len});
+        pending_deletes_.add(client, range.clock, range.len);
         continue;
       }
       const auto known_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(end, state));
@@ -307,8 +311,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
         changed = true;
       }
       if (end > state) {
-        pending_deletes_.push_back(PendingDelete{client, known_end,
-                                                 static_cast<std::uint32_t>(end - known_end)});
+        pending_deletes_.add(client, known_end, static_cast<std::uint32_t>(end - known_end));
       }
     }
   }
@@ -320,7 +323,6 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
     // arrives with nothing new to wait for leaves the pending list, and its order, alone.
     pending_structs_ =
         merge_pending_runs(std::move(pending_structs_), std::move(streamed.incoming), memory_);
-    refresh_missing();
   }
   if (apply_pending()) {
     changed = true;
@@ -404,27 +406,12 @@ bool Doc::apply_pending() {
   // Yjs retries its pending update only once a clock it waits for has arrived. Retrying an update
   // that still cannot land walks the whole pending list for nothing, and a chain of cross-client
   // structs turns that into a quadratic number of steps for one apply.
-  const bool arrived = std::any_of(
-      pending_missing_.begin(), pending_missing_.end(),
-      [this](const std::pair<std::uint64_t, std::uint32_t>& entry) {
-        return entry.second < store_.state_of(entry.first);
-      });
-  const bool integrated = arrived && resolve_pending_structs();
-  return apply_pending_deletes() || integrated;
+  const bool arrived = pending_checked_ != integrated_;
+  const bool resolved = arrived && resolve_pending_structs();
+  return apply_pending_deletes() || resolved;
 }
 
-void Doc::refresh_missing() {
-  pending_missing_.clear();
-  for (std::size_t index = 0; index < pending_structs_.size();) {
-    const ID at = struct_id(pending_structs_[index]);
-    // Yjs records the clock before the first struct that could not land: the one the store has to
-    // reach before a retry can do anything.
-    pending_missing_.emplace_back(at.client, at.clock == 0 ? 0 : at.clock - 1);
-    while (index < pending_structs_.size() && struct_id(pending_structs_[index]).client == at.client) {
-      ++index;
-    }
-  }
-}
+void Doc::refresh_missing() { pending_checked_ = integrated_; }
 
 std::optional<std::size_t> Doc::blocking_struct(ID missing) const {
   // The pending structs are sorted by client and clock and never overlap, so the struct holding a
@@ -466,6 +453,7 @@ bool Doc::resolve_pending_structs() {
       const Take take = take_struct(pending_structs_[index]);
       if (take != Take::pending) {
         if (take == Take::integrated) {
+          ++integrated_;
           integrated = true;
         }
         marks[index] = Mark::done;
@@ -473,7 +461,13 @@ bool Doc::resolve_pending_structs() {
         continue;
       }
       const auto* item = std::get_if<Item>(&pending_structs_[index]);
-      const std::optional<ID> missing = item != nullptr ? missing_id(*item) : std::nullopt;
+      std::optional<ID> missing = item != nullptr ? missing_id(*item) : std::nullopt;
+      if (!missing.has_value()) {
+        // The struct waits for an earlier clock of its own client, not for an origin: a block is
+        // contiguous on the wire, so the clock the store expects next is the one to pull in first.
+        const ID id = struct_id(pending_structs_[index]);
+        missing = ID{id.client, store_.state_of(id.client)};
+      }
       const std::optional<std::size_t> holder =
           missing.has_value() ? blocking_struct(*missing) : std::nullopt;
       if (holder.has_value() && marks[*holder] == Mark::fresh) {
@@ -503,86 +497,30 @@ bool Doc::resolve_pending_structs() {
   return integrated;
 }
 
-void Doc::merge_pending_deletes() {
-  if (pending_deletes_.size() < 2) {
-    return;
+bool Doc::apply_pending_deletes() {
+  if (pending_deletes_.empty()) {
+    return false;
   }
-  // Yjs re-encodes its pending delete set, which sorts each client's ranges and merges the ones that
-  // touch, and keeps the clients in the order they were first added. Two ranges that arrive apart
-  // would otherwise be deleted separately, splitting a string item between the halves of a surrogate
-  // pair where the merged range splits in front of it.
-  struct Entry {
-    PendingDelete range;
-    std::size_t client_first;
-  };
-  std::pmr::vector<Entry> entries(memory_);
-  entries.reserve(pending_deletes_.size());
-  for (std::size_t index = 0; index < pending_deletes_.size(); ++index) {
-    entries.push_back(Entry{pending_deletes_[index], index});
-  }
-  const auto by_client = [](const Entry& left, const Entry& right) {
-    return left.range.client != right.range.client
-               ? left.range.client < right.range.client
-               : left.client_first < right.client_first;
-  };
-  std::sort(entries.begin(), entries.end(), by_client);
-  for (std::size_t start = 0; start < entries.size();) {
-    std::size_t end = start;
-    while (end < entries.size() && entries[end].range.client == entries[start].range.client) {
-      ++end;
-    }
-    // The entries of a client are ordered by their position in the list, so the first one is the
-    // client's first appearance.
-    const std::size_t client_first = entries[start].client_first;
-    for (std::size_t index = start; index < end; ++index) {
-      entries[index].client_first = client_first;
-    }
-    start = end;
-  }
-  std::sort(entries.begin(), entries.end(), [](const Entry& left, const Entry& right) {
-    return left.client_first != right.client_first ? left.client_first < right.client_first
-                                                   : left.range.clock < right.range.clock;
-  });
-
-  std::pmr::vector<PendingDelete> merged(memory_);
-  merged.reserve(entries.size());
-  for (const Entry& entry : entries) {
-    if (!merged.empty() && merged.back().client == entry.range.client) {
-      PendingDelete& last = merged.back();
-      const std::uint64_t last_end = std::uint64_t{last.clock} + last.len;
-      const std::uint64_t end = std::uint64_t{entry.range.clock} + entry.range.len;
-      if (last_end >= entry.range.clock) {
-        last.len = static_cast<std::uint32_t>(std::max(last_end, end) - last.clock);
+  bool progress = false;
+  DeleteSet remaining(memory_);
+  for (const std::uint64_t client : pending_deletes_.client_order()) {
+    const std::uint32_t state = store_.state_of(client);
+    for (const DeleteRange& range : pending_deletes_.ranges(client)) {
+      const std::uint64_t end = std::uint64_t{range.clock} + range.len;
+      if (range.clock >= state) {
+        remaining.add(client, range.clock, range.len);
         continue;
       }
-    }
-    merged.push_back(entry.range);
-  }
-  pending_deletes_ = std::move(merged);
-}
-
-bool Doc::apply_pending_deletes() {
-  merge_pending_deletes();
-  bool progress = false;
-  std::size_t write = 0;
-  for (std::size_t read = 0; read < pending_deletes_.size(); ++read) {
-    const PendingDelete entry = pending_deletes_[read];
-    const std::uint32_t state = store_.state_of(entry.client);
-    if (entry.clock >= state) {
-      pending_deletes_[write++] = entry;
-      continue;
-    }
-    const std::uint64_t end = std::uint64_t{entry.clock} + entry.len;
-    const auto known_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(end, state));
-    if (delete_range(ID{entry.client, entry.clock}, known_end - entry.clock)) {
-      progress = true;
-    }
-    if (end > state) {
-      pending_deletes_[write++] =
-          PendingDelete{entry.client, known_end, static_cast<std::uint32_t>(end - known_end)};
+      const auto known_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(end, state));
+      if (delete_range(ID{client, range.clock}, known_end - range.clock)) {
+        progress = true;
+      }
+      if (end > state) {
+        remaining.add(client, known_end, static_cast<std::uint32_t>(end - known_end));
+      }
     }
   }
-  pending_deletes_.resize(write);
+  pending_deletes_ = std::move(remaining);
   return progress;
 }
 
@@ -680,17 +618,29 @@ Struct struct_tail(Struct value, std::uint32_t diff, std::pmr::memory_resource* 
 std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
                                             std::pmr::vector<Struct> newer,
                                             std::pmr::memory_resource* memory) {
-  const auto by_clock = [](const Struct& lhs, const Struct& rhs) {
-    if (struct_client(lhs) != struct_client(rhs)) {
-      return struct_client(lhs) < struct_client(rhs);
-    }
-    return struct_clock(lhs) < struct_clock(rhs);
-  };
   const auto end_of = [](const Struct& value) {
     return std::uint64_t{struct_clock(value)} + struct_length(value);
   };
-  std::stable_sort(older.begin(), older.end(), by_clock);
-  std::stable_sort(newer.begin(), newer.end(), by_clock);
+  // The index tie-break keeps the two lists in the order they arrived, which is what the stable
+  // sorts above bought; sorting indices keeps the comparison out of the struct variant.
+  const auto by_clock = [memory](std::pmr::vector<Struct> values) {
+    std::pmr::vector<std::pair<std::uint64_t, std::size_t>> order(memory);
+    order.reserve(values.size());
+    for (std::size_t index = 0; index < values.size(); ++index) {
+      const std::uint64_t key = std::uint64_t{struct_client(values[index])} << 32 |
+                                struct_clock(values[index]);
+      order.emplace_back(key, index);
+    }
+    std::sort(order.begin(), order.end());
+    std::pmr::vector<Struct> sorted(memory);
+    sorted.reserve(order.size());
+    for (const auto& entry : order) {
+      sorted.push_back(std::move(values[entry.second]));
+    }
+    return sorted;
+  };
+  older = by_clock(std::move(older));
+  newer = by_clock(std::move(newer));
   std::pmr::vector<Struct> merged(memory);
   merged.reserve(older.size() + newer.size());
   const auto merge_client = [&](std::size_t old_begin, std::size_t old_end, std::size_t new_begin,
@@ -753,14 +703,9 @@ std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
 
 std::pmr::vector<Struct> Doc::merged_pending() const {
   std::pmr::vector<Struct> pending(pending_structs_.begin(), pending_structs_.end(), memory_);
-  // Stable so that two copies of one struct id keep the order they arrived in and the first one is
-  // the one kept below, as yjs keeps the first copy it decodes.
-  std::stable_sort(pending.begin(), pending.end(), [](const Struct& lhs, const Struct& rhs) {
-    if (struct_client(lhs) != struct_client(rhs)) {
-      return struct_client(lhs) < struct_client(rhs);
-    }
-    return struct_clock(lhs) < struct_clock(rhs);
-  });
+  // `merge_pending_runs` keeps the list sorted by client then clock, and keeps the copy that
+  // arrived first in front of a later one, so the first copy is the one kept below, as yjs keeps
+  // the first copy it decodes.
   std::size_t write = 0;
   for (std::size_t read = 0; read < pending.size(); ++read) {
     Struct value = std::move(pending[read]);
@@ -832,9 +777,7 @@ void Doc::encode_state_as_update(Encoder& encoder, const StateVector& state) con
   }
   DeleteSet merged(memory_);
   merged.merge(deletes());
-  for (const PendingDelete& entry : pending_deletes_) {
-    merged.add(entry.client, entry.clock, entry.len);
-  }
+  merged.merge(pending_deletes_);
   write_state_as_update(encoder, store_, merged, state, canonical_pending());
 }
 

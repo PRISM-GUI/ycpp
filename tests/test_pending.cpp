@@ -114,8 +114,7 @@ std::vector<Session> load_sessions(std::size_t expected = 6) {
 
 }  // namespace
 
-// may_fail: one pending-struct case still encodes a different state than Yjs (see the last case).
-TEST_CASE("shuffled updates with duplicates reproduce yjs state bytes" * doctest::may_fail()) {
+TEST_CASE("shuffled updates with duplicates reproduce yjs state bytes") {
   const std::vector<Session> sessions = load_sessions();
   std::size_t deliveries = 0;
   for (const Session& session : sessions) {
@@ -136,7 +135,7 @@ TEST_CASE("shuffled updates with duplicates reproduce yjs state bytes" * doctest
   MESSAGE(deliveries << " deliveries over " << sessions.size() << " sessions");
 }
 
-TEST_CASE("applying the same update twice changes nothing" * doctest::may_fail()) {
+TEST_CASE("applying the same update twice changes nothing") {
   const std::vector<Session> sessions = load_sessions();
   for (const Session& session : sessions) {
     CAPTURE(session.seed);
@@ -159,7 +158,7 @@ TEST_CASE("applying the same update twice changes nothing" * doctest::may_fail()
 // Smallest failing case from tests/differential/gen_pending_sessions.mjs (session seed 5, peer 2):
 // a state update from client 702, then a one-struct update of the same client. Yjs encodes
 // ...88be0500... where ycpp writes ...a8be0500..., a difference of 32 in that varint.
-TEST_CASE("a pending struct from a third client keeps yjs's bytes" * doctest::may_fail()) {
+TEST_CASE("a pending struct from a third client keeps yjs's bytes") {
   const std::string big =
       "010cbe0500280104726f6f74026b31017d3e06010474657874066974616c6963047472756584be0501015a"
       "86be0502066974616c6963046e756c6ca8be0500017d0146be050104626f6c640474727565c4be0505be0501"
@@ -184,7 +183,7 @@ TEST_CASE("a pending delete for the local client behaves like yjs") {
   Doc doc(1, false);
   REQUIRE(doc.apply_update(decode_hex("000101010008")).has_value());
   MapRef root = doc.map("root");
-  root.set("probe", Any{1});
+  REQUIRE(root.set("probe", Any{1}).has_value());
   CHECK_EQ(doc.to_json("root"), R"({"probe":1})");
 
   Doc copy(2, false);

@@ -439,6 +439,22 @@ TEST_CASE("a delta with one bad operation writes nothing") {
   CHECK_EQ(text.to_string(), "abc");
 }
 
+TEST_CASE("a delta sync carries every run") {
+  // Yjs leaves doc 2 at "defa"; a delta computed from a peer's state vector used to arrive empty.
+  Doc first(2000, false);
+  Doc second(2001, false);
+  Doc third(2002, false);
+  REQUIRE(first.text("t").insert(3, "def").has_value());
+  const std::vector<byte> to_second = first.encode_state_as_update(second.state_vector());
+  CHECK_EQ(hex_of(to_second), "0101d00f00040101740364656600");
+  REQUIRE(second.apply_update(to_second).has_value());
+  REQUIRE(second.text("t").insert(11, "a").has_value());
+  const std::vector<byte> to_third = second.encode_state_as_update(third.state_vector());
+  CHECK_EQ(hex_of(to_third), "0201d10f0084d00f02016101d00f00040101740364656600");
+  REQUIRE(third.apply_update(to_third).has_value());
+  CHECK_EQ(third.text("t").to_string(), "defa");
+}
+
 TEST_CASE("a document destroyed by its own map observer stops the dispatch") {
   struct Killer {
     std::unique_ptr<Doc>* slot = nullptr;

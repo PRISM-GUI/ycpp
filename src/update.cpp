@@ -343,8 +343,11 @@ struct ContentWriter {
 };
 
 // Item.write, GC.write and Skip.write from a `clock` that may sit inside the struct: the origin and
-// the content both start at the offset.
-void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 0) {
+// the content both start at the offset. `decoded` writes the struct the way it comes back off the
+// wire, which drops the parent key of a struct that has an origin: yjs re-encodes a state through
+// its update merger whenever pending structs exist, and a re-decoded struct carries no parent.
+void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 0,
+                  bool decoded = false) {
   if (const auto* gc = std::get_if<Gc>(&value)) {
     encoder.write_uint8(gc_ref);
     encoder.write_var_uint(gc->len - offset);
@@ -368,7 +371,8 @@ void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 
   if (item.right_origin) {
     info |= right_origin_bit;
   }
-  if (item.parent_sub) {
+  const bool parent_key = item.parent_sub && !(decoded && (origin || item.right_origin));
+  if (parent_key) {
     info |= parent_sub_bit;
   }
   encoder.write_uint8(info);
@@ -386,7 +390,7 @@ void write_struct(Encoder& encoder, const Struct& value, std::uint32_t offset = 
       encoder.write_var_uint(0);
       write_id(encoder, parent->id);
     }
-    if (item.parent_sub) {
+    if (parent_key) {
       encoder.write_var_string(*item.parent_sub);
     }
   }
@@ -622,30 +626,32 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
       writing.push_back(block);
     }
   }
-  std::sort(writing.begin(), writing.end(),
-            [](const OutBlock& lhs, const OutBlock& rhs) { return lhs.client > rhs.client; });
-
+  // With pending structs yjs merges the state through its update merger, which re-decodes every
+  // struct it writes, so the store is written as the wire would read it back.
+  const bool decoded = !pending.empty();
   encoder.write_var_uint(writing.size());
-  for (const OutBlock& block : writing) {
+  // Yjs writes the clients from the highest down; `blocks` is already ascending, so the reversed
+  // list needs no second sort of its own.
+  for (auto block = writing.rbegin(); block != writing.rend(); ++block) {
     const std::size_t stored =
-        block.entry != nullptr && block.start < block.entry->structs.size()
-            ? block.entry->structs.size() - block.start
+        block->entry != nullptr && block->start < block->entry->structs.size()
+            ? block->entry->structs.size() - block->start
             : 0;
-    encoder.write_var_uint(block.pending.size() + stored + (block.has_filler ? 1 : 0));
-    encoder.write_var_uint(block.client);
+    encoder.write_var_uint(block->pending.size() + stored + (block->has_filler ? 1 : 0));
+    encoder.write_var_uint(block->client);
     const bool from_store = stored != 0;
-    const Struct& first = from_store ? block.entry->structs[block.start] : block.pending.front();
-    const std::uint32_t clock = std::max(state.get(block.client), struct_clock(first));
+    const Struct& first = from_store ? block->entry->structs[block->start] : block->pending.front();
+    const std::uint32_t clock = std::max(state.get(block->client), struct_clock(first));
     encoder.write_var_uint(clock);
-    write_struct(encoder, first, clock - struct_clock(first));
-    for (std::size_t index = block.start + 1; from_store && index < block.start + stored; ++index) {
-      write_struct(encoder, block.entry->structs[index]);
+    write_struct(encoder, first, clock - struct_clock(first), decoded);
+    for (std::size_t index = block->start + 1; from_store && index < block->start + stored; ++index) {
+      write_struct(encoder, block->entry->structs[index], 0, decoded);
     }
-    if (block.has_filler) {
-      write_struct(encoder, block.filler);
+    if (block->has_filler) {
+      write_struct(encoder, block->filler);
     }
-    for (std::size_t index = from_store ? 0 : 1; index < block.pending.size(); ++index) {
-      write_struct(encoder, block.pending[index], index == 0 ? block.pending_offset : 0);
+    for (std::size_t index = from_store ? 0 : 1; index < block->pending.size(); ++index) {
+      write_struct(encoder, block->pending[index], index == 0 ? block->pending_offset : 0, decoded);
     }
   }
   deletes.encode(encoder);
