@@ -42,11 +42,6 @@ def oracle():
         yield running
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deterministic engine bug: a document that received updates out of order does not "
-    "re-emit them (replays single-threaded, see .superpowers/finding3.md)",
-)
 def test_shared_documents_from_many_threads(oracle):
     """The free-threading variant: several threads on the same documents, checked after joining."""
     session = Session(3, gc=True, oracle=oracle)

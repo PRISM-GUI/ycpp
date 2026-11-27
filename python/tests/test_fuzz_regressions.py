@@ -1,8 +1,7 @@
 """Regressions shrunk by the Hypothesis state machine in python/tests/fuzzing.
 
 The oracle performs the same operations in Yjs, so these values are what Yjs 13.6.33 produces.
-The attribute-inheritance and JavaScript key-order cases are fixed and asserted directly now; the
-remaining xfail is the Yrs-update decode gap at the bottom.
+Every case here regressed once and is asserted directly now.
 """
 
 from __future__ import annotations
@@ -85,10 +84,6 @@ def test_object_keys_are_written_in_javascript_order():
     assert doc.get_update().hex() == "0101a43f00280104726f6f74016101760201307e007e00"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="applying a Yrs update that carries a format struct drops the following text run",
-)
 def test_updates_written_by_yrs_reproduce_their_text():
     """A 32-byte update written by pycrdt/Yrs; Yjs and pycrdt both read "kghijbc".
 
@@ -104,10 +99,6 @@ def test_updates_written_by_yrs_reproduce_their_text():
     assert str(doc.get("t", type=ycpp.Text)) == "kghijbc"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a state-vector delta sync drops the run inserted after a remote-applied one",
-)
 def test_a_delta_sync_carries_every_run():
     """Yjs and pycrdt end with "defa" everywhere; ycpp leaves "def" on the third document.
 
@@ -124,11 +115,6 @@ def test_a_delta_sync_carries_every_run():
     assert [str(text) for text in texts] == ["def", "defa", "defa"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an update applied out of order leaves structs in the store that encode_state_as_update "
-    "does not emit, so a copy of the document loses them",
-)
 def test_a_document_re_emits_updates_it_received_out_of_order():
     """Two updates, no threads: the document keeps k9, its own encoding drops it. See
     .superpowers/finding3.md."""
