@@ -1,7 +1,9 @@
 # C++ API requests from the Python bindings
 
 The bindings currently work around these limitations on the Python side. Each
-item would remove a workaround; the last two are correctness issues.
+open item would remove a workaround; the last two are correctness issues.
+
+## Open
 
 1. **Public transactions with an origin.** There is no way to begin/commit a
    transaction or attach an origin. Today every `set`/`erase`/`apply_update` is
@@ -30,32 +32,71 @@ item would remove a workaround; the last two are correctness issues.
    when the key already holds a map) would make the intent explicit and remove
    the "probe by side effect" pattern.
 
-5. **Deterministic client ordering in encoded state.** Encoded state vectors and
-   delete sets order their client entries by hash, while Yrs orders them
-   ascending. Contents are identical and both sides decode each other's bytes,
-   but `get_state()`/`get_update()` are not byte-comparable with Yrs for
-   multi-client documents. Sorting the entries when encoding would make them
-   identical.
-
-6. **Atomic container write.** There is no `MapRef::set(key, AnyMap)`, so
+5. **Atomic container write.** There is no `MapRef::set(key, AnyMap)`, so
    replacing a key with a nested map is an `erase` plus a `map(key)` creation:
    two transactions, two updates, and a window in which a concurrent reader sees
    the key missing. A `set_map(key)` would make the replacement atomic.
 
-7. **Deterministic merge of re-entrant writes.** A write made from an observer
-   while `apply_update` is running is applied locally but can be missing from
-   the document's own encoded update: after a full exchange, a fresh document
-   fed every document's update resolves the key one way, while the document that
-   made the write still reports the other way. Reproducer:
-   `python/bench/torture_ft.py --threads 16 --ops 2000 --keys 2000`.
+6. **Int-preserving deltas.** Text deltas decode `retain`/`delete` counts as
+   floats through `Any`, so both directions need a converter (`delta_item` in,
+   `int_or_float` out) to look like pycrdt. Keeping counts as integers in the
+   delta would remove it.
 
-8. **Working `TextRef` positions.** `TextRef` exists, but positional editing is
-   unimplemented in `src/text.cpp`: `forward()`/`advance()` ignore their
-   arguments, so `insert(i, ...)` lands at index 0 or at the end and never in
-   between, `erase(0, n)` removes the whole text and `erase(i > 0, n)` removes
-   nothing. The Python package will ship `Text` (and `Array`, which does not
-   exist yet beyond `Doc::sequence_*`) once positions behave.
+7. **Embeds of shared types.** `insert_embed` stores the value as an `Any`
+   (`ContentEmbed`), so a `Text` or `Map` cannot be embedded in a text as a
+   live, shared type the way pycrdt does with `Y.XmlElement`-style embeds. Only
+   plain values (strings, dicts, numbers) work.
 
-9. **Int-preserving deltas.** Text deltas decode `retain`/`delete` counts as
-   floats through `Any`; pycrdt reports them as ints. A delta that kept counts
-   as integers would avoid a converter on our side.
+8. **Verified no-ops write structs.** `format(start, stop, {"i": None})` on a
+   range that has no `i` attribute still emits a struct with a null attribute,
+   while Yjs writes nothing. Content and `diff()` agree, but the encoded update
+   carries one extra struct (see `test_text_matches_pycrdt`, which compares only
+   the leading state-vector byte because of it).
+
+## Investigated and closed
+
+### Encoded client ordering: ycpp matches Yjs, Yrs does not
+
+State vectors and delete sets are written in **descending** client-id order by
+ycpp (`StateVector::encode` and `DeleteSet::encode` write their
+ascending-sorted entries in reverse), which is exactly what Yjs does
+(`writeStateVector`/`writeDeleteSet` sort `b[0] - a[0]`). Yrs writes them
+ascending.
+
+Evidence with node 22 + yjs, clients 1000/1001/1002 each setting one key:
+
+```
+state vector  03ea0701e90701e80701
+```
+
+and for a unicode insert, client 41:
+
+```
+01032900040101740368c3a98429010a6c6c6f2077c3b6726c64c42901290202cea900
+```
+
+ycpp reproduces both buffers byte for byte. Pinned in
+`python/tests/test_text.py::test_state_vector_client_order_is_descending_like_yjs`.
+So there is nothing to change here: the byte difference against pycrdt is a Yrs
+deviation from the reference implementation.
+
+### Re-entrant observer writes: no divergence
+
+The earlier suspicion (a write made from an observer during `apply_update` could
+be missing from the document's own encoded update) does not reproduce under
+careful measurement. What looked like corruption was two effects:
+
+- one round of lag: an observer write is a normal local change, so it reaches
+  peers on the next exchange, not during the current `apply_update`;
+- `MapEvent` action labels are local-state dependent, so two peers legitimately
+  report `"add"` and `"update"` for the same key.
+
+Evidence: 600 random seeds check `doc.to_py() == fresh Doc fed
+doc.get_update()` (0 inconsistencies); merge order independence holds over all
+24 permutations of 4 documents' updates (1 distinct result); hostile observers
+that write scalars, write nested maps and delete during `apply_update` converge
+in one exchange round (plain write-back observers in two), and stay stable
+afterwards. `tests/test_observe_race.cpp` encodes these properties on the C++
+side. `python/bench/observe_race.py --record/--replay/--shrink` reproduces and
+shrinks any future occurrence; a replayed log reproduces the recorded contents
+exactly, so the recorder is faithful.

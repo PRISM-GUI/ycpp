@@ -34,6 +34,21 @@ class MapEvent:
         return f"{{keys: {self.keys}, path: {self.path}}}"
 
 
+class TextEvent:
+    """A text change: ``delta`` is Yjs's delta list (insert/retain/delete operations)."""
+
+    __slots__ = ("target", "delta", "path", "transaction")
+
+    def __init__(self, target, delta, transaction) -> None:
+        self.target = target
+        self.delta = delta
+        self.path = []
+        self.transaction = transaction
+
+    def __str__(self) -> str:
+        return f"{{delta: {self.delta}, path: {self.path}}}"
+
+
 class TransactionEvent:
     """A document update.
 

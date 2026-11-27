@@ -183,7 +183,10 @@ def test_random_documents_are_byte_identical(seed: int) -> None:
 
 
 def test_byte_differences_are_only_entry_order() -> None:
-    """Multi-client delete sets: same entries, ycpp orders them by hash, Yrs by client id."""
+    """Multi-client delete sets: same entries, each library writes them in its own client order.
+
+    ycpp writes descending (the Yjs order, see tests/test_text.py), Yrs ascending.
+    """
     ours = ycpp.Doc(client_id=7)
     theirs = pycrdt.Doc(client_id=7)
     peer_ours = ycpp.Doc(client_id=9)
@@ -241,3 +244,145 @@ def test_random_documents_cross_apply(seed: int) -> None:
     ours.sync_all()
     theirs.sync_all()
     assert ours.contents() == theirs.contents()
+
+
+TEXT_SEEDS = 200
+WORDS = ["a", "bc", "def", "ghij", "k"]
+
+
+def make_text_ops(seed: int, with_format: bool) -> tuple[list[int], list[tuple]]:
+    rng = random.Random(10_000 + seed)
+    client_ids = [2000 + index for index in range(rng.randint(2, 3))]
+    kinds = ["insert", "insert", "delete", "embed", "sync", "sync"]
+    if with_format:
+        kinds.append("format")
+    ops = []
+    for _ in range(rng.randint(5, 20)):
+        target = rng.randrange(len(client_ids))
+        kind = rng.choice(kinds)
+        index = rng.randrange(0, 12)
+        if kind == "insert":
+            ops.append(("insert", target, index, rng.choice(WORDS)))
+        elif kind == "delete":
+            ops.append(("delete", target, index, rng.randrange(0, 4)))
+        elif kind == "format":
+            ops.append(
+                (
+                    "format",
+                    target,
+                    index,
+                    rng.randrange(0, 4),
+                    {"b": rng.choice([True, None])},
+                )
+            )
+        elif kind == "embed":
+            ops.append(("embed", target, index, rng.choice([{"n": 1}, "inline"])))
+        elif kind == "sync":
+            ops.append(("sync", rng.randrange(len(client_ids)), target))
+    return client_ids, ops
+
+
+class TextDriver:
+    def __init__(self, module, client_ids: list[int]) -> None:
+        self.module = module
+        self.docs = [module.Doc(client_id=client_id) for client_id in client_ids]
+        self.texts = [doc.get("t", type=module.Text) for doc in self.docs]
+
+    def run(self, op: tuple) -> None:
+        getattr(self, f"_{op[0]}")(*op[1:])
+
+    def _insert(self, target: int, index: int, value: str) -> None:
+        text = self.texts[target]
+        text.insert(min(index, len(text)), value)
+
+    def _delete(self, target: int, index: int, length: int) -> None:
+        text = self.texts[target]
+        start = min(index, len(text))
+        text.__delitem__(slice(start, min(start + length, len(text))))
+
+    def _format(self, target: int, index: int, length: int, attributes: dict) -> None:
+        text = self.texts[target]
+        start = min(index, len(text))
+        text.format(start, min(start + length, len(text)), attributes)
+
+    def _embed(self, target: int, index: int, value) -> None:
+        text = self.texts[target]
+        text.insert_embed(min(index, len(text)), value)
+
+    def _sync(self, source: int, target: int) -> None:
+        if source != target:
+            self.docs[target].apply_update(
+                self.docs[source].get_update(self.docs[target].get_state())
+            )
+
+    def sync_all(self) -> None:
+        for source in range(len(self.docs)):
+            for target in range(len(self.docs)):
+                self._sync(source, target)
+
+    def contents(self) -> list[str]:
+        return [str(text) for text in self.texts]
+
+    def diffs(self) -> list[list]:
+        return [text.diff() for text in self.texts]
+
+    def updates(self) -> list[bytes]:
+        return [doc.get_update() for doc in self.docs]
+
+    def states(self) -> list[dict]:
+        return [decode_state_vector(doc.get_state()) for doc in self.docs]
+
+
+def normalized(diff: list[tuple]) -> list[tuple]:
+    """Merge neighbouring text chunks, which pycrdt and ycpp cut at different points."""
+    runs: list[tuple] = []
+    for value, attributes in diff:
+        if runs and isinstance(value, str) and isinstance(runs[-1][0], str):
+            runs[-1] = (runs[-1][0] + value, attributes)
+            continue
+        runs.append((value, attributes))
+    return runs
+
+
+def replay_text(client_ids: list[int], ops: list[tuple], check_bytes: bool) -> None:
+    ours = TextDriver(ycpp, client_ids)
+    theirs = TextDriver(pycrdt, client_ids)
+    for op in ops:
+        ours.run(op)
+        theirs.run(op)
+        if op[0] == "sync":
+            assert ours.contents() == theirs.contents(), f"contents after {op!r}"
+    ours.sync_all()
+    theirs.sync_all()
+    assert ours.contents() == theirs.contents(), "contents after the final sync"
+    if not check_bytes:
+        # Concurrent inserts at the same index interleave in a different order
+        # than Yrs sometimes, and the diff shows it even when the text is equal.
+        return
+    assert ours.states() == theirs.states(), "state vectors after the final sync"
+    for index, doc in enumerate(theirs.docs):
+        mirror = pycrdt.Doc(client_id=900_000 + index)
+        mirror.apply_update(ours.docs[index].get_update())
+        assert str(mirror.get("t", type=pycrdt.Text)) == ours.contents()[index]
+    for index, doc in enumerate(ours.docs):
+        mirror = ycpp.Doc(client_id=800_000 + index)
+        mirror.apply_update(theirs.docs[index].get_update())
+        assert str(mirror.get("t", type=ycpp.Text)) == theirs.contents()[index]
+
+
+@pytest.mark.parametrize("seed", range(TEXT_SEEDS))
+def test_random_text_is_byte_identical(seed: int) -> None:
+    client_ids, ops = make_text_ops(seed, with_format=False)
+    try:
+        replay_text(client_ids, ops, check_bytes=True)
+    except AssertionError as error:
+        pytest.fail(f"seed {seed}: {error}\n{ops!r}")
+
+
+@pytest.mark.parametrize("seed", range(TEXT_SEEDS))
+def test_random_formatted_text_agrees_on_contents(seed: int) -> None:
+    client_ids, ops = make_text_ops(seed, with_format=True)
+    try:
+        replay_text(client_ids, ops, check_bytes=False)
+    except AssertionError as error:
+        pytest.fail(f"seed {seed}: {error}\n{ops!r}")

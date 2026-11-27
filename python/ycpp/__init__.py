@@ -1,6 +1,7 @@
 from ._doc import Doc
-from ._event import MapEvent, Subscription, TransactionEvent
+from ._event import MapEvent, Subscription, TextEvent, TransactionEvent
 from ._map import Map
+from ._text import Text
 from ._transaction import Transaction
 
 __all__ = [
@@ -8,6 +9,8 @@ __all__ = [
     "Map",
     "MapEvent",
     "Subscription",
+    "Text",
+    "TextEvent",
     "Transaction",
     "TransactionEvent",
 ]

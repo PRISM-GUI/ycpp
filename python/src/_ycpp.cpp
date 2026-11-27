@@ -8,6 +8,7 @@
 #include <ycpp/encoding.hpp>
 #include <ycpp/map.hpp>
 #include <ycpp/state_vector.hpp>
+#include <ycpp/text.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -40,6 +41,7 @@ using ycpp::MapAction;
 using ycpp::MapChange;
 using ycpp::MapRef;
 using ycpp::StateVector;
+using ycpp::TextRef;
 
 // ycpp refuses to decode an Any nested deeper than this; refuse to build one too, so a deep Python
 // value cannot exhaust the C++ stack on the way in.
@@ -107,6 +109,31 @@ std::string_view to_key(nb::handle key) {
 }
 
 nb::object from_any(const Any& value);
+
+// Delta counts are integers in Yjs (retain/delete lengths), so they come back as Python ints,
+// while the rest of a delta (inserted values, attributes) keeps the normal map-value conversion.
+nb::object int_or_float(const Any& value) {
+  if (value.kind() == AnyKind::integer) {
+    return nb::int_(value.as_integer());
+  }
+  const double real = value.as_real();
+  if (std::fmod(real, 1.0) == 0.0 && std::fabs(real) < two_pow_63) {
+    return nb::int_(static_cast<std::int64_t>(real));
+  }
+  return nb::float_(real);
+}
+
+nb::object delta_op(const Any& item) {
+  if (item.kind() != AnyKind::map) {
+    return from_any(item);
+  }
+  nb::dict operation;
+  for (const auto& [key, value] : item.as_map().entries) {
+    const bool count = key == "retain" || key == "delete";
+    operation[nb::str(key.data(), key.size())] = count ? int_or_float(value) : from_any(value);
+  }
+  return operation;
+}
 
 nb::object number_from_any(const Any& value) {
   const bool integer = value.kind() == AnyKind::integer;
@@ -211,6 +238,10 @@ Any to_any(nb::handle value, std::uintmax_t depth = 0) {
 
 class LowDoc;
 class LowMap;
+class LowText;
+
+// What a queued event, or an observer, belongs to.
+enum class Kind { document, map, text };
 
 struct Ctx {
   LowDoc* owner = nullptr;
@@ -280,6 +311,31 @@ private:
   MapRef ref_;
 };
 
+class LowText {
+public:
+  LowText() = default;
+  LowText(LowDoc* doc, TextRef ref) : doc_(doc), ref_(std::move(ref)) {}
+
+  LowDoc& doc() const { return *doc_; }
+  const TextRef& ref() const { return ref_; }
+  bool connected() const { return ref_.connected(); }
+  bool same_as(const LowText& other) const { return ref_.same_as(other.ref_); }
+
+  std::size_t length() const;
+  nb::str to_string() const;
+  nb::list to_delta() const;
+  void insert(std::size_t index, nb::handle value, nb::handle attributes);
+  void insert_embed(std::size_t index, nb::handle value, nb::handle attributes);
+  void erase(std::size_t index, std::size_t length);
+  void format(std::size_t index, std::size_t length, nb::handle attributes);
+  void apply_delta(nb::handle delta, bool sanitize);
+  std::size_t cleanup_formatting();
+
+private:
+  LowDoc* doc_ = nullptr;
+  TextRef ref_;
+};
+
 struct QueuedChange {
   std::string key;
   MapAction action = MapAction::added;
@@ -290,22 +346,25 @@ struct QueuedChange {
 
 struct QueuedEvent {
   int observer = 0;
-  bool is_map = false;
+  Kind kind = Kind::document;
   std::vector<byte> update;
   std::vector<QueuedChange> changes;
+  std::vector<Any> delta;
 };
 
 struct ObserverEntry {
   int id = 0;
-  bool is_map = false;
+  Kind kind = Kind::document;
   nb::object callback;
   Connection connection;
   MapRef map;
+  TextRef text;
   std::unique_ptr<Ctx> context;
 };
 
 class LowDoc {
   friend class LowMap;
+  friend class LowText;
 
 public:
   LowDoc(std::uint64_t client_id, bool gc) : doc_(client_id, gc) {}
@@ -381,15 +440,37 @@ public:
 
   int observe(nb::object callback) {
     DocLock guard(mutex_);
-    std::unique_ptr<ObserverEntry> entry = make_entry(callback, false);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::document);
     entry->connection = doc_.on_update(&LowDoc::on_doc_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  LowText get_text(nb::handle name) {
+    const std::string_view root = to_key(name);
+    TextRef ref;
+    {
+      Work work(mutex_);
+      ref = doc_.text(root);
+    }
+    return LowText(this, ref);
+  }
+
+  int observe_text(LowText text, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::text);
+    entry->text = text.ref();
+    if (!entry->text.connected()) {
+      return 0;
+    }
+    entry->connection = entry->text.observe(&LowDoc::on_text_update, entry->context.get());
     observers_.push_back(std::move(entry));
     return observers_.back()->id;
   }
 
   int observe_map(LowMap map, nb::object callback) {
     DocLock guard(mutex_);
-    std::unique_ptr<ObserverEntry> entry = make_entry(callback, true);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::map);
     entry->map = map.ref();
     if (!entry->map.connected()) {
       return 0;
@@ -428,7 +509,7 @@ public:
           continue;
         }
         callback = entry->callback;
-        if (!event.is_map) {
+        if (event.kind == Kind::document) {
           before = pending_before_;
           after = encode_state();
         }
@@ -447,15 +528,26 @@ public:
   void queue_doc_event(int id, std::span<const byte> update) {
     QueuedEvent event;
     event.observer = id;
-    event.is_map = false;
+    event.kind = Kind::document;
     event.update.assign(update.begin(), update.end());
+    queue_.push_back(std::move(event));
+  }
+
+  void queue_text_event(int id, std::span<const Any> delta) {
+    if (delta.empty()) {
+      return;
+    }
+    QueuedEvent event;
+    event.observer = id;
+    event.kind = Kind::text;
+    event.delta.assign(delta.begin(), delta.end());
     queue_.push_back(std::move(event));
   }
 
   void queue_map_event(int id, const MapRef& map, std::span<const MapChange> changes) {
     QueuedEvent event;
     event.observer = id;
-    event.is_map = true;
+    event.kind = Kind::map;
     for (const MapChange& change : changes) {
       QueuedChange queued;
       queued.key = std::string(change.key);
@@ -498,12 +590,17 @@ private:
     context->owner->queue_map_event(context->id, entry->map, changes);
   }
 
-  std::unique_ptr<ObserverEntry> make_entry(nb::object callback, bool is_map) {
+  static void on_text_update(void* raw, std::span<const Any> delta) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    context->owner->queue_text_event(context->id, delta);
+  }
+
+  std::unique_ptr<ObserverEntry> make_entry(nb::object callback, Kind kind) {
     // The id alone is handed to ycpp, so the entry can be dropped while a queued event still names
     // it: the dispatcher simply skips an observer it no longer knows.
     auto entry = std::make_unique<ObserverEntry>();
     entry->id = ++last_observer_;
-    entry->is_map = is_map;
+    entry->kind = kind;
     entry->callback = std::move(callback);
     entry->context = std::make_unique<Ctx>(this, entry->id);
     return entry;
@@ -520,11 +617,19 @@ private:
 
   bool has_doc_observers() const {
     for (const std::unique_ptr<ObserverEntry>& entry : observers_) {
-      if (!entry->is_map) {
+      if (entry->kind == Kind::document) {
         return true;
       }
     }
     return false;
+  }
+
+  static nb::list delta_payload(const QueuedEvent& event) {
+    nb::list items;
+    for (const Any& item : event.delta) {
+      items.append(delta_op(item));
+    }
+    return items;
   }
 
   static nb::dict map_payload(const QueuedEvent& event) {
@@ -563,8 +668,11 @@ private:
                      const std::vector<byte>& before, const std::vector<byte>& after) {
     try {
       const nb::int_ observer(event.observer);
-      if (event.is_map) {
+      if (event.kind == Kind::map) {
         nb::object result = callback(observer, map_payload(event));
+        (void)result;
+      } else if (event.kind == Kind::text) {
+        nb::object result = callback(observer, delta_payload(event));
         (void)result;
       } else {
         nb::object result = callback(observer, nb::bytes(event.update.data(), event.update.size()),
@@ -707,6 +815,163 @@ void LowMap::collect_entry(void* raw, std::string_view key, const Any& value) {
   entries->emplace_back(std::string(key), value);
 }
 
+AnyMap to_attributes(nb::handle attributes) {
+  AnyMap result;
+  if (attributes.is_none()) {
+    return result;
+  }
+  if (!PyDict_Check(attributes.ptr())) {
+    throw nb::type_error("Attributes must be a dict");
+  }
+  PyObject* key = nullptr;
+  PyObject* value = nullptr;
+  Py_ssize_t position = 0;
+  while (PyDict_Next(attributes.ptr(), &position, &key, &value)) {
+    result.entries.emplace_back(std::pmr::string(to_key(nb::borrow<nb::object>(key))),
+                                to_any(nb::borrow<nb::object>(value)));
+  }
+  return result;
+}
+
+void check_text(const std::expected<void, Error>& result) {
+  if (!result.has_value()) {
+    throw nb::value_error(error_name(result.error()));
+  }
+}
+
+std::size_t LowText::length() const {
+  const Work work(doc_->mutex_);
+  return ref_.length();
+}
+
+nb::str LowText::to_string() const {
+  std::string text;
+  {
+    const Work work(doc_->mutex_);
+    text = ref_.to_string();
+  }
+  return nb::str(text.data(), text.size());
+}
+
+nb::list LowText::to_delta() const {
+  std::vector<Any> delta;
+  {
+    const Work work(doc_->mutex_);
+    delta = ref_.to_delta();
+  }
+  nb::list items;
+  for (const Any& item : delta) {
+    items.append(delta_op(item));
+  }
+  return items;
+}
+
+void LowText::insert(std::size_t index, nb::handle value, nb::handle attributes) {
+  const std::string_view text = utf8(value);
+  const AnyMap attrs = to_attributes(attributes);
+  std::expected<void, Error> result;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    result = ref_.insert(index, text, attrs);
+  }
+  doc_->drain();
+  check_text(result);
+}
+
+void LowText::insert_embed(std::size_t index, nb::handle value, nb::handle attributes) {
+  const Any embed = to_any(value);
+  const AnyMap attrs = to_attributes(attributes);
+  std::expected<void, Error> result;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    result = ref_.insert_embed(index, embed, attrs);
+  }
+  doc_->drain();
+  check_text(result);
+}
+
+void LowText::erase(std::size_t index, std::size_t length) {
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    ref_.erase(index, length);
+  }
+  doc_->drain();
+}
+
+void LowText::format(std::size_t index, std::size_t length, nb::handle attributes) {
+  const AnyMap attrs = to_attributes(attributes);
+  std::expected<void, Error> result;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    result = ref_.format(index, length, attrs);
+  }
+  doc_->drain();
+  check_text(result);
+}
+
+Any exact_number(nb::handle value) {
+  if (!PyBool_Check(value.ptr()) && PyLong_Check(value.ptr())) {
+    const long long number = PyLong_AsLongLong(value.ptr());
+    if (number == -1 && PyErr_Occurred()) {
+      throw nb::python_error();
+    }
+    return Any(static_cast<std::int64_t>(number));
+  }
+  return to_any(value);
+}
+
+// Text deltas carry integer counts (`retain`, `delete`); turning them into doubles, as to_any does
+// for map values, makes the engine reject the delta as malformed.
+Any delta_item(nb::handle item) {
+  if (!PyDict_Check(item.ptr())) {
+    return to_any(item);
+  }
+  AnyMap map;
+  PyObject* key = nullptr;
+  PyObject* value = nullptr;
+  Py_ssize_t position = 0;
+  while (PyDict_Next(item.ptr(), &position, &key, &value)) {
+    map.entries.emplace_back(std::pmr::string(to_key(nb::borrow<nb::object>(key))),
+                             exact_number(nb::borrow<nb::object>(value)));
+  }
+  return Any(std::move(map));
+}
+
+void LowText::apply_delta(nb::handle delta, bool sanitize) {
+  std::vector<Any> operations;
+  if (!PyList_Check(delta.ptr())) {
+    throw nb::type_error("Delta must be a list");
+  }
+  const Py_ssize_t size = PySequence_Size(delta.ptr());
+  for (Py_ssize_t index = 0; index < size; ++index) {
+    nb::object item = nb::steal<nb::object>(PySequence_GetItem(delta.ptr(), index));
+    operations.push_back(delta_item(item));
+  }
+  std::expected<void, Error> result;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    result = ref_.apply_delta(operations, sanitize);
+  }
+  doc_->drain();
+  check_text(result);
+}
+
+std::size_t LowText::cleanup_formatting() {
+  std::size_t removed = 0;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    removed = ref_.cleanup_formatting();
+  }
+  doc_->drain();
+  return removed;
+}
+
 }  // namespace
 
 NB_MODULE(_ycpp, module) {
@@ -719,8 +984,10 @@ NB_MODULE(_ycpp, module) {
       .def("update", &LowDoc::update, "state"_a.none() = nb::none())
       .def("apply_update", &LowDoc::apply_update, "update"_a)
       .def("get_map", &LowDoc::get_map, "name"_a)
+      .def("get_text", &LowDoc::get_text, "name"_a)
       .def("observe", &LowDoc::observe, "callback"_a)
       .def("observe_map", &LowDoc::observe_map, "map"_a, "callback"_a)
+      .def("observe_text", &LowDoc::observe_text, "text"_a, "callback"_a)
       .def("unobserve", &LowDoc::unobserve, "observer"_a);
 
   nb::class_<LowMap>(module, "MapRef")
@@ -738,4 +1005,20 @@ NB_MODULE(_ycpp, module) {
       .def("keys", &LowMap::keys)
       .def("as_dict", &LowMap::as_dict)
       .def("to_json", &LowMap::to_json);
+
+  nb::class_<LowText>(module, "TextRef")
+      .def("connected", &LowText::connected)
+      .def("same_as", &LowText::same_as, "other"_a)
+      .def("__len__", &LowText::length)
+      .def("length", &LowText::length)
+      .def("__str__", &LowText::to_string)
+      .def("to_string", &LowText::to_string)
+      .def("to_delta", &LowText::to_delta)
+      .def("insert", &LowText::insert, "index"_a, "value"_a, "attributes"_a.none() = nb::none())
+      .def("insert_embed", &LowText::insert_embed, "index"_a, "value"_a,
+           "attributes"_a.none() = nb::none())
+      .def("erase", &LowText::erase, "index"_a, "length"_a)
+      .def("format", &LowText::format, "index"_a, "length"_a, "attributes"_a.none() = nb::none())
+      .def("apply_delta", &LowText::apply_delta, "delta"_a, "sanitize"_a = true)
+      .def("cleanup_formatting", &LowText::cleanup_formatting);
 }

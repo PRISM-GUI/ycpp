@@ -3,7 +3,7 @@
 `ycpp` is a small, pycrdt-compatible Python package backed by the ycpp document
 engine. It mirrors the parts of the [pycrdt](https://github.com/y-crdt/pycrdt)
 API that ycpp implements today, so `import ycpp as pycrdt` works for code that
-uses `Doc` and `Map`.
+uses `Doc`, `Map` and `Text`.
 
 ```python
 import ycpp as pycrdt
@@ -49,7 +49,9 @@ committed as `subprojects/*.wrap`.
 | --- | --- |
 | `Doc` | `client_id`, `guid`, `get_state()`, `get_update(state=None)`, `apply_update(buf)`, `transaction(origin=None)` context manager, `observe(cb)`, `unobserve(sub)`, `__getitem__`, `__setitem__`, `get(key, *, type=Map)`, `keys()`, `values()`, `items()`, `__iter__`, `__contains__` |
 | `Map` | dict-like: `[]`, `get`, `pop`, `del`, `len`, `in`, `keys`, `values`, `items`, `clear`, `update`, `to_py()`, `observe(cb)`, `unobserve(sub)`, nested maps, `doc`, `integrated`, `prelim`, `is_prelim`, `is_integrated`, `type_name` |
+| `Text` | `insert`, `insert_embed`, `__delitem__`/`__setitem__` (index and slice), `__iadd__`, `format(start, stop, attrs)`, `diff()`, `to_py()`, `str()`, `len()`, `cleanup_formatting`, `apply_delta`, `observe(cb)`, `unobserve(sub)`, `type_name == "text"` |
 | `MapEvent` | `target`, `keys` (`{key: {"action", "oldValue", "newValue"}}`), `path` (`[]`), `transaction` |
+| `TextEvent` | `target`, `delta` (Yjs delta list), `path` (`[]`), `transaction` |
 | `TransactionEvent` | `update`, `before_state`, `after_state`, `transaction` |
 | `Subscription` | `drop()` |
 
@@ -70,19 +72,19 @@ updates:
   back with the same Python type (`1` → `1.0`).
 - Binary values: ycpp writes `ContentBinary`, Yrs writes `ContentAny` binary.
   Both read back as `bytearray`.
-- Multi-client state vectors: ycpp orders entries by hash, Yrs by client id.
-  The decoded mapping is the same.
-- Multi-client delete sets: same story — ycpp orders the client entries by
-  hash, Yrs ascending. Single-client delete sets are byte-identical.
+- Multi-client state vectors and delete sets are written in **descending** client
+  order, which is what Yjs writes. Yrs (and therefore pycrdt) writes them
+  ascending. The decoded mapping is the same, and the bytes match Yjs exactly.
 - A transaction's `before_state` is `00` for the first ycpp transaction, while
   Yrs reports the local client at clock 0.
 
-`python/tests/test_random_vs_pycrdt.py` checks this over 1000 random scenarios:
-byte-identical updates for 400 seeds of byte-representable values, and content
-agreement plus identical decoded state vectors for 600 seeds including numbers,
-lists and binary. Where raw bytes differ, the test re-encodes both through Yrs
-(`canonicalised()`) and requires the canonical forms to match, which proves the
-difference is only entry ordering.
+`python/tests/test_random_vs_pycrdt.py` checks map scenarios over 1000 random
+seeds and text scenarios over 400: byte-identical updates for 400 map seeds of
+byte-representable values and 200 text seeds, and content agreement plus
+identical decoded state vectors for the rest, including numbers, lists, binary
+and formatted text. Where raw map bytes differ, the test re-encodes both through
+Yrs (`canonicalised()`) and requires the canonical forms to match, which proves
+the difference is only entry ordering.
 
 ## Differences from pycrdt
 
@@ -90,11 +92,20 @@ difference is only entry ordering.
   operation is its own transaction: one update and one event per write. A
   `with doc.transaction():` block therefore emits several updates, and its
   `origin` is only visible to observers, not encoded in the update.
-- **No `Text`, `Array` or XML types yet.** ycpp only exposes `Doc` and `Map` at
-  the moment. A `TextRef` exists in the C++ tree but its positional editing is
-  not implemented yet (`insert` only lands at index 0, `erase(0, n)` drops the
-  whole text and `erase(i > 0, n)` drops nothing), so binding it would corrupt
-  data. See `NEEDS.md`.
+- **No `Array` or XML types yet.** `Doc`, `Map` and `Text` are bound; ycpp has
+  no `ArrayRef`/XML refs beyond `Doc::sequence_*`. See `NEEDS.md`.
+- Text positions follow Yjs, so a non-ASCII `insert` lands where Yjs puts it:
+  `Text.insert(2, "Ω")` on `"héllo wörld"` gives `"héΩllo wörld"`, and the
+  update bytes match node+yjs. pycrdt/Yrs counts UTF-8 bytes there and appends
+  (`"héllo wörldΩ"`), so it disagrees with its own reference implementation.
+- Text updates for a no-op `format` carry one extra struct with a null
+  attribute (see `NEEDS.md`); content and `diff()` are unaffected.
+- Concurrent inserts at the same index interleave in a different order than Yrs
+  (`"inline,k,inline"` vs `"inline,inline,k"` for the same set of inserts). Both
+  are valid; the resulting strings differ.
+- `Text.apply_delta` and `cleanup_formatting` exist here; pycrdt 0.14 only
+  exposes `diff()`. Embeds are plain values (dicts, strings, numbers), not live
+  shared types.
 - `MapEvent.keys` values for deletes of nested maps have no `oldValue`, because
   ycpp does not surface the old value of container entries.
 - `Doc.keys()` lists roots created through the Python API. A root that first
@@ -138,28 +149,37 @@ i.e. many threads writing the same keys): 38.5 s, 4k ops/s, converged. The
 1k ops/s of the observer run is the observer's own work (it doubles the number
 of writes) plus contention, not a binding bottleneck.
 
-### Known engine issue: re-entrant observer writes under concurrency
+### Re-entrant observer writes: measured, no divergence
 
-With the write-back observer *and* a shared key pool, convergence fails
-intermittently on the keys the observer itself writes
-(`python/bench/torture_ft.py --threads 16 --ops 2000 --keys 2000` → 4 runs out
-of 4). Only `observed-*` keys differ, and always as `'add'` vs `'update'`.
+An observer that writes back into the document while `apply_update` runs looks
+like it could corrupt state: with a shared key pool, documents disagree on the
+`observed-*` keys for a round (`'add'` vs `'update'`). It is not corruption.
 
-The reduced reproducer (8 threads, 4 docs, 1500 ops, shared keys, one observer
-that writes `obs-<key>`) shows the shape: every document reports the same key
-set, but some documents keep a value that their own encoded history does not
-reproduce. Feed all documents' full updates into a fresh document and it
-resolves to one value deterministically, in either application order; the
-diverged documents still report the other one. So a write made from an observer
-during `apply_update` can be locally visible but missing from the document's
-own encoded state. It reproduces on the GIL build too, so it is not a
-free-threading issue.
+`python/bench/observe_race.py` records every engine call per document (set,
+erase, map creation, apply_update with the exact bytes) in execution order,
+replays the log single-threaded in a fresh process (reproducing the recorded
+contents exactly), and shrinks it with ddmin:
 
-It needs concurrent writers on the same key plus a nested-map replacement
-(`root[key] = Map(...)` is an erase and a create, two transactions) racing with
-the observer write; scalar-only workloads, or the same workload without the
-observer, converge over 12 seeds. `NEEDS.md` asks for an atomic container write
-and for deterministic merge of re-entrant writes.
+```sh
+python python/bench/observe_race.py --record /tmp/race.json
+python python/bench/observe_race.py --replay /tmp/race.json
+python python/bench/observe_race.py --shrink /tmp/race.json --out /tmp/small.json
+```
+
+What the measurements show: every document always reproduces itself from its own
+`get_update()` (600 seeds, 0 inconsistencies); merging the documents' updates is
+order-independent (all 24 permutations of 4 documents give one result); hostile
+observers that write scalars, write nested maps and delete during `apply_update`
+converge after one exchange round and stay stable; plain write-back observers
+take two rounds. The `'add'`/`'update'` difference is just the event label,
+which depends on each peer's local prior state, and one exchange round of lag,
+because an observer write is an ordinary local change that reaches peers on the
+next sync.
+
+`tests/test_observe_race.cpp` (C++) asserts these properties on the engine
+directly. pycrdt cannot do this at all: writing from an observer during
+`apply_update` raises `RuntimeError: Read-only transaction cannot be used to
+modify document structure`.
 
 ## Copies
 
@@ -177,10 +197,12 @@ python -m pytest python/tests
 
 `test_parity.py` runs the same scenarios against pycrdt and ycpp and compares
 `to_py()`, update bytes and state vectors. It is skipped when pycrdt is not
-installed. `test_random_vs_pycrdt.py` does the same over 1000 seeded random
-multi-document scenarios (no hypothesis needed). `test_threads.py` hammers
-separate and shared documents from several threads; run it under both a normal
-and a free-threaded interpreter, for example:
+installed. `test_text.py` covers the `Text` API, its events and its wire bytes
+against pycrdt and against pinned node+yjs output. `test_random_vs_pycrdt.py`
+does the same over 1400 seeded random multi-document scenarios (no hypothesis
+needed). `test_threads.py` hammers separate and shared documents from several
+threads; run it under both a normal and a free-threaded interpreter, for
+example:
 
 ```sh
 uv venv .venv-ft --python python3.15t
@@ -189,7 +211,7 @@ uv pip install --python .venv-ft/bin/python meson-python nanobind pytest pycrdt 
 ```
 
 The suite passes on CPython 3.14.7 (GIL) and 3.15.0rc2 (`Py_GIL_DISABLED=1`,
-`PYTHON_GIL=0`): 1114 tests.
+`PYTHON_GIL=0`).
 
 ## Benchmarks
 

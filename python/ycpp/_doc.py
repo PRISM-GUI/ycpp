@@ -6,8 +6,16 @@ import uuid
 import weakref
 
 from . import _ycpp
-from ._event import MapEvent, Subscription, TransactionEvent, arg_count, invoke
+from ._event import (
+    MapEvent,
+    Subscription,
+    TextEvent,
+    TransactionEvent,
+    arg_count,
+    invoke,
+)
 from ._map import Map
+from ._text import Text
 from ._transaction import Transaction
 
 
@@ -40,6 +48,11 @@ class _Dispatcher:
         if doc is not None:
             doc._dispatch_map(observer, payload)
 
+    def text_event(self, observer: int, delta: list) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_text(observer, delta)
+
 
 class Doc:
     """A shared document, shaped like pycrdt's Doc."""
@@ -67,6 +80,7 @@ class Doc:
         self._dispatcher = _Dispatcher(self)
         self._doc_observers = {}
         self._map_observers = {}
+        self._text_observers = {}
         for key, value in (init or {}).items():
             self[key] = value
 
@@ -117,10 +131,14 @@ class Doc:
     def _unobserve(self, observer: int) -> None:
         self._doc_observers.pop(observer, None)
         self._map_observers.pop(observer, None)
+        self._text_observers.pop(observer, None)
         self._doc.unobserve(observer)
 
     def _observe_map(self, ref) -> int:
         return self._doc.observe_map(ref, self._dispatcher.map_event)
+
+    def _observe_text(self, ref) -> int:
+        return self._doc.observe_text(ref, self._dispatcher.text_event)
 
     def _dispatch_doc(self, observer: int, update, before, after) -> None:
         entry = self._doc_observers.get(observer)
@@ -142,6 +160,14 @@ class Doc:
 
     def _event_transaction(self) -> Transaction:
         return self._current_transaction() or Transaction(self, None)
+
+    def _dispatch_text(self, observer: int, delta: list) -> None:
+        entry = self._text_observers.get(observer)
+        if entry is None:
+            return
+        target, callback, argc = entry
+        event = TextEvent(target, delta, self._event_transaction())
+        invoke(self, callback, argc, event)
 
     def _wrap_map_values(self, payload: dict) -> dict:
         for change in payload.values():
@@ -166,13 +192,22 @@ class Doc:
             self._roots[key] = root
         return root
 
+    def _text(self, key: str) -> Text:
+        text = self._roots.get(key)
+        if text is None:
+            text = Text(_doc=self, _integrated=self._doc.get_text(key))
+            self._roots[key] = text
+        return text
+
     def __setitem__(self, key, value) -> None:
         if not isinstance(key, str):
             raise RuntimeError("Key must be of type string")
-        if isinstance(value, Map):
+        if isinstance(value, Text):
+            value._integrate(self, self._doc.get_text(key))
+        elif isinstance(value, Map):
             value._integrate(self, self._doc.get_map(key))
         else:
-            raise TypeError("ycpp supports Map root types only")
+            raise TypeError("ycpp supports Map and Text root types only")
         self._roots[key] = value
 
     def __getitem__(self, key):
@@ -187,8 +222,10 @@ class Doc:
         return key in self._roots
 
     def get(self, key: str, *, type: type = Map):
+        if type is Text:
+            return self._text(key)
         if type is not Map:
-            raise TypeError("ycpp supports Map root types only")
+            raise TypeError("ycpp supports Map and Text root types only")
         return self._root(key)
 
     def keys(self):
