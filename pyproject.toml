@@ -8,5 +8,8 @@ description = "Python bindings for ycpp, a C++ implementation of Yjs, mirroring 
 requires-python = ">=3.11"
 dynamic = ["version"]
 
+[project.optional-dependencies]
+test = ["pytest", "hypothesis", "pycrdt"]
+
 [tool.meson-python.args]
 setup = ["-Dpython=enabled"]

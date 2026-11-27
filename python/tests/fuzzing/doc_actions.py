@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import random
+
+from hypothesis import strategies as st
+
+import ycpp
+
+from .actions import ActionRegistry, doc_action
+from .session import normalise_delta
+
+registry = ActionRegistry()
+
+KEYS = st.sampled_from(["a", "b", "c", "d", "e", "f"])
+# Astral characters are welcome: the oracle performs the same operation in Yjs, so a split inside a
+# surrogate pair is compared against what Yjs does rather than against an unreplayed document.
+TEXTS = st.sampled_from(
+    ["", "a", "ab", "😀", "a😀b", "𝔘𝔫𝔦", "naïve", "Ω", "\n", "the quick brown fox "]
+)
+ATTRIBUTES = st.sampled_from([{}, {"bold": True}, {"italic": True}, {"i": None}])
+
+VALUES = st.recursive(
+    st.one_of(
+        st.none(),
+        st.booleans(),
+        st.integers(min_value=-(2**40), max_value=2**40),
+        st.floats(allow_nan=False, allow_infinity=True),
+        st.text(max_size=8),
+        st.binary(max_size=8),
+    ),
+    lambda children: st.one_of(
+        st.lists(children, max_size=3),
+        st.dictionaries(st.text(max_size=4), children, max_size=3),
+    ),
+    max_leaves=4,
+)
+
+POSITION = st.integers(min_value=0, max_value=24)
+SPAN = st.integers(min_value=0, max_value=4)
+
+
+def _clamp(position: int, length: int) -> int:
+    return min(position, length)
+
+
+@registry.register
+@doc_action(
+    narrate="set map key",
+    bundles={"peer": "peers"},
+    strategies={"key": KEYS, "value": VALUES},
+)
+def map_set(self, peer: int, key: str, value) -> None:
+    self.session.maps[peer][key] = value
+
+
+@registry.register
+@doc_action(
+    narrate="set a nested map",
+    bundles={"peer": "peers"},
+    strategies={"key": KEYS, "value": VALUES},
+)
+def map_nested(self, peer: int, key: str, value) -> None:
+    self.session.uses_nested_map = True
+    self.session.maps[peer][key] = ycpp.Map({"n": value})
+
+
+@registry.register
+@doc_action(
+    narrate="delete map key", bundles={"peer": "peers"}, strategies={"key": KEYS}
+)
+def map_delete(self, peer: int, key: str) -> None:
+    try:
+        del self.session.maps[peer][key]
+    except KeyError:
+        pass
+
+
+@registry.register
+@doc_action(
+    narrate="write two keys in one transaction with an origin",
+    bundles={"peer": "peers"},
+    strategies={
+        "key": KEYS,
+        "value": VALUES,
+        "origin": st.sampled_from(["unit", None]),
+    },
+)
+def map_transaction(self, peer: int, key: str, value, origin) -> None:
+    with self.session.docs[peer].transaction(origin):
+        self.session.maps[peer][key] = value
+        self.session.maps[peer]["after-" + key] = value
+
+
+@registry.register
+@doc_action(
+    narrate="text insert",
+    bundles={"peer": "peers"},
+    strategies={"position": POSITION, "value": TEXTS, "attributes": ATTRIBUTES},
+)
+def text_insert(self, peer: int, position: int, value: str, attributes) -> None:
+    if value == "":
+        return
+    self.session.text_insert(peer, _clamp(position, len(self.session.texts[peer])), value, attributes)
+
+
+@registry.register
+@doc_action(
+    narrate="text delete",
+    bundles={"peer": "peers"},
+    strategies={"position": POSITION, "span": SPAN},
+)
+def text_delete(self, peer: int, position: int, span: int) -> None:
+    text = self.session.texts[peer]
+    if span == 0 or len(text) == 0:
+        return
+    start = _clamp(position, len(text) - 1)
+    self.session.text_delete(peer, start, min(len(text) - start, span))
+
+
+@registry.register
+@doc_action(
+    narrate="text format",
+    bundles={"peer": "peers"},
+    strategies={"position": POSITION, "span": SPAN, "attributes": ATTRIBUTES},
+)
+def text_format(self, peer: int, position: int, span: int, attributes) -> None:
+    text = self.session.texts[peer]
+    if span == 0 or len(text) == 0:
+        return
+    start = _clamp(position, len(text) - 1)
+    self.session.text_format(peer, start, min(len(text), start + span), attributes)
+
+
+@registry.register
+@doc_action(narrate="observe the map and write back", bundles={"peer": "peers"})
+def map_observe_write_back(self, peer: int) -> None:
+    root = self.session.maps[peer]
+
+    def write_back(event) -> None:
+        if len(root) > 30:
+            return
+        for key, change in event.keys.items():
+            if key.startswith("observed-") or not isinstance(key, str):
+                continue
+            if change.get("action") != "delete":
+                root["observed-" + key] = change["action"]
+
+    self.session.write_backs.append(root.observe(write_back))
