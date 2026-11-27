@@ -3,6 +3,24 @@ from __future__ import annotations
 from . import _ycpp
 from ._event import Subscription, arg_count
 
+_MISSING, _VALUE, _MAP, _TEXT, _ARRAY = range(5)
+_NESTED = None
+
+
+def nested_types():
+    """(Map, Text, Array), imported once the sibling modules have finished loading.
+
+    Text and Array are not imported at module scope: `_array` imports Map, so whichever of the two
+    loads first would see a half-built module. Nothing here runs before the package is imported.
+    """
+    global _NESTED
+    if _NESTED is None:
+        from ._array import Array
+        from ._text import Text
+
+        _NESTED = (Map, Text, Array)
+    return _NESTED
+
 
 class Map:
     """A shared map, dict-like and shaped like pycrdt's Map."""
@@ -27,20 +45,20 @@ class Map:
                 self._set(key, item)
 
     def _set(self, key, value) -> None:
-        from ._array import Array
-        from ._text import Text
-
-        if not isinstance(value, (Map, Text, Array)):
+        types = _NESTED or nested_types()
+        if not isinstance(value, types):
             self._ref.set(key, value)
             return
-        if self._ref.contains(key):
-            self._ref.erase(key)
-        if isinstance(value, Text):
-            value._integrate(self._doc, self._ref.make_text(key))
-        elif isinstance(value, Array):
-            value._integrate(self._doc, self._ref.make_array(key))
+        _, text_type, array_type = types
+        ref = self._ref
+        if ref.contains(key):
+            ref.erase(key)
+        if isinstance(value, text_type):
+            value._integrate(self._doc, ref.make_text(key))
+        elif isinstance(value, array_type):
+            value._integrate(self._doc, ref.make_array(key))
         else:
-            value._integrate(self._doc, self._ref.make_child(key))
+            value._integrate(self._doc, ref.make_child(key))
 
     def _check_key(self, key) -> None:
         if not isinstance(key, str):
@@ -93,36 +111,49 @@ class Map:
         return self.integrated.to_json()
 
     def __delitem__(self, key) -> None:
-        self._check_key(key)
-        doc = self.doc
+        if not isinstance(key, str):
+            raise RuntimeError("Key must be of type string")
+        ref = self._ref
+        if ref is None:
+            raise RuntimeError("Not integrated in a document yet")
+        if not ref.contains(key):
+            raise KeyError(key)
+        doc = self._doc
         try:
-            self.integrated.erase(key)
+            ref.erase(key)
         finally:
             doc._raise_observer_errors()
 
     def __getitem__(self, key):
-        from ._array import Array
-        from ._text import Text
-
-        self._check_key(key)
-        ref = self.integrated
-        child = ref.child(key)
-        if child.connected():
-            return Map(_doc=self._doc, _integrated=child)
-        text = ref.child_text(key)
-        if text.connected():
-            return Text(_doc=self._doc, _integrated=text)
-        array = ref.child_array(key)
-        if array.connected():
-            return Array(_doc=self._doc, _integrated=array)
-        return ref.get(key)
+        if not isinstance(key, str):
+            raise RuntimeError("Key must be of type string")
+        ref = self._ref
+        if ref is None:
+            raise RuntimeError("Not integrated in a document yet")
+        kind, value = ref.lookup(key)
+        if kind == _VALUE:
+            return value
+        if kind == _MISSING:
+            raise KeyError(key)
+        if kind == _MAP:
+            return Map(_doc=self._doc, _integrated=value)
+        _, text_type, array_type = _NESTED or nested_types()
+        if kind == _TEXT:
+            return text_type(_doc=self._doc, _integrated=value)
+        return array_type(_doc=self._doc, _integrated=value)
 
     def __setitem__(self, key, value) -> None:
         if not isinstance(key, str):
             raise RuntimeError("Key must be of type string")
-        doc = self.doc
+        ref = self._ref
+        if ref is None:
+            raise RuntimeError("Not integrated in a document yet")
+        doc = self._doc
         try:
-            self._set(key, value)
+            if isinstance(value, _NESTED or nested_types()):
+                self._set(key, value)
+            else:
+                ref.set(key, value)
         finally:
             doc._raise_observer_errors()
 
@@ -134,9 +165,14 @@ class Map:
 
     def get(self, *args):
         key, *default = args
-        if self.__contains__(key):
-            return self[key]
-        return default[0] if default else None
+        if not isinstance(key, str):
+            raise RuntimeError("Key must be of type string")
+        kind, value = self.integrated.lookup(key)
+        if kind == _VALUE:
+            return value
+        if kind == _MISSING:
+            return default[0] if default else None
+        return self[key]
 
     def pop(self, *args):
         key, *default = args
@@ -162,9 +198,10 @@ class Map:
             yield key, self[key]
 
     def clear(self) -> None:
-        doc = self.doc
+        ref = self.integrated
+        doc = self._doc
         try:
-            self.integrated.clear()
+            ref.clear()
         finally:
             doc._raise_observer_errors()
 

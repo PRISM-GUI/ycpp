@@ -80,8 +80,11 @@ class Doc:
         self._doc = _ycpp.Doc(
             _new_client_id() if client_id is None else client_id, not bool(skip_gc)
         )
-        self._guid = str(uuid.uuid4()) if guid is None else guid
+        self._guid = guid
         self._local = threading.local()
+        # Present from the start: reading a threading.local attribute that does not exist costs an
+        # AttributeError inside the C implementation, which is slower than the check it feeds.
+        self._local.errors = []
         self._subscriptions = []
         self._roots = {}
         self._dispatcher = _Dispatcher(self)
@@ -98,7 +101,12 @@ class Doc:
 
     @property
     def guid(self) -> str:
-        return self._guid
+        # Generated on first read: a Doc that never exposes its identifier does not pay for a
+        # uuid4 (an os.urandom call) at construction.
+        value = self._guid
+        if value is None:
+            value = self._guid = str(uuid.uuid4())
+        return value
 
     def _stack(self) -> list:
         stack = getattr(self._local, "stack", None)
@@ -130,7 +138,12 @@ class Doc:
         self._errors().append(error)
 
     def _raise_observer_errors(self) -> None:
-        errors = self._errors()
+        # The common call has nothing to raise. Another thread has no list until one of its observer
+        # callbacks fails, hence the try.
+        try:
+            errors = self._local.errors
+        except AttributeError:
+            return
         if errors:
             exceptions = tuple(errors)
             errors.clear()
@@ -157,7 +170,7 @@ class Doc:
         if entry is None:
             return
         callback, argc = entry
-        event = TransactionEvent(update, before, after, self._event_transaction())
+        event = TransactionEvent(update, before, after, self)
         invoke(self, callback, argc, event)
 
     def _dispatch_map(self, observer: int, payload: dict) -> None:
@@ -165,9 +178,7 @@ class Doc:
         if entry is None:
             return
         target, callback, argc = entry
-        event = MapEvent(
-            target, self._wrap_map_values(payload), self._event_transaction()
-        )
+        event = MapEvent(target, self._wrap_map_values(payload), self)
         invoke(self, callback, argc, event)
 
     def _event_transaction(self) -> Transaction:
@@ -178,7 +189,7 @@ class Doc:
         if entry is None:
             return
         target, callback, argc = entry
-        event = TextEvent(target, delta, self._event_transaction())
+        event = TextEvent(target, delta, self)
         invoke(self, callback, argc, event)
 
     def _dispatch_array(self, observer: int, delta: list) -> None:
@@ -186,7 +197,7 @@ class Doc:
         if entry is None:
             return
         target, callback, argc = entry
-        event = ArrayEvent(target, delta, self._event_transaction())
+        event = ArrayEvent(target, delta, self)
         invoke(self, callback, argc, event)
 
     def _wrap_map_values(self, payload: dict) -> dict:
@@ -280,4 +291,4 @@ class Doc:
         subscription.drop()
 
     def __repr__(self) -> str:
-        return f"Doc(client_id={self.client_id}, guid={self._guid!r})"
+        return f"Doc(client_id={self.client_id}, guid={self.guid!r})"

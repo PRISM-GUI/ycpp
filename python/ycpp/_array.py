@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from . import _ycpp
 from ._event import Subscription, arg_count
-from ._map import Map
+from ._map import _ARRAY, _MAP, _MISSING, _TEXT, _VALUE, Map
 from ._text import Text
 
 
@@ -71,17 +71,22 @@ class Array:
     def type_name(self) -> str:
         return "array"
 
+    def _value_at(self, index: int):
+        """The element at ``index``: a plain value, or a live wrapper for a nested type."""
+        kind, value = self.integrated.lookup(index)
+        if kind == _VALUE:
+            return value
+        if kind == _MISSING:
+            return None
+        if kind == _MAP:
+            return Map(_doc=self._doc, _integrated=value)
+        if kind == _TEXT:
+            return Text(_doc=self._doc, _integrated=value)
+        return Array(_doc=self._doc, _integrated=value)
+
     def _child(self, index: int):
-        ref = self.integrated
-        for accessor, kind in (
-            (ref.child_map, Map),
-            (ref.child_text, Text),
-            (ref.child_array, Array),
-        ):
-            child = accessor(index)
-            if child.connected():
-                return kind(_doc=self._doc, _integrated=child)
-        return None
+        value = self._value_at(index)
+        return value if isinstance(value, (Map, Text, Array)) else None
 
     def to_py(self):
         if self._ref is None:
@@ -91,8 +96,8 @@ class Array:
             ]
         values = []
         for index in range(len(self._ref)):
-            child = self._child(index)
-            values.append(child.to_py() if child is not None else self._ref.get(index))
+            value = self._value_at(index)
+            values.append(value.to_py() if isinstance(value, (Map, Text, Array)) else value)
         return values
 
     def insert(self, index: int, value) -> None:
@@ -107,12 +112,19 @@ class Array:
                     )
                 _replay(doc, doc_ref, value, min(index, len(self)))
             else:
-                self._ref.insert(index, [value])
+                self._ref.insert_one(index, value)
         finally:
             doc._raise_observer_errors()
 
     def append(self, value) -> None:
-        self.insert(len(self), value)
+        if _nested(value):
+            self.insert(len(self), value)
+            return
+        doc = self.doc
+        try:
+            self._ref.append_one(value)
+        finally:
+            doc._raise_observer_errors()
 
     def extend(self, values) -> None:
         doc = self.doc
@@ -122,7 +134,7 @@ class Array:
                 return
             if any(_nested(item) for item in items):
                 for offset, item in enumerate(items):
-                    self._insert_one(len(self) + offset, item)
+                    self.insert(len(self) + offset, item)
             else:
                 self._ref.insert(len(self), items)
         finally:
@@ -135,17 +147,14 @@ class Array:
         length = len(self)
         if isinstance(index, slice):
             start, stop, _ = index.indices(length)
-            return [
-                self._child(position) or self.integrated.get(position)
-                for position in range(start, stop)
-            ]
+            return [self._value_at(position) for position in range(start, stop)]
         if not isinstance(index, int):
             raise TypeError("array indices must be integers or slices")
         if index < 0:
             index += length
         if index < 0 or index >= length:
             raise IndexError("array index out of range")
-        return self._child(index) or self.integrated.get(index)
+        return self._value_at(index)
 
     def __setitem__(self, index, value) -> None:
         doc = self.doc

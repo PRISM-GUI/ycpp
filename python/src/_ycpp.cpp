@@ -62,6 +62,8 @@ const char* error_name(Error error) {
       return "malformed data";
     case Error::unsupported:
       return "unsupported data";
+    case Error::too_deep:
+      return "value nested too deeply";
   }
   return "malformed data";
 }
@@ -297,6 +299,7 @@ public:
   std::size_t size() const;
   bool contains(nb::handle key) const;
   nb::object get(nb::handle key) const;
+  nb::tuple lookup(nb::handle key) const;
   void set(nb::handle key, nb::handle value);
   bool erase(nb::handle key);
   void clear();
@@ -355,6 +358,7 @@ public:
 
   std::size_t length() const;
   nb::object get(std::size_t index) const;
+  nb::tuple lookup(std::size_t index) const;
   nb::list slice(std::ptrdiff_t start, std::ptrdiff_t stop) const;
   LowMap child_map(std::size_t index) const;
   LowText child_text(std::size_t index) const;
@@ -363,6 +367,8 @@ public:
   LowText insert_text(std::size_t index);
   LowArray insert_array(std::size_t index);
   void insert(std::size_t index, nb::handle values);
+  void insert_one(std::size_t index, nb::handle value);
+  void append_one(nb::handle value);
   bool erase(std::size_t index, std::size_t length);
   void clear();
   nb::str to_json() const;
@@ -791,6 +797,83 @@ nb::object LowMap::get(nb::handle key) const {
   return value.has_value() ? from_any(*value) : nb::none();
 }
 
+namespace {
+
+// One item read out of a container: a plain value, or a nested type that only a probe tells from
+// a JSON value or a string of the same shape (a text's snapshot is its string).
+struct LookedUp {
+  int kind = 0;  // 0 missing, 1 value, 2 map, 3 text, 4 array
+  std::optional<Any> value;
+  MapRef map;
+  TextRef text;
+  ArrayRef array;
+};
+
+nb::tuple tag(LowDoc* doc, LookedUp& looked_up) {
+  nb::object payload = nb::none();
+  switch (looked_up.kind) {
+    case 1:
+      payload = from_any(*looked_up.value);
+      break;
+    case 2:
+      payload = nb::cast(LowMap(doc, std::move(looked_up.map)));
+      break;
+    case 3:
+      payload = nb::cast(LowText(doc, std::move(looked_up.text)));
+      break;
+    case 4:
+      payload = nb::cast(LowArray(doc, std::move(looked_up.array)));
+      break;
+    default:
+      break;
+  }
+  return nb::make_tuple(looked_up.kind, payload);
+}
+
+}
+
+nb::tuple LowMap::lookup(nb::handle key) const {
+  const std::string_view name = to_key(key);
+  LookedUp looked_up;
+  {
+    const Work work(doc_->mutex_);
+    looked_up.value = ref_.get(name);
+    if (looked_up.value.has_value()) {
+      looked_up.kind = 1;
+      MapRef source = ref_;
+      switch (looked_up.value->kind()) {
+        case AnyKind::map:
+          looked_up.map = source.map(name);
+          if (looked_up.map.connected()) {
+            looked_up.kind = 2;
+          } else if (looked_up.text = ref_.child_text(name); looked_up.text.connected()) {
+            looked_up.kind = 3;
+          } else if (looked_up.array = ref_.child_array(name); looked_up.array.connected()) {
+            looked_up.kind = 4;
+          }
+          break;
+        case AnyKind::array:
+          looked_up.array = ref_.child_array(name);
+          if (looked_up.array.connected()) {
+            looked_up.kind = 4;
+          } else if (looked_up.map = source.map(name); looked_up.map.connected()) {
+            looked_up.kind = 2;
+          }
+          break;
+        case AnyKind::string:
+          looked_up.text = ref_.child_text(name);
+          if (looked_up.text.connected()) {
+            looked_up.kind = 3;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return tag(doc_, looked_up);
+}
+
 void LowMap::set(nb::handle key, nb::handle value) {
   const std::string_view name = to_key(key);
   const Any converted = to_any(value);
@@ -929,6 +1012,44 @@ nb::object LowArray::get(std::size_t index) const {
   return value.has_value() ? from_any(*value) : nb::none();
 }
 
+nb::tuple LowArray::lookup(std::size_t index) const {
+  LookedUp looked_up;
+  {
+    const Work work(doc_->mutex_);
+    looked_up.value = ref_.get(index);
+    if (looked_up.value.has_value()) {
+      looked_up.kind = 1;
+      switch (looked_up.value->kind()) {
+        case AnyKind::map:
+          looked_up.map = ref_.child_map(index);
+          if (looked_up.map.connected()) {
+            looked_up.kind = 2;
+          } else if (looked_up.text = ref_.child_text(index); looked_up.text.connected()) {
+            looked_up.kind = 3;
+          } else if (looked_up.array = ref_.child_array(index); looked_up.array.connected()) {
+            looked_up.kind = 4;
+          }
+          break;
+        case AnyKind::array:
+          looked_up.array = ref_.child_array(index);
+          if (looked_up.array.connected()) {
+            looked_up.kind = 4;
+          }
+          break;
+        case AnyKind::string:
+          looked_up.text = ref_.child_text(index);
+          if (looked_up.text.connected()) {
+            looked_up.kind = 3;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return tag(doc_, looked_up);
+}
+
 nb::list LowArray::slice(std::ptrdiff_t start, std::ptrdiff_t stop) const {
   std::vector<Any> values;
   {
@@ -955,6 +1076,34 @@ void LowArray::insert(std::size_t index, nb::handle values) {
     const Work work(doc_->mutex_);
     doc_->capture_before();
     inserted = ref_.insert(index, std::span<const Any>(converted.data(), converted.size()));
+  }
+  doc_->drain();
+  if (!inserted) {
+    throw nb::value_error("index out of bounds");
+  }
+}
+
+void LowArray::insert_one(std::size_t index, nb::handle value) {
+  const Any converted = to_any(value);
+  bool inserted = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.insert(index, std::span<const Any>(&converted, 1));
+  }
+  doc_->drain();
+  if (!inserted) {
+    throw nb::value_error("index out of bounds");
+  }
+}
+
+void LowArray::append_one(nb::handle value) {
+  const Any converted = to_any(value);
+  bool inserted = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.insert(ref_.length(), std::span<const Any>(&converted, 1));
   }
   doc_->drain();
   if (!inserted) {
@@ -1239,6 +1388,7 @@ NB_MODULE(_ycpp, module) {
       .def("size", &LowMap::size)
       .def("contains", &LowMap::contains, "key"_a)
       .def("get", &LowMap::get, "key"_a)
+      .def("lookup", &LowMap::lookup, "key"_a)
       .def("set", &LowMap::set, "key"_a, "value"_a.none())
       .def("erase", &LowMap::erase, "key"_a)
       .def("clear", &LowMap::clear)
@@ -1258,6 +1408,9 @@ NB_MODULE(_ycpp, module) {
       .def("__len__", &LowArray::length)
       .def("length", &LowArray::length)
       .def("get", &LowArray::get, "index"_a)
+      .def("lookup", &LowArray::lookup, "index"_a)
+      .def("insert_one", &LowArray::insert_one, "index"_a, "value"_a.none())
+      .def("append_one", &LowArray::append_one, "value"_a.none())
       .def("slice", &LowArray::slice, "start"_a, "stop"_a)
       .def("child_map", &LowArray::child_map, "index"_a)
       .def("child_text", &LowArray::child_text, "index"_a)
