@@ -2,6 +2,8 @@
 #include "ycpp/doc.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <cstddef>
 #include <cstdint>
@@ -357,6 +359,14 @@ void Doc::adopt_keys(Struct& value) {
 }
 
 Slot Doc::integrate(Item item) {
+  // A client's clock is 32 bits on the wire, so a document can run out of it. Every encoder, delete
+  // range and merge assumes a struct ends at or below 2^32 - 1; a local write that would pass it is
+  // refused here (the remote path is already bounded by the decoder). Reaching this needs 4 billion
+  // local edits, so it aborts with a message instead of threading an error through every write.
+  if (std::uint64_t{item.id.clock} + content_length(item.content) > 0xffffffffull) {
+    std::fputs("ycpp: local write past the 32-bit clock space\n", stderr);
+    std::abort();
+  }
   std::optional<Slot> left;
   std::optional<Slot> right;
   if (item.origin.has_value()) {

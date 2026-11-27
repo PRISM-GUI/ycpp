@@ -415,6 +415,9 @@ bool Doc::pending_ready() const {
 
 void Doc::refresh_missing() {
   pending_missing_.clear();
+  if (pending_structs_.empty()) {
+    return;
+  }
   pending_missing_.reserve(pending_structs_.size());
   for (const Struct& value : pending_structs_) {
     pending_missing_.push_back(waiting_id(value));
@@ -428,9 +431,14 @@ void Doc::note_missing(std::span<const ID> waits) {
 }
 
 void Doc::prune_missing() {
-  std::sort(pending_missing_.begin(), pending_missing_.end(), [](const ID& lhs, const ID& rhs) {
+  // Pending structs are held sorted by client and clock, so their waits usually arrive in order
+  // already: one pass to check beats sorting the whole set again on every apply.
+  const auto before = [](const ID& lhs, const ID& rhs) {
     return lhs.client != rhs.client ? lhs.client < rhs.client : lhs.clock < rhs.clock;
-  });
+  };
+  if (!std::is_sorted(pending_missing_.begin(), pending_missing_.end(), before)) {
+    std::sort(pending_missing_.begin(), pending_missing_.end(), before);
+  }
   // The first entry of a client carries the lowest clock: the gate opens as soon as any of its
   // waiting structs could land.
   std::size_t kept = 0;
