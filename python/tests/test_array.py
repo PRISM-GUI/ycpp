@@ -118,3 +118,76 @@ def test_array_root_is_cached():
 def test_array_type_name():
     _, array = build(ycpp)
     assert array.type_name == "array"
+
+
+def test_nested_containers_are_live_wrappers():
+    doc = ycpp.Doc(client_id=11)
+    outer = doc.get("a", type=ycpp.Array)
+    outer.append(ycpp.Map({"v": 1}))
+    outer.append(ycpp.Text("hi"))
+    outer.append(ycpp.Array(["x"]))
+    assert outer.to_py() == [{"v": 1.0}, "hi", ["x"]]
+    assert isinstance(outer[0], ycpp.Map)
+    assert isinstance(outer[1], ycpp.Text)
+    assert isinstance(outer[2], ycpp.Array)
+    outer[2].append("y")
+    outer[1].insert(0, "!")
+    outer[0]["w"] = 2
+    assert outer.to_py() == [{"v": 1.0, "w": 2.0}, "!hi", ["x", "y"]]
+
+
+def test_map_values_may_be_arrays_and_texts():
+    doc = ycpp.Doc(client_id=12)
+    root = doc.get("root", type=ycpp.Map)
+    root["arr"] = ycpp.Array([1])
+    root["txt"] = ycpp.Text("hello")
+    assert isinstance(root["arr"], ycpp.Array)
+    assert isinstance(root["txt"], ycpp.Text)
+    root["arr"].append(2)
+    assert root["arr"].to_py() == [1.0, 2.0]
+    assert root["txt"].to_py() == "hello"
+
+
+def test_nested_containers_survive_a_sync():
+    source = ycpp.Doc(client_id=21)
+    outer = source.get("a", type=ycpp.Array)
+    outer.append(ycpp.Map({"v": 1}))
+    outer.append(ycpp.Array([1, 2]))
+    target = ycpp.Doc(client_id=22)
+    target.apply_update(source.get_update())
+    copy = target.get("a", type=ycpp.Array)
+    assert copy.to_py() == [{"v": 1.0}, [1.0, 2.0]]
+    assert isinstance(copy[0], ycpp.Map)
+    copy[1].append(3)
+    assert copy.to_py() == [{"v": 1.0}, [1.0, 2.0, 3.0]]
+    source.apply_update(target.get_update())
+    assert outer.to_py() == [{"v": 1.0}, [1.0, 2.0, 3.0]]
+
+
+def test_array_events_carry_yjs_deltas():
+    doc = ycpp.Doc(client_id=31)
+    array = doc.get("a", type=ycpp.Array)
+    events = []
+    array.observe(lambda event: events.append(event))
+    array.extend(["x", "y"])
+    array.insert(1, "z")
+    del array[0]
+    assert [event.delta for event in events] == [
+        [{"insert": ["x", "y"]}],
+        [{"retain": 1}, {"insert": ["z"]}],
+        [{"delete": 1}],
+    ]
+    assert all(event.target is array for event in events)
+    assert all(event.path == [] for event in events)
+    assert all(event.transaction is not None for event in events)
+
+
+def test_array_subscription_drop_stops_events():
+    doc = ycpp.Doc(client_id=32)
+    array = doc.get("a", type=ycpp.Array)
+    events = []
+    subscription = array.observe(lambda event: events.append(event.delta))
+    array.append(1)
+    subscription.drop()
+    array.append(2)
+    assert events == [[{"insert": [1]}]]

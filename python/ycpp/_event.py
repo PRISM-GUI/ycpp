@@ -49,6 +49,21 @@ class TextEvent:
         return f"{{delta: {self.delta}, path: {self.path}}}"
 
 
+class ArrayEvent:
+    """An array change: ``delta`` is Yjs's YArrayEvent delta (retain/insert/delete operations)."""
+
+    __slots__ = ("target", "delta", "path", "transaction")
+
+    def __init__(self, target, delta, transaction) -> None:
+        self.target = target
+        self.delta = delta
+        self.path = []
+        self.transaction = transaction
+
+    def __str__(self) -> str:
+        return f"{{delta: {self.delta}, path: {self.path}}}"
+
+
 class TransactionEvent:
     """A document update.
 

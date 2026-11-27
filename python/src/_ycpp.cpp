@@ -244,7 +244,7 @@ class LowText;
 class LowArray;
 
 // What a queued event, or an observer, belongs to.
-enum class Kind { document, map, text };
+enum class Kind { document, map, text, array };
 
 struct Ctx {
   LowDoc* owner = nullptr;
@@ -302,6 +302,10 @@ public:
   void clear();
   LowMap child(nb::handle key) const;
   LowMap make_child(nb::handle key);
+  LowText child_text(nb::handle key) const;
+  LowArray child_array(nb::handle key) const;
+  LowText make_text(nb::handle key);
+  LowArray make_array(nb::handle key);
   nb::list keys() const;
   nb::dict as_dict() const;
   nb::str to_json() const;
@@ -352,6 +356,12 @@ public:
   std::size_t length() const;
   nb::object get(std::size_t index) const;
   nb::list slice(std::ptrdiff_t start, std::ptrdiff_t stop) const;
+  LowMap child_map(std::size_t index) const;
+  LowText child_text(std::size_t index) const;
+  LowArray child_array(std::size_t index) const;
+  LowMap insert_map(std::size_t index);
+  LowText insert_text(std::size_t index);
+  LowArray insert_array(std::size_t index);
   void insert(std::size_t index, nb::handle values);
   bool erase(std::size_t index, std::size_t length);
   void clear();
@@ -385,6 +395,7 @@ struct ObserverEntry {
   Connection connection;
   MapRef map;
   TextRef text;
+  ArrayRef array;
   std::unique_ptr<Ctx> context;
 };
 
@@ -505,6 +516,18 @@ public:
     return observers_.back()->id;
   }
 
+  int observe_array(LowArray array, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::array);
+    entry->array = array.ref();
+    if (!entry->array.connected()) {
+      return 0;
+    }
+    entry->connection = entry->array.observe(&LowDoc::on_array_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
   int observe_map(LowMap map, nb::object callback) {
     DocLock guard(mutex_);
     std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::map);
@@ -581,6 +604,17 @@ public:
     queue_.push_back(std::move(event));
   }
 
+  void queue_array_event(int id, std::span<const Any> delta) {
+    if (delta.empty()) {
+      return;
+    }
+    QueuedEvent event;
+    event.observer = id;
+    event.kind = Kind::array;
+    event.delta.assign(delta.begin(), delta.end());
+    queue_.push_back(std::move(event));
+  }
+
   void queue_map_event(int id, const MapRef& map, std::span<const MapChange> changes) {
     QueuedEvent event;
     event.observer = id;
@@ -630,6 +664,11 @@ private:
   static void on_text_update(void* raw, std::span<const Any> delta) {
     Ctx* context = static_cast<Ctx*>(raw);
     context->owner->queue_text_event(context->id, delta);
+  }
+
+  static void on_array_update(void* raw, std::span<const Any> delta) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    context->owner->queue_array_event(context->id, delta);
   }
 
   std::unique_ptr<ObserverEntry> make_entry(nb::object callback, Kind kind) {
@@ -708,7 +747,7 @@ private:
       if (event.kind == Kind::map) {
         nb::object result = callback(observer, map_payload(event));
         (void)result;
-      } else if (event.kind == Kind::text) {
+      } else if (event.kind == Kind::text || event.kind == Kind::array) {
         nb::object result = callback(observer, delta_payload(event));
         (void)result;
       } else {
@@ -950,6 +989,90 @@ nb::str LowArray::to_json() const {
   return nb::str(text.data(), text.size());
 }
 
+LowMap LowArray::child_map(std::size_t index) const {
+  const Work work(doc_->mutex_);
+  return LowMap(doc_, ref_.child_map(index));
+}
+
+LowText LowArray::child_text(std::size_t index) const {
+  const Work work(doc_->mutex_);
+  return LowText(doc_, ref_.child_text(index));
+}
+
+LowArray LowArray::child_array(std::size_t index) const {
+  const Work work(doc_->mutex_);
+  return LowArray(doc_, ref_.child_array(index));
+}
+
+LowMap LowArray::insert_map(std::size_t index) {
+  MapRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.insert_map(index);
+  }
+  doc_->drain();
+  return LowMap(doc_, child);
+}
+
+LowText LowArray::insert_text(std::size_t index) {
+  TextRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.insert_text(index);
+  }
+  doc_->drain();
+  return LowText(doc_, child);
+}
+
+LowText LowMap::child_text(nb::handle key) const {
+  const std::string_view name = to_key(key);
+  const Work work(doc_->mutex_);
+  return LowText(doc_, ref_.child_text(name));
+}
+
+LowArray LowMap::child_array(nb::handle key) const {
+  const std::string_view name = to_key(key);
+  const Work work(doc_->mutex_);
+  return LowArray(doc_, ref_.child_array(name));
+}
+
+LowText LowMap::make_text(nb::handle key) {
+  const std::string_view name = to_key(key);
+  TextRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.text(name);
+  }
+  doc_->drain();
+  return LowText(doc_, child);
+}
+
+LowArray LowMap::make_array(nb::handle key) {
+  const std::string_view name = to_key(key);
+  ArrayRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.array(name);
+  }
+  doc_->drain();
+  return LowArray(doc_, child);
+}
+
+LowArray LowArray::insert_array(std::size_t index) {
+  ArrayRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.insert_array(index);
+  }
+  doc_->drain();
+  return LowArray(doc_, child);
+}
+
 std::size_t LowText::length() const {
   const Work work(doc_->mutex_);
   return ref_.length();
@@ -1106,6 +1229,7 @@ NB_MODULE(_ycpp, module) {
       .def("observe", &LowDoc::observe, "callback"_a)
       .def("observe_map", &LowDoc::observe_map, "map"_a, "callback"_a)
       .def("observe_text", &LowDoc::observe_text, "text"_a, "callback"_a)
+      .def("observe_array", &LowDoc::observe_array, "array"_a, "callback"_a)
       .def("unobserve", &LowDoc::unobserve, "observer"_a);
 
   nb::class_<LowMap>(module, "MapRef")
@@ -1120,6 +1244,10 @@ NB_MODULE(_ycpp, module) {
       .def("clear", &LowMap::clear)
       .def("child", &LowMap::child, "key"_a)
       .def("make_child", &LowMap::make_child, "key"_a)
+      .def("child_text", &LowMap::child_text, "key"_a)
+      .def("child_array", &LowMap::child_array, "key"_a)
+      .def("make_text", &LowMap::make_text, "key"_a)
+      .def("make_array", &LowMap::make_array, "key"_a)
       .def("keys", &LowMap::keys)
       .def("as_dict", &LowMap::as_dict)
       .def("to_json", &LowMap::to_json);
@@ -1131,6 +1259,12 @@ NB_MODULE(_ycpp, module) {
       .def("length", &LowArray::length)
       .def("get", &LowArray::get, "index"_a)
       .def("slice", &LowArray::slice, "start"_a, "stop"_a)
+      .def("child_map", &LowArray::child_map, "index"_a)
+      .def("child_text", &LowArray::child_text, "index"_a)
+      .def("child_array", &LowArray::child_array, "index"_a)
+      .def("insert_map", &LowArray::insert_map, "index"_a)
+      .def("insert_text", &LowArray::insert_text, "index"_a)
+      .def("insert_array", &LowArray::insert_array, "index"_a)
       .def("insert", &LowArray::insert, "index"_a, "values"_a)
       .def("erase", &LowArray::erase, "index"_a, "length"_a)
       .def("clear", &LowArray::clear)

@@ -95,6 +95,7 @@ class Session:
         self.docs: list[ycpp.Doc] = []
         self.maps: list[ycpp.Map] = []
         self.texts: list[ycpp.Text] = []
+        self.arrays: list[ycpp.Array] = []
         self.mirrors: list[pycrdt.Doc] = []
         self.write_backs: list = []
         # pycrdt and the node oracle are single-threaded, so replication is serialised; the free
@@ -117,6 +118,7 @@ class Session:
             self.docs.append(doc)
             self.maps.append(doc.get("root", type=ycpp.Map))
             self.texts.append(doc.get("text", type=ycpp.Text))
+            self.arrays.append(doc.get("array", type=ycpp.Array))
             if pycrdt is not None:
                 self.mirrors.append(pycrdt.Doc(client_id=client_base + index))
             doc.observe(self._replicator(index))
@@ -168,6 +170,21 @@ class Session:
             del self.texts[index][start : start + count]
             self.oracle.delete(index, start, count)
 
+    def array_insert(self, index: int, position: int, values: list) -> None:
+        with self.lock, self._replaying_text_op():
+            array = self.arrays[index]
+            if position >= len(array):
+                array.extend(values)
+            else:
+                for offset, value in enumerate(values):
+                    array.insert(position + offset, value)
+            self.oracle.array_insert(index, position, values)
+
+    def array_delete(self, index: int, start: int, count: int) -> None:
+        with self.lock, self._replaying_text_op():
+            del self.arrays[index][start : start + count]
+            self.oracle.array_delete(index, start, count)
+
     def text_format(self, index: int, start: int, stop: int, attributes) -> None:
         with self.lock, self._replaying_text_op():
             self.texts[index].format(start, stop, attributes)
@@ -212,6 +229,7 @@ class Session:
         self.check_self_consistency()
         self.check_maps_against_pycrdt()
         self.check_text_against_yjs()
+        self.check_arrays_against_yjs()
 
     def check_self_consistency(self) -> None:
         for index, doc in enumerate(self.docs):
@@ -244,6 +262,13 @@ class Session:
             assert normalise_value(self.maps[index].to_py()) == expected, (
                 f"doc {index} map differs from pycrdt"
             )
+
+    def check_arrays_against_yjs(self) -> None:
+        with self.lock:
+            for index, array in enumerate(self.arrays):
+                assert normalise_value(array.to_py()) == normalise_value(
+                    self.oracle.array(index)
+                ), f"doc {index} array differs from yjs"
 
     def check_text_against_yjs(self) -> None:
         with self.lock:

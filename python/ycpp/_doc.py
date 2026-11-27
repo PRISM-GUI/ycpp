@@ -7,6 +7,7 @@ import weakref
 
 from . import _ycpp
 from ._event import (
+    ArrayEvent,
     MapEvent,
     Subscription,
     TextEvent,
@@ -54,6 +55,11 @@ class _Dispatcher:
         if doc is not None:
             doc._dispatch_text(observer, delta)
 
+    def array_event(self, observer: int, delta: list) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_array(observer, delta)
+
 
 class Doc:
     """A shared document, shaped like pycrdt's Doc."""
@@ -82,6 +88,7 @@ class Doc:
         self._doc_observers = {}
         self._map_observers = {}
         self._text_observers = {}
+        self._array_observers = {}
         for key, value in (init or {}).items():
             self[key] = value
 
@@ -133,6 +140,7 @@ class Doc:
         self._doc_observers.pop(observer, None)
         self._map_observers.pop(observer, None)
         self._text_observers.pop(observer, None)
+        self._array_observers.pop(observer, None)
         self._doc.unobserve(observer)
 
     def _observe_map(self, ref) -> int:
@@ -140,6 +148,9 @@ class Doc:
 
     def _observe_text(self, ref) -> int:
         return self._doc.observe_text(ref, self._dispatcher.text_event)
+
+    def _observe_array(self, ref) -> int:
+        return self._doc.observe_array(ref, self._dispatcher.array_event)
 
     def _dispatch_doc(self, observer: int, update, before, after) -> None:
         entry = self._doc_observers.get(observer)
@@ -168,6 +179,14 @@ class Doc:
             return
         target, callback, argc = entry
         event = TextEvent(target, delta, self._event_transaction())
+        invoke(self, callback, argc, event)
+
+    def _dispatch_array(self, observer: int, delta: list) -> None:
+        entry = self._array_observers.get(observer)
+        if entry is None:
+            return
+        target, callback, argc = entry
+        event = ArrayEvent(target, delta, self._event_transaction())
         invoke(self, callback, argc, event)
 
     def _wrap_map_values(self, payload: dict) -> dict:

@@ -58,6 +58,17 @@ const handlers = {
     Y.applyUpdate(target, Y.encodeStateAsUpdate(source, request.delta ? Y.encodeStateVector(target) : undefined))
     return { ok: true }
   },
+  array_insert: request => {
+    docs[request.doc].getArray('array').insert(request.index, request.values)
+    return { ok: true }
+  },
+  array_delete: request => {
+    docs[request.doc].getArray('array').delete(request.index, request.length)
+    return { ok: true }
+  },
+  array: request => ({
+    json: JSON.stringify(docs[request.doc].getArray('array').toArray()),
+  }),
   text: request => {
     const doc = docs[request.doc]
     const text = doc.getText(root(request))

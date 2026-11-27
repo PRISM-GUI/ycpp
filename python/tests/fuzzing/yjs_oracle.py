@@ -83,6 +83,15 @@ class YjsOracle:
     def sync(self, doc: int, source: int, delta: bool) -> None:
         self._call(cmd="sync", doc=doc, **{"from": source}, delta=delta)
 
+    def array_insert(self, doc: int, index: int, values: list) -> None:
+        self._call(cmd="array_insert", doc=doc, index=index, values=values)
+
+    def array_delete(self, doc: int, index: int, length: int) -> None:
+        self._call(cmd="array_delete", doc=doc, index=index, length=length)
+
+    def array(self, doc: int) -> list:
+        return json.loads(self._call(cmd="array", doc=doc)["json"])
+
     def text(self, doc: int, root: str = "text") -> dict:
         response = self._call(cmd="text", doc=doc, root=root)
         return {

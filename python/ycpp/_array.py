@@ -1,6 +1,26 @@
 from __future__ import annotations
 
 from . import _ycpp
+from ._event import Subscription, arg_count
+from ._map import Map
+from ._text import Text
+
+
+def _nested(value) -> bool:
+    return isinstance(value, (Map, Text, Array))
+
+
+def _replay(doc, ref, item, index: int) -> bool:
+    """Insert one preliminary container as a nested type; False when the item is a plain value."""
+    if isinstance(item, Map):
+        item._integrate(doc, ref.insert_map(index))
+    elif isinstance(item, Text):
+        item._integrate(doc, ref.insert_text(index))
+    elif isinstance(item, Array):
+        item._integrate(doc, ref.insert_array(index))
+    else:
+        return False
+    return True
 
 
 class Array:
@@ -10,14 +30,18 @@ class Array:
         self._doc = _doc
         self._prelim = None if _integrated is not None else list(init or [])
         self._ref = _integrated
+        self._subscriptions = []
 
     def _integrate(self, doc, ref) -> None:
         prelim, self._prelim = self._prelim, None
         self._doc = doc
         self._ref = ref
-        if prelim:
-            with doc.transaction():
-                self._ref.insert(0, prelim)
+        if not prelim:
+            return
+        with doc.transaction():
+            for position, item in enumerate(prelim):
+                if not _replay(doc, ref, item, position):
+                    ref.insert(position, [item])
 
     @property
     def doc(self):
@@ -47,19 +71,43 @@ class Array:
     def type_name(self) -> str:
         return "array"
 
+    def _child(self, index: int):
+        ref = self.integrated
+        for accessor, kind in (
+            (ref.child_map, Map),
+            (ref.child_text, Text),
+            (ref.child_array, Array),
+        ):
+            child = accessor(index)
+            if child.connected():
+                return kind(_doc=self._doc, _integrated=child)
+        return None
+
     def to_py(self):
         if self._ref is None:
             return [
                 item.to_py() if hasattr(item, "to_py") else item
                 for item in (self._prelim or [])
             ]
-        return [self._ref.get(index) for index in range(len(self._ref))]
+        values = []
+        for index in range(len(self._ref)):
+            child = self._child(index)
+            values.append(child.to_py() if child is not None else self._ref.get(index))
+        return values
 
     def insert(self, index: int, value) -> None:
         """Insert one item, like pycrdt: `insert(i, [1, 2])` stores a list as one element."""
         doc = self.doc
         try:
-            self._ref.insert(index, [value])
+            if _nested(value):
+                doc_ref = self._ref
+                if value.is_integrated:
+                    raise ValueError(
+                        "cannot insert a container that is already in a document"
+                    )
+                _replay(doc, doc_ref, value, min(index, len(self)))
+            else:
+                self._ref.insert(index, [value])
         finally:
             doc._raise_observer_errors()
 
@@ -68,9 +116,14 @@ class Array:
 
     def extend(self, values) -> None:
         doc = self.doc
+        items = list(values)
         try:
-            items = list(values)
-            if items:
+            if not items:
+                return
+            if any(_nested(item) for item in items):
+                for offset, item in enumerate(items):
+                    self._insert_one(len(self) + offset, item)
+            else:
                 self._ref.insert(len(self), items)
         finally:
             doc._raise_observer_errors()
@@ -82,14 +135,17 @@ class Array:
         length = len(self)
         if isinstance(index, slice):
             start, stop, _ = index.indices(length)
-            return self.integrated.slice(start, stop)
+            return [
+                self._child(position) or self.integrated.get(position)
+                for position in range(start, stop)
+            ]
         if not isinstance(index, int):
             raise TypeError("array indices must be integers or slices")
         if index < 0:
             index += length
         if index < 0 or index >= length:
             raise IndexError("array index out of range")
-        return self.integrated.get(index)
+        return self._child(index) or self.integrated.get(index)
 
     def __setitem__(self, index, value) -> None:
         doc = self.doc
@@ -110,9 +166,9 @@ class Array:
     def _replace(self, start: int, stop: int, values) -> None:
         if stop > start:
             self._ref.erase(start, stop - start)
-        items = list(values)
-        if items:
-            self._ref.insert(start, items)
+        for offset, item in enumerate(values):
+            if not _replay(self.doc, self._ref, item, start + offset):
+                self._ref.insert(start + offset, [item])
 
     def __delitem__(self, index) -> None:
         doc = self.doc
@@ -133,7 +189,18 @@ class Array:
 
     def __iter__(self):
         for index in range(len(self)):
-            yield self.integrated.get(index)
+            yield self[index]
+
+    def observe(self, callback) -> Subscription:
+        observer = self.doc._observe_array(self.integrated)
+        subscription = Subscription(self.doc, observer)
+        self._doc._array_observers[observer] = (self, callback, arg_count(callback))
+        self._subscriptions.append(subscription)
+        return subscription
+
+    def unobserve(self, subscription) -> None:
+        self._subscriptions.remove(subscription)
+        subscription.drop()
 
     def __eq__(self, other) -> bool:
         if isinstance(other, Array):

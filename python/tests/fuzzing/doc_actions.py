@@ -146,6 +146,47 @@ def text_format(self, peer: int, position: int, span: int, attributes) -> None:
 
 
 @registry.register
+@doc_action(
+    narrate="array append",
+    bundles={"peer": "peers"},
+    strategies={"value": st.one_of(st.integers(-100, 100), st.text(max_size=4), st.booleans())},
+)
+def array_append(self, peer: int, value) -> None:
+    self.session.array_insert(peer, len(self.session.arrays[peer]), [value])
+
+
+@registry.register
+@doc_action(
+    narrate="array insert",
+    bundles={"peer": "peers"},
+    strategies={
+        "position": POSITION,
+        "values": st.lists(
+            st.one_of(st.integers(-100, 100), st.text(max_size=4), st.booleans()),
+            min_size=1,
+            max_size=3,
+        ),
+    },
+)
+def array_insert(self, peer: int, position: int, values) -> None:
+    self.session.array_insert(peer, min(position, len(self.session.arrays[peer])), values)
+
+
+@registry.register
+@doc_action(
+    narrate="array delete",
+    bundles={"peer": "peers"},
+    strategies={"position": POSITION, "span": SPAN},
+)
+def array_delete(self, peer: int, position: int, span: int) -> None:
+    array = self.session.arrays[peer]
+    if span == 0 or len(array) == 0:
+        return
+    start = min(position, len(array) - 1)
+    self.session.array_delete(peer, start, min(len(array) - start, span))
+
+
+@registry.register
 @doc_action(narrate="observe the map and write back", bundles={"peer": "peers"})
 def map_observe_write_back(self, peer: int) -> None:
     root = self.session.maps[peer]

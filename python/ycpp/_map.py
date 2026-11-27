@@ -27,12 +27,20 @@ class Map:
                 self._set(key, item)
 
     def _set(self, key, value) -> None:
-        if not isinstance(value, Map):
+        from ._array import Array
+        from ._text import Text
+
+        if not isinstance(value, (Map, Text, Array)):
             self._ref.set(key, value)
             return
         if self._ref.contains(key):
             self._ref.erase(key)
-        value._integrate(self._doc, self._ref.make_child(key))
+        if isinstance(value, Text):
+            value._integrate(self._doc, self._ref.make_text(key))
+        elif isinstance(value, Array):
+            value._integrate(self._doc, self._ref.make_array(key))
+        else:
+            value._integrate(self._doc, self._ref.make_child(key))
 
     def _check_key(self, key) -> None:
         if not isinstance(key, str):
@@ -93,11 +101,21 @@ class Map:
             doc._raise_observer_errors()
 
     def __getitem__(self, key):
+        from ._array import Array
+        from ._text import Text
+
         self._check_key(key)
-        child = self.integrated.child(key)
+        ref = self.integrated
+        child = ref.child(key)
         if child.connected():
             return Map(_doc=self._doc, _integrated=child)
-        return self.integrated.get(key)
+        text = ref.child_text(key)
+        if text.connected():
+            return Text(_doc=self._doc, _integrated=text)
+        array = ref.child_array(key)
+        if array.connected():
+            return Array(_doc=self._doc, _integrated=array)
+        return ref.get(key)
 
     def __setitem__(self, key, value) -> None:
         if not isinstance(key, str):
