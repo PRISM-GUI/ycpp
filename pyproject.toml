@@ -16,12 +16,9 @@ parity = ["pycrdt"]
 setup = ["-Dpython=enabled", "-Dsimd=sse4.2"]
 
 [tool.cibuildwheel]
-# CPython 3.10-3.14, plus the free-threaded 3.14t/3.15t builds. Identifiers for interpreters a runner
-# does not have are simply not built, so 3.15t is here ahead of its release on purpose.
-build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315t-*"
+# CPython 3.10-3.15 plus the free-threaded 3.14t/3.15t builds (cibuildwheel 4.2+ builds 3.15 by default).
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
 build-frontend = "build"
-# 3.15t needs the prerelease Python; 3.14t ships with cibuildwheel 3.
-enable = ["cpython-prerelease"]
 before-build = "pip install 'meson-python>=0.16.0'"
 # The tests that need node (the Yjs oracle in python/tests/fuzzing) skip themselves when node is not
 # on PATH, so the wheel tests need only pytest and hypothesis; pycrdt tests skip without it.
