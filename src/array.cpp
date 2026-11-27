@@ -27,7 +27,10 @@ Any op_with(std::string_view kind, const Any& value, std::pmr::memory_resource* 
 // one its text, and a nested type the empty map a handle would be created from.
 void append_values(AnyArray& out, const Content& content, std::pmr::memory_resource* memory) {
   if (const auto* any = std::get_if<ContentAny>(&content)) {
-    out.items.insert(out.items.end(), any->values.begin(), any->values.end());
+    out.items.reserve(out.items.size() + any->size());
+    for (std::size_t index = 0; index < any->size(); ++index) {
+      out.items.push_back((*any)[index]);
+    }
     return;
   }
   if (const auto* json = std::get_if<ContentJson>(&content)) {

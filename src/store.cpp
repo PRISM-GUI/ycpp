@@ -157,11 +157,10 @@ const StructStore::ClientStructs* StructStore::find(std::uint64_t client) const 
   if (!clients.empty() && clients.back().client == client) {
     return &clients.back();
   }
-  const std::optional<std::size_t> index =
-      client_table_.find(client_hash(client), [&](std::size_t candidate) {
-        return clients[candidate].client == client;
-      });
-  return index.has_value() ? &clients[*index] : nullptr;
+  const std::size_t index = client_table_.probe(client_hash(client), [&](std::size_t candidate) {
+    return clients[candidate].client == client;
+  });
+  return index == IndexTable::npos ? nullptr : &clients[index];
 }
 
 StructStore::ClientStructs* StructStore::find(std::uint64_t client) {

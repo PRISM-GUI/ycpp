@@ -2,7 +2,10 @@
 #include "ycpp/index.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+
+#include "growth.hpp"
 
 namespace ycpp {
 
@@ -53,36 +56,40 @@ void IndexTable::insert(std::uint64_t hash, std::size_t index) {
 
 void IndexTable::clear() { std::fill(slots_.begin(), slots_.end(), 0); }
 
-KeyIndex::KeyIndex(std::pmr::memory_resource* memory) : entries_(memory), table_(memory) {}
+KeyIndex::KeyIndex(KeyPool* keys, std::pmr::memory_resource* memory)
+    : pool_(keys), entries_(memory), table_(memory) {}
 
 const ID* KeyIndex::find(std::string_view key) const {
   const Entry* match = entry(key);
   return match != nullptr ? &match->id : nullptr;
 }
 
-// The whole entry, so a writer can reuse the interned key it already found.
+// One hash and one probe: the entries name their key by pool slot, so the index does not ask the
+// pool for the slot first (that would hash the key twice per lookup).
 const KeyIndex::Entry* KeyIndex::entry(std::string_view key) const {
   const std::uint64_t hash = hash_text(key);
-  const std::optional<std::size_t> index = table_.find(hash, [&](std::size_t candidate) {
+  const std::size_t index = table_.probe(hash, [&](std::size_t candidate) {
     const Entry& entry = entries_[candidate];
-    return entry.hash == hash && entry.key == key;
+    return entry.tag == hash_tag(hash) && pool_->text(entry.key_slot) == key;
   });
-  return index.has_value() ? &entries_[*index] : nullptr;
+  return index == IndexTable::npos ? nullptr : &entries_[index];
 }
 
 void KeyIndex::assign(std::string_view key, ID id) {
   const std::uint64_t hash = hash_text(key);
-  const std::optional<std::size_t> index = table_.find(hash, [&](std::size_t candidate) {
-    const Entry& entry = entries_[candidate];
-    return entry.hash == hash && entry.key == key;
+  const std::uint32_t slot = pool_->intern_slot(hash, key);
+  const std::size_t index = table_.probe(hash, [&](std::size_t candidate) {
+    return entries_[candidate].key_slot == slot;
   });
-  if (index.has_value()) {
-    entries_[*index].id = id;
+  if (index != IndexTable::npos) {
+    entries_[index].id = id;
     return;
   }
-  entries_.push_back(Entry{key, id, hash});
-  table_.reserve(entries_.size(),
-                 [this](std::size_t entry) { return entries_[entry].hash; });
+  reserve_one(entries_);
+  entries_.push_back(Entry{slot, hash_tag(hash), id});
+  table_.reserve(entries_.size(), [this](std::size_t entry) {
+    return pool_->hash(entries_[entry].key_slot);
+  });
   table_.insert(hash, entries_.size() - 1);
 }
 
@@ -92,39 +99,56 @@ void KeyIndex::clear() {
 }
 
 KeyPool::KeyPool(std::pmr::memory_resource* memory)
-    : arena_(new std::pmr::monotonic_buffer_resource(memory)),
-      keys_(memory),
-      table_(memory) {}
+    : arena_(new std::pmr::monotonic_buffer_resource(memory)), keys_(memory), table_(memory) {}
 
-std::string_view KeyPool::intern(std::string_view key) {
-  const std::uint64_t hash = hash_text(key);
-  const std::optional<std::size_t> existing = table_.find(hash, [&](std::size_t index) {
-    const Key& stored = keys_[index];
-    return stored.hash == hash && stored.text == key;
-  });
-  if (existing.has_value()) {
-    return keys_[*existing].text;
+std::string_view KeyPool::intern(std::string_view key) { return text(intern_slot(key)); }
+
+std::uint32_t KeyPool::intern_slot(std::string_view key) {
+  return intern_slot(hash_text(key), key);
+}
+
+std::uint32_t KeyPool::intern_slot(std::uint64_t hash, std::string_view key) {
+  const std::size_t existing = find_index(hash, key);
+  if (existing != IndexTable::npos) {
+    return static_cast<std::uint32_t>(existing);
   }
-  auto* const copy = static_cast<char*>(arena_->allocate(key.empty() ? 1 : key.size(), 1));
+  if (key.size() > UINT32_MAX) {
+    std::abort();
+  }
+  char* text = static_cast<char*>(arena_->allocate(key.empty() ? 1 : key.size(), 1));
   if (!key.empty()) {
-    std::memcpy(copy, key.data(), key.size());   // an empty view may hold a null data(): UB in memcpy
+    std::memcpy(text, key.data(), key.size());
   }
-  keys_.push_back(Key{std::string_view(copy, key.size()), hash});
-  table_.reserve(keys_.size(), [this](std::size_t index) { return keys_[index].hash; });
+  reserve_one(keys_);
+  keys_.push_back(Key{text, hash, static_cast<std::uint32_t>(key.size())});
+  table_.reserve(keys_.size(), [this](std::size_t index) {
+    return keys_[index].hash;
+  });
   table_.insert(hash, keys_.size() - 1);
-  return keys_.back().text;
+  return static_cast<std::uint32_t>(keys_.size() - 1);
+}
+
+std::optional<std::uint32_t> KeyPool::find(std::string_view key) const {
+  return find_slot(hash_text(key), key);
+}
+
+std::optional<std::uint32_t> KeyPool::find_slot(std::uint64_t hash, std::string_view key) const {
+  const std::size_t index = find_index(hash, key);
+  return index == IndexTable::npos ? std::nullopt
+                                   : std::optional<std::uint32_t>(static_cast<std::uint32_t>(index));
 }
 
 IdSet::IdSet(std::pmr::memory_resource* memory) : ids_(memory), table_(memory) {}
 
 bool IdSet::contains(ID id) const {
   const std::uint64_t hash = hash_id(id);
-  return table_.find(hash, [&](std::size_t candidate) { return ids_[candidate] == id; }).has_value();
+  return table_.probe(hash, [&](std::size_t candidate) { return ids_[candidate] == id; }) !=
+         IndexTable::npos;
 }
 
 void IdSet::add(ID id) {
   const std::uint64_t hash = hash_id(id);
-  if (table_.find(hash, [&](std::size_t candidate) { return ids_[candidate] == id; }).has_value()) {
+  if (contains(id)) {
     return;
   }
   ids_.push_back(id);

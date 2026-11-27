@@ -23,13 +23,6 @@ std::int64_t apply_sign(std::uint64_t magnitude, bool negative) {
   return negative ? -static_cast<std::int64_t>(magnitude) : static_cast<std::int64_t>(magnitude);
 }
 
-void append_big_endian(std::pmr::vector<byte>& buffer, std::uint64_t value, std::size_t width) {
-  for (std::size_t shift = (width - 1) * 8; shift != 0; shift -= 8) {
-    buffer.push_back(static_cast<byte>(value >> shift));
-  }
-  buffer.push_back(static_cast<byte>(value));
-}
-
 std::uint64_t read_big_endian(std::span<const byte> bytes) {
   std::uint64_t value = 0;
   for (const byte current : bytes) {
@@ -41,6 +34,14 @@ std::uint64_t read_big_endian(std::span<const byte> bytes) {
 }
 
 Encoder::Encoder(std::pmr::memory_resource* memory) : buffer_(memory) {}
+
+void Encoder::write_big_endian(std::uint64_t value, std::size_t width) {
+  byte bytes[8] = {};
+  for (std::size_t index = 0; index < width; ++index) {
+    bytes[index] = static_cast<byte>(value >> ((width - 1 - index) * 8));
+  }
+  buffer_.insert(buffer_.end(), bytes, bytes + width);
+}
 
 void Encoder::write_var_uint(std::uint64_t value) {
   while (value > 0x7f) {
@@ -77,20 +78,18 @@ void Encoder::write_var_uint8_array(std::span<const byte> value) {
   buffer_.insert(buffer_.end(), value.begin(), value.end());
 }
 
-void Encoder::write_uint8(byte value) {
-  buffer_.push_back(value);
-}
+void Encoder::write_uint8(byte value) { buffer_.push_back(value); }
 
 void Encoder::write_float32(float value) {
-  append_big_endian(buffer_, std::bit_cast<std::uint32_t>(value), 4);
+  write_big_endian(std::bit_cast<std::uint32_t>(value), 4);
 }
 
 void Encoder::write_float64(double value) {
-  append_big_endian(buffer_, std::bit_cast<std::uint64_t>(value), 8);
+  write_big_endian(std::bit_cast<std::uint64_t>(value), 8);
 }
 
 void Encoder::write_big_int64(std::int64_t value) {
-  append_big_endian(buffer_, std::bit_cast<std::uint64_t>(value), 8);
+  write_big_endian(std::bit_cast<std::uint64_t>(value), 8);
 }
 
 Decoder::Decoder(std::span<const byte> data, std::pmr::memory_resource* memory)

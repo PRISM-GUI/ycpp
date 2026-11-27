@@ -14,6 +14,8 @@
 
 namespace ycpp {
 
+class Doc;
+
 class Encoder {
 public:
   explicit Encoder(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
@@ -33,6 +35,8 @@ public:
   std::pmr::memory_resource* memory() const { return buffer_.get_allocator().resource(); }
 
 private:
+  void write_big_endian(std::uint64_t value, std::size_t width);
+
   std::pmr::vector<byte> buffer_;
 };
 

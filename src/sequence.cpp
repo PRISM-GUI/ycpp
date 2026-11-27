@@ -55,14 +55,14 @@ std::pmr::vector<Content> pack(std::span<const Any> values, std::pmr::memory_res
       continue;
     }
     if (!run.empty()) {
-      chunks.push_back(Content{ContentAny{std::move(run)}});
+      chunks.push_back(Content{std::in_place_type<ContentAny>, std::move(run)});
       run = std::pmr::vector<Any>(memory);
     }
     const std::span<const byte> bytes = value.as_binary();
     chunks.push_back(Content{ContentBinary{std::pmr::vector<byte>(bytes.begin(), bytes.end(), memory)}});
   }
   if (!run.empty()) {
-    chunks.push_back(Content{ContentAny{std::move(run)}});
+    chunks.push_back(Content{std::in_place_type<ContentAny>, std::move(run)});
   }
   return chunks;
 }
@@ -85,7 +85,7 @@ std::size_t Doc::sequence_length(std::optional<ID> parent, std::string_view name
 std::optional<Any> Doc::content_element(const Content& content, std::uint32_t offset) const {
   switch (content_kind(content)) {
     case ContentKind::any: {
-      const std::pmr::vector<Any>& values = std::get<ContentAny>(content).values;
+      const ContentAny& values = std::get<ContentAny>(content);
       return offset < values.size() ? std::optional<Any>(values[offset]) : std::nullopt;
     }
     case ContentKind::json: {

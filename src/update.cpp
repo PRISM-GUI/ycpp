@@ -150,6 +150,16 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       if (!count) {
         return std::unexpected(count.error());
       }
+      if (*count == 0) {
+        return Content{std::in_place_type<ContentAny>};
+      }
+      if (*count == 1) {
+        auto value = decoder.read_any();
+        if (!value) {
+          return std::unexpected(value.error());
+        }
+        return Content{std::in_place_type<ContentAny>, std::move(*value)};
+      }
       std::pmr::vector<Any> values(decoder.memory());
       for (std::uint64_t index = 0; index < *count; ++index) {
         auto value = decoder.read_any();
@@ -158,7 +168,7 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
         }
         values.push_back(std::move(*value));
       }
-      return Content{ContentAny{std::move(values)}};
+      return Content{std::in_place_type<ContentAny>, std::move(values)};
     }
     case 9: {
       auto guid = decoder.read_var_string();
@@ -335,9 +345,9 @@ struct ContentWriter {
   }
 
   void operator()(const ContentAny& value) const {
-    encoder.write_var_uint(value.values.size() - offset);
-    for (std::size_t index = offset; index < value.values.size(); ++index) {
-      encoder.write_any(value.values[index]);
+    encoder.write_var_uint(value.size() - offset);
+    for (std::size_t index = offset; index < value.size(); ++index) {
+      encoder.write_any(value[index]);
     }
   }
 

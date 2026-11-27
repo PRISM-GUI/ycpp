@@ -17,6 +17,8 @@ endforeach
 test_sources = {
   'encoding': 'test_encoding.cpp',
   'any': 'test_any.cpp',
+  'content': 'test_content.cpp',
+  'index': 'test_index.cpp',
   'ids': 'test_ids.cpp',
   'doc': 'test_doc.cpp',
   'sequence': 'test_sequence.cpp',

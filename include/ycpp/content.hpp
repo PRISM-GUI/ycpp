@@ -1,6 +1,7 @@
 // yjs/src/structs/Content.js and Content{Any,Binary,Deleted,Doc,Embed,Format,JSON,String,Type}.js
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory_resource>
 #include <string>
@@ -65,8 +66,38 @@ struct ContentType {
   std::pmr::string node_name;
 };
 
-struct ContentAny {
-  std::pmr::vector<Any> values;
+// Consecutive JSON values. A map entry holds exactly one value, and that is the common case: keeping
+// it in the item itself saves the allocation of a one-element run, while a real run still gets the
+// vector. The variants are empty, exactly one value, or two or more.
+class ContentAny {
+public:
+  ContentAny() = default;
+  explicit ContentAny(std::pmr::vector<Any> values);
+  explicit ContentAny(const Any& value);
+  explicit ContentAny(Any&& value);
+  ContentAny(const ContentAny&) = default;
+  // Written out rather than defaulted: the variant's generated move visits every arm through a
+  // dispatch table, and this type is moved several times for every value a map entry takes.
+  ContentAny(ContentAny&& other) noexcept;
+  ContentAny& operator=(const ContentAny&) = default;
+  ContentAny& operator=(ContentAny&& other) noexcept;
+  ~ContentAny() = default;
+
+  std::size_t size() const;
+  bool empty() const { return size() == 0; }
+  const Any& operator[](std::size_t index) const;
+  const Any& back() const { return (*this)[size() - 1]; }
+
+  std::size_t capacity() const;
+  void reserve(std::size_t needed, std::pmr::memory_resource* memory);
+  // Moves `tail` onto the end, growing like a JS array so a run merges in linear time.
+  void append(ContentAny&& tail, std::pmr::memory_resource* memory);
+
+private:
+  // Moves the values into a vector, so appending has one shape to work with whatever arm was held.
+  std::pmr::vector<Any> release(std::pmr::memory_resource* memory);
+
+  std::variant<std::monostate, Any, std::pmr::vector<Any>> values_;
 };
 
 struct ContentDoc {

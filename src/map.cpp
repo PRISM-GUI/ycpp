@@ -26,9 +26,7 @@ Content value_content(const Any& value, std::pmr::memory_resource* memory) {
     const std::span<const byte> bytes = value.as_binary();
     return ContentBinary{std::pmr::vector<byte>(bytes.begin(), bytes.end(), memory)};
   }
-  std::pmr::vector<Any> values(memory);
-  values.push_back(value);
-  return ContentAny{std::move(values)};
+  return Content{std::in_place_type<ContentAny>, value};
 }
 
 }
@@ -221,7 +219,7 @@ void MapRef::for_each(Visitor visitor, void* context) const {
     }
     const std::optional<Any> value = doc()->item_any(*item);
     if (value.has_value()) {
-      visitor(context, entry.key, *value);
+      visitor(context, box->keys.key(entry), *value);
     }
   }
 }

@@ -104,6 +104,10 @@ Doc::Doc(Doc&& other) noexcept
       last_observer_(other.last_observer_),
       marker_clock_(other.marker_clock_) {
   lifetime_->doc = this;
+  // A key index points at the document's pool, whose address just changed with the document.
+  for (const std::unique_ptr<Container>& box : containers_) {
+    box->keys.rebind(&keys_);
+  }
   // The moved-from document keeps a block of its own so its destructor has something to clear.
   other.lifetime_ = std::make_shared<DocLifetime>(DocLifetime{nullptr});
 }
@@ -1053,7 +1057,8 @@ void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string
   }
   // A key that is already in the container is already interned; a new one is interned once here
   // rather than twice (once for the parent block, once for the key).
-  const std::string_view stored_key = existing != nullptr ? existing->key : keys_.intern(key);
+  const std::string_view stored_key =
+      existing != nullptr ? keys_.text(existing->key_slot) : keys_.intern(key);
   Item item{};
   item.id = ID{client_id_, store_.state_of(client_id_)};
   item.origin = origin;
@@ -1212,7 +1217,7 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
 std::optional<Any> Doc::content_any(const Content& content) const {
   switch (content_kind(content)) {
     case ContentKind::any: {
-      const auto& values = std::get<ContentAny>(content).values;
+      const ContentAny& values = std::get<ContentAny>(content);
       if (values.empty()) {
         return std::nullopt;
       }
@@ -1278,7 +1283,7 @@ Any Doc::container_any(std::optional<ID> parent, std::string_view name, std::uin
       }
       std::optional<Any> value = item_any(*item, depth);
       if (value.has_value()) {
-        entries.entries.emplace_back(entry.key, std::move(*value));
+        entries.entries.emplace_back(box->keys.key(entry), std::move(*value));
       }
     }
   }
@@ -1288,7 +1293,7 @@ Any Doc::container_any(std::optional<ID> parent, std::string_view name, std::uin
 std::string Doc::scalar_json(const Item& item) const {
   switch (content_kind(item.content)) {
     case ContentKind::any: {
-      const auto& values = std::get<ContentAny>(item.content).values;
+      const ContentAny& values = std::get<ContentAny>(item.content);
       return values.empty() ? "null" : ycpp::to_json(values.back());
     }
     case ContentKind::string:
@@ -1321,7 +1326,7 @@ std::vector<Doc::JsonEntry> Doc::live_entries(const Container& box) const {
     if (item == nullptr || item->deleted) {
       continue;
     }
-    entries.push_back(JsonEntry{entry.key, entry.id});
+    entries.push_back(JsonEntry{box.keys.key(entry), entry.id});
   }
   std::sort(entries.begin(), entries.end(),
             [](const JsonEntry& lhs, const JsonEntry& rhs) { return lhs.key < rhs.key; });

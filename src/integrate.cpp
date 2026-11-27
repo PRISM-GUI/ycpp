@@ -74,6 +74,28 @@ std::pmr::vector<T> copy_tail(const std::pmr::vector<T>& values, std::size_t fro
                              memory);
 }
 
+std::pmr::vector<Any> copy_head(const ContentAny& values, std::size_t count,
+                                std::pmr::memory_resource* memory) {
+  const std::size_t end = std::min(count, values.size());
+  std::pmr::vector<Any> head(memory);
+  head.reserve(end);
+  for (std::size_t index = 0; index < end; ++index) {
+    head.push_back(values[index]);
+  }
+  return head;
+}
+
+std::pmr::vector<Any> copy_tail(const ContentAny& values, std::size_t from,
+                                std::pmr::memory_resource* memory) {
+  const std::size_t start = std::min(from, values.size());
+  std::pmr::vector<Any> tail(memory);
+  tail.reserve(values.size() - start);
+  for (std::size_t index = start; index < values.size(); ++index) {
+    tail.push_back(values[index]);
+  }
+  return tail;
+}
+
 // Item.getMissing collects an item whose left or right neighbour is a GC struct.
 bool neighbour_gc(const StructStore& store, ID id) {
   const std::optional<Slot> slot = store.locate(id);
@@ -120,7 +142,8 @@ Content content_prefix(const Content& content, std::uint32_t len, std::pmr::memo
     case ContentKind::json:
       return Content{ContentJson{copy_head(std::get<ContentJson>(content).values, len, memory)}};
     case ContentKind::any:
-      return Content{ContentAny{copy_head(std::get<ContentAny>(content).values, len, memory)}};
+      return Content{std::in_place_type<ContentAny>,
+                     copy_head(std::get<ContentAny>(content), len, memory)};
     default:
       return content;
   }
@@ -143,7 +166,8 @@ Content content_suffix(const Content& content, std::uint32_t from, std::pmr::mem
     case ContentKind::json:
       return Content{ContentJson{copy_tail(std::get<ContentJson>(content).values, from, memory)}};
     case ContentKind::any:
-      return Content{ContentAny{copy_tail(std::get<ContentAny>(content).values, from, memory)}};
+      return Content{std::in_place_type<ContentAny>,
+                     copy_tail(std::get<ContentAny>(content), from, memory)};
     default:
       return content;
   }
@@ -177,7 +201,7 @@ Doc::Container& Doc::container_item(ID parent) {
 
 void Doc::add_container(std::optional<ID> parent, std::string_view name) {
   containers_.push_back(std::make_unique<Container>(Container{
-      parent, keys_.intern(name), no_slot, KeyIndex(memory_), 0, 0,
+      parent, keys_.intern(name), no_slot, KeyIndex(&keys_, memory_), 0, 0,
       std::pmr::vector<SequenceMarker>(memory_)}));
   // The table holds container indices, so it survives containers_ moving; a rehash asks each
   // container for its own key again.
@@ -206,18 +230,18 @@ const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_
       last_container_name_.data() == name.data() && last_container_name_.size() == name.size()) {
     return last_container_;
   }
-  const std::optional<std::size_t> index =
-      container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
-        const Container& box = *containers_[candidate];
-        return parent.has_value() ? box.parent == parent
-                                  : (!box.parent.has_value() && box.name == name);
-      });
-  if (!index.has_value()) {
+  const std::size_t index =
+      container_table_.probe(container_hash(parent, name), [&](std::size_t candidate) {
+    const Container& box = *containers_[candidate];
+    return parent.has_value() ? box.parent == parent
+                              : (!box.parent.has_value() && box.name == name);
+  });
+  if (index == IndexTable::npos) {
     return nullptr;
   }
   // Remembered as the container states itself, not as the caller spelled it: the next lookup of the
   // same container holds its interned name and matches on the pointer.
-  const Container& box = *containers_[*index];
+  const Container& box = *containers_[index];
   last_container_ = &box;
   last_container_parent_ = box.parent;
   last_container_name_ = box.name;
@@ -758,7 +782,7 @@ std::uint64_t content_slots(const Content& content) {
     return json->values.size();
   }
   if (const auto* any = std::get_if<ContentAny>(&content)) {
-    return any->values.size();
+    return any->size();
   }
   return 0;
 }
@@ -786,9 +810,7 @@ bool Doc::merge_content(Content& left, Content& right) {
     return true;
   }
   if (auto* any = std::get_if<ContentAny>(&left)) {
-    std::pmr::vector<Any>& tail = std::get<ContentAny>(right).values;
-    any->values.insert(any->values.end(), std::make_move_iterator(tail.begin()),
-                       std::make_move_iterator(tail.end()));
+    any->append(std::move(std::get<ContentAny>(right)), memory_);
     return true;
   }
   return false;
@@ -810,7 +832,7 @@ void Doc::reserve_content(Content& target, std::uint64_t added) {
     return;
   }
   if (auto* any = std::get_if<ContentAny>(&target)) {
-    any->values.reserve(grow(any->values.size(), any->values.capacity()));
+    any->reserve(grow(any->size(), any->capacity()), memory_);
   }
 }
 
