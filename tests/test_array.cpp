@@ -400,3 +400,49 @@ TEST_CASE("merging a long content run stays linear in memory") {
                      << " bytes of content");
   CHECK_LT(merge_bytes, 4 * content);
 }
+
+TEST_CASE("nested element accessors return only the requested kind") {
+  Doc doc(1);
+  ArrayRef array = doc.array("a");
+  const MapRef map0 = array.insert_map(0);
+  const TextRef text1 = array.insert_text(1);
+  const ArrayRef array2 = array.insert_array(2);
+  REQUIRE(map0.connected());
+  REQUIRE(text1.connected());
+  REQUIRE(array2.connected());
+  REQUIRE(array.push_back(Any{1}));
+
+  const ArrayRef handle = doc.array("a");
+  CHECK(handle.child_map(0).connected());
+  CHECK(handle.child_map(0).same_as(map0));
+  CHECK_FALSE(handle.child_text(0).connected());
+  CHECK_FALSE(handle.child_array(0).connected());
+
+  CHECK(handle.child_text(1).same_as(text1));
+  CHECK_FALSE(handle.child_map(1).connected());
+  CHECK_FALSE(handle.child_array(1).connected());
+
+  CHECK(handle.child_array(2).same_as(array2));
+  CHECK_FALSE(handle.child_map(2).connected());
+  CHECK_FALSE(handle.child_text(2).connected());
+
+  for (const std::size_t index : {std::size_t{3}, std::size_t{4}}) {
+    CHECK_FALSE(handle.child_map(index).connected());
+    CHECK_FALSE(handle.child_text(index).connected());
+    CHECK_FALSE(handle.child_array(index).connected());
+  }
+  CHECK_FALSE(ArrayRef{}.child_array(0).connected());
+}
+
+TEST_CASE("a nested array holds its own elements") {
+  Doc doc(1);
+  ArrayRef outer = doc.array("a");
+  ArrayRef inner = outer.insert_array(0);
+  REQUIRE(inner.connected());
+  REQUIRE(inner.push_back(Any{"x"}));
+  REQUIRE(inner.push_back(Any{"y"}));
+  CHECK_EQ(inner.to_json(), R"(["x","y"])");
+  CHECK_EQ(outer.to_json(), R"([["x","y"]])");
+  CHECK_EQ(outer.length(), 1u);
+  CHECK(outer.child_array(0).same_as(inner));
+}

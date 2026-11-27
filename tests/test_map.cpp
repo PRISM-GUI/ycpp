@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "ycpp/encoding.hpp"
+#include "ycpp/array.hpp"
 #include "ycpp/map.hpp"
 #include "ycpp/text.hpp"
 
@@ -629,4 +630,50 @@ TEST_CASE("a value nested too deeply is refused instead of poisoning the documen
   REQUIRE(!formatted.has_value());
   CHECK_EQ(formatted.error(), Error::too_deep);
   CHECK_EQ(doc.to_json("root"), peer.to_json("root"));
+}
+
+TEST_CASE("a handle only opens the nested type its key holds") {
+  Doc doc(11);
+  MapRef root = doc.map("root");
+  TextRef text = root.text("k");
+  REQUIRE(text.connected());
+  REQUIRE(text.insert(0, "hi").has_value());
+
+  // The same key is a text and nothing else: the other handles stay null and write nothing.
+  CHECK(root.text("k").connected());
+  CHECK_FALSE(root.map("k").connected());
+  CHECK_FALSE(root.array("k").connected());
+  REQUIRE(root.get("k").has_value());
+  CHECK_EQ(root.get("k").value().as_string(), std::string_view("hi"));
+
+  Doc peer(12, false);
+  REQUIRE(peer.apply_update(doc.encode_state_as_update()).has_value());
+  CHECK_EQ(peer.map("root").text("k").to_string(), std::string("hi"));
+  CHECK_FALSE(peer.map("root").map("k").connected());
+  CHECK_FALSE(peer.map("root").array("k").connected());
+}
+
+TEST_CASE("nested lookups reject a value or a nested type of another kind") {
+  Doc doc(1);
+  MapRef root = doc.map("root");
+  REQUIRE(root.set("m", Any{1}).has_value());
+  REQUIRE(root.map("nested").connected());
+  REQUIRE(root.array("items").connected());
+  REQUIRE(root.text("label").connected());
+
+  CHECK(root.child("nested").has_value());
+  CHECK_FALSE(root.child_array("nested").connected());
+  CHECK_FALSE(root.child_text("nested").connected());
+
+  CHECK(root.child_array("items").connected());
+  CHECK_FALSE(root.child("items").has_value());
+  CHECK_FALSE(root.child_text("items").connected());
+
+  CHECK(root.child_text("label").connected());
+  CHECK_FALSE(root.child("label").has_value());
+  CHECK_FALSE(root.child_array("label").connected());
+
+  CHECK_FALSE(root.child_array("m").connected());
+  CHECK_FALSE(root.child_array("missing").connected());
+  CHECK_FALSE(MapRef{}.child_text("label").connected());
 }

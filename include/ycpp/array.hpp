@@ -46,6 +46,12 @@ public:
   TextRef insert_text(std::size_t index);
   ArrayRef insert_array(std::size_t index);
 
+  // Read-only lookups of an existing element: a disconnected handle when the index is out of range,
+  // the element is not a nested type, or it is a nested type of another kind.
+  MapRef child_map(std::size_t index) const;
+  TextRef child_text(std::size_t index) const;
+  ArrayRef child_array(std::size_t index) const;
+
   // One call per transaction that changed this array, with Yjs's YArrayEvent delta.
   Connection observe(ArrayObserver observer, void* context = nullptr);
 

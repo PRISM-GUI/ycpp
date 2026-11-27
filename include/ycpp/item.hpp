@@ -52,6 +52,17 @@ struct Skip {
 
 using Struct = std::variant<Item, Gc, Skip>;
 
+// Every handle factory and child accessor goes through this one check: an item is a handle for a
+// nested type only when it holds exactly that type. A key or index holding a YText would otherwise
+// open as a YMap, and a local write would land in a container of the wrong kind.
+inline const Item* nested_type(const Item* item, std::uint32_t type_ref) {
+  if (item == nullptr || item->deleted) {
+    return nullptr;
+  }
+  const ContentType* type = std::get_if<ContentType>(&item->content);
+  return type != nullptr && type->type_ref == type_ref ? item : nullptr;
+}
+
 // Handle into a StructStore: which client's array, which index in it. Pointers cannot be used,
 // the arrays move when a client gains structs.
 struct ItemRef {

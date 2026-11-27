@@ -444,8 +444,9 @@ bool Doc::sequence_erase(std::optional<ID> parent, std::string_view name, std::s
   return true;
 }
 
-std::optional<Any> Doc::sequence_get(std::optional<ID> parent, std::string_view name,
-                                     std::size_t index) const {
+std::optional<Doc::SequenceElement> Doc::sequence_element(std::optional<ID> parent,
+                                                          std::string_view name,
+                                                          std::size_t index) const {
   const Container* box = find_sequence(parent, name);
   if (box == nullptr) {
     return std::nullopt;
@@ -464,16 +465,26 @@ std::optional<Any> Doc::sequence_get(std::optional<ID> parent, std::string_view 
     if (visible(*item)) {
       const std::uint32_t length = content_length(item->content);
       if (remaining < length) {
-        // A nested type is one element: it reads back as a snapshot of its contents, as Y.Map and
-        // Y.Array do, not as an opaque value.
-        return content_kind(item->content) == ContentKind::type ? item_any(*item)
-                                                               : content_element(item->content, remaining);
+        return SequenceElement{item, remaining};
       }
       remaining -= length;
     }
     node = item->right;
   }
   return std::nullopt;
+}
+
+std::optional<Any> Doc::sequence_get(std::optional<ID> parent, std::string_view name,
+                                     std::size_t index) const {
+  const std::optional<SequenceElement> element = sequence_element(parent, name, index);
+  if (!element.has_value()) {
+    return std::nullopt;
+  }
+  // A nested type is one element: it reads back as a snapshot of its contents, as Y.Map and Y.Array
+  // do, not as an opaque value.
+  return content_kind(element->item->content) == ContentKind::type
+             ? item_any(*element->item)
+             : content_element(element->item->content, element->offset);
 }
 
 std::vector<Any> Doc::sequence_slice(std::optional<ID> parent, std::string_view name,

@@ -121,6 +121,27 @@ const scenarios = [
     ]
   },
   {
+    // Markers recorded on the right half of a split item, then shifted by a nested insert in the
+    // middle: every later insert has to land where Yjs puts it.
+    name: 'search markers survive a nested insert in front of them',
+    gc: false,
+    peers: 2,
+    ops: [
+      { do: 'observe', peer: 0, target: 'a' },
+      { do: 'insert', peer: 0, target: 'a', index: 0, values: Array.from({ length: 30 }, (_, i) => i) },
+      { do: 'sync', from: 0, to: 1 },
+      { do: 'insert', peer: 1, target: 'a', index: 15, values: ['mid'] },
+      { do: 'sync', from: 1, to: 0 },
+      { do: 'insert', peer: 0, target: 'a', index: 20, values: ['a'] },
+      { do: 'insert', peer: 0, target: 'a', index: 25, values: ['b'] },
+      { do: 'insert', peer: 0, target: 'a', index: 28, values: ['c'] },
+      { do: 'insert_map', peer: 0, index: 8, writes: [['k', 1]] },
+      { do: 'insert', peer: 0, target: 'a', index: 26, values: ['d'] },
+      { do: 'insert', peer: 0, target: 'a', index: 29, values: ['e'] },
+      { do: 'sync', from: 0, to: 1 }
+    ]
+  },
+  {
     name: 'map child array and text written on both peers',
     gc: true,
     peers: 2,

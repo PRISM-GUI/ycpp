@@ -24,7 +24,7 @@ benchmarks_link_args = [
   '-Wl,--wrap=posix_memalign',
 ]
 
-foreach bench : [['map_bench', map_sources], ['text_bench', text_sources]]
+foreach bench : [['map_bench', map_sources]]
   executable(
     bench[0],
     shared_sources + bench[1],
@@ -33,3 +33,13 @@ foreach bench : [['map_bench', map_sources], ['text_bench', text_sources]]
     link_args: benchmarks_link_args,
   )
 endforeach
+
+if get_option('text').enabled()
+  executable(
+    'text_bench',
+    shared_sources + text_sources,
+    dependencies: benchmarks_deps,
+    cpp_args: benchmarks_args,
+    link_args: benchmarks_link_args,
+  )
+endif

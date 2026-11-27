@@ -49,6 +49,10 @@ public:
 
   // The map the key already holds, if it holds one: unlike map(), no value is created.
   std::optional<MapRef> child(std::string_view key) const;
+  // Read-only lookups of an existing nested array/text: a disconnected handle when the key is
+  // absent or holds a value or a nested type of another kind.
+  ArrayRef child_array(std::string_view key) const;
+  TextRef child_text(std::string_view key) const;
 
   // Visits every key whose value reads back as an Any. Nested maps are reached with map(), and
   // their snapshots stop at max_any_depth like get().

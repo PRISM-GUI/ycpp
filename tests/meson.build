@@ -18,21 +18,28 @@ test_sources = {
   'encoding': 'test_encoding.cpp',
   'any': 'test_any.cpp',
   'ids': 'test_ids.cpp',
-  'update': 'test_update.cpp',
   'doc': 'test_doc.cpp',
-  'map': 'test_map.cpp',
   'sequence': 'test_sequence.cpp',
-  'differential': 'test_differential.cpp',
   'monkey': 'test_monkey.cpp',
   'observe_race': 'test_observe_race.cpp',
   'pending': 'test_pending.cpp',
+  'relay': 'test_relay.cpp',
 }
-if get_option('array').enabled()
-  test_sources += {'array': 'test_array.cpp'}
+
+# A suite that drives a type needs the type compiled in: a build without it skips the suite instead
+# of failing to link against handles that are not there.
+if text_enabled
+  test_sources += {
+    'update': 'test_update.cpp',
+    'differential': 'test_differential.cpp',
+    'text': 'test_text.cpp',
+    'text_remote': 'test_text_remote.cpp',
+  }
 endif
-if get_option('text').enabled()
-  test_sources += {'text': 'test_text.cpp'}
-  test_sources += {'text_remote': 'test_text_remote.cpp'}
+
+if text_enabled and array_enabled
+  test_sources += {'array': 'test_array.cpp'}
+  test_sources += {'map': 'test_map.cpp'}
 endif
 
 foreach name, source : test_sources

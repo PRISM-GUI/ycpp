@@ -23,6 +23,16 @@ for tool in "$cxx" "$size"; do
   fi
 done
 
+# The map-only configuration: what a board that only needs maps has to carry. Text and array are
+# compiled out, so their objects are neither built nor linked here.
+mkdir -p "$build/include/ycpp"
+cat > "$build/include/ycpp/config.hpp" <<'EOF'
+#pragma once
+
+#define YCPP_FEATURE_TEXT 0
+#define YCPP_FEATURE_ARRAY 0
+EOF
+
 # A board build has no exception runtime and no host headers, so the program only uses what ycpp
 # itself needs.
 cat > "$build/main.cpp" <<'EOF'
@@ -98,7 +108,7 @@ extern "C" int run() {
 EOF
 
 flags="-std=c++23 -Os -DNDEBUG -mcpu=cortex-m7 -mthumb -fno-exceptions -fno-rtti -fno-threadsafe-statics \
-  -ffunction-sections -fdata-sections -Wno-psabi -I$root/include -DYCPP_MAX_ANY_DEPTH=8"
+  -ffunction-sections -fdata-sections -Wno-psabi -I$build/include -I$root/include -DYCPP_MAX_ANY_DEPTH=8"
 
 # The two wrapped dependencies, looked up so a wrap update does not need a version bump here.
 first_dir() {
@@ -127,6 +137,9 @@ flags="$flags -I$dragonbox_include -I$fast_float_include"
 mkdir -p "$build/ycpp" "$build/deps"
 objects=""
 for source in "$root"/src/*.cpp; do
+  case "$(basename "$source")" in
+    text.cpp | array.cpp) continue ;;
+  esac
   object="$build/ycpp/$(basename "$source" .cpp).o"
   # shellcheck disable=SC2086
   "$cxx" $flags -c "$source" -o "$object"

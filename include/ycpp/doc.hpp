@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ycpp/any.hpp"
+#include "ycpp/config.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
 #include "ycpp/index.hpp"
@@ -294,6 +295,14 @@ private:
   Container& sequence_container(std::optional<ID> parent, std::string_view name);
   // The item an insert at `index` goes after, splitting the item the index falls inside.
   std::optional<ID> sequence_position(Container& box, std::uint32_t index);
+  // The element a reader sees at `index`: the item holding it and the offset inside that item (a
+  // ContentAny holds several elements, a nested type exactly one).
+  struct SequenceElement {
+    const Item* item = nullptr;
+    std::uint32_t offset = 0;
+  };
+  std::optional<SequenceElement> sequence_element(std::optional<ID> parent, std::string_view name,
+                                                 std::size_t index) const;
   // typeListInsertGenerics with a ContentType: the typed element's id, or nothing when the index is
   // past the end.
   std::optional<ID> insert_type(Container& box, std::size_t index, std::uint32_t type_ref);
@@ -392,10 +401,28 @@ private:
   std::pmr::vector<ListChange>& current_lists();
   TransactionState& current_state();
   void note_list_change(std::optional<ID> parent, std::string_view name);
-  // Yjs cleanupYTextAfterTransaction: drop the format items a remote transaction left redundant.
+  // One seam per optional type: the core calls these unconditionally, and a build without the type
+  // gets a no-op here instead of an #if at every call site.
+  // Yjs cleanupYTextAfterTransaction: drop the format items a remote transaction left redundant. It
+  // is not behind YCPP_FEATURE_TEXT because pruning is part of relaying a document: without it a peer
+  // re-emits state bytes that differ from the Yjs peers it shares updates with.
   void cleanup_text_after_transaction(const TransactionState& state);
+#if YCPP_FEATURE_TEXT
   void dispatch_text_changes(const TransactionState& state);
+  std::string text_value(std::optional<ID> parent, std::string_view name) const;
+#else
+  void dispatch_text_changes(const TransactionState&) {}
+  std::string text_value(std::optional<ID>, std::string_view) const { return std::string{}; }
+#endif
+#if YCPP_FEATURE_ARRAY
   void dispatch_array_changes(const TransactionState& state);
+  Any array_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
+#else
+  void dispatch_array_changes(const TransactionState&) {}
+  Any array_any(std::optional<ID>, std::string_view, std::uint32_t) const {
+    return Any{AnyArray{std::pmr::vector<Any>(memory_)}};
+  }
+#endif
   std::uint64_t add_text_observer(std::optional<ID> parent, std::string_view name,
                                   TextObserver handler, void* context);
   std::uint64_t add_array_observer(std::optional<ID> parent, std::string_view name,
@@ -405,8 +432,6 @@ private:
   Any container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
   Any container_value(std::optional<ID> parent, std::string_view name, std::uint32_t type_ref,
                       std::uint32_t depth) const;
-  Any array_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
-  std::string text_value(std::optional<ID> parent, std::string_view name) const;
   // Frames for the iterative JSON renderer: a nested type would otherwise recurse per level.
   // A key view, not a copy: rendering a 10k-key map must not allocate a string per key.
   struct JsonEntry {

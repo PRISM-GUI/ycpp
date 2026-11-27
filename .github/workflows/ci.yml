@@ -26,6 +26,26 @@ jobs:
       - name: Test
         run: meson test -C builddir --print-errorlogs
 
+  minimal:
+    name: Map only (text and array compiled out)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14
+          python -m pip install --upgrade pip meson ninja
+      - name: Configure
+        run: CXX=g++-14 meson setup builddir --buildtype=release -Dtext=disabled -Darray=disabled
+      - name: Build
+        run: ninja -C builddir
+      - name: Test
+        run: meson test -C builddir --print-errorlogs
+
   clang:
     name: Clang 18, libc++, -Werror
     runs-on: ubuntu-24.04

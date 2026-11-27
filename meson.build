@@ -13,6 +13,16 @@ project(
 
 ycpp_include = include_directories('include')
 
+# The options reach the sources as one generated header rather than as a compile argument, so a
+# consumer that looks at <ycpp/config.hpp> sees the configuration the library was built with.
+text_enabled = get_option('text').enabled()
+array_enabled = get_option('array').enabled()
+ycpp_config = configuration_data()
+ycpp_config.set10('YCPP_FEATURE_TEXT', text_enabled)
+ycpp_config.set10('YCPP_FEATURE_ARRAY', array_enabled)
+# Generated into <builddir>/include/ycpp/config.hpp, which include_directories('include') covers.
+subdir('include/ycpp')
+
 # Floating point formatting/parsing without libstdc++'s floating charconv, which costs ~200 KB of
 # text on Cortex-M (see scripts/size_check.sh).
 # Static always: a board has no shared libraries, and the two are small.
@@ -26,7 +36,6 @@ ycpp_sources = files(
   'src/delete_set.cpp',
   'src/content.cpp',
   'src/utf8.cpp',
-  'src/text.cpp',
   'src/sequence.cpp',
   'src/index.cpp',
   'src/store.cpp',
@@ -35,9 +44,16 @@ ycpp_sources = files(
   'src/doc.cpp',
   'src/map.cpp',
   'src/json_parse.cpp',
+  # The store-side half of the text type: Yjs runs it on every transaction, so it stays compiled even
+  # when the text API is off (see src/text_cleanup.cpp).
+  'src/text_cleanup.cpp',
 )
 
-if get_option('array').enabled()
+if text_enabled
+  ycpp_sources += files('src/text.cpp')
+endif
+
+if array_enabled
   ycpp_sources += files('src/array.cpp')
 endif
 

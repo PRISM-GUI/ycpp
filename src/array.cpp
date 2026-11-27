@@ -90,11 +90,14 @@ std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint3
     return std::nullopt;
   }
   begin_local();
+  std::optional<ID> reference;
   if (index == 0) {
     update_marker_changes(box, 0, 1);
+  } else {
+    // sequence_position may consult a marker, so the shift runs after it, as sequence_insert does.
+    reference = sequence_position(box, static_cast<std::uint32_t>(index));
+    update_marker_changes(box, static_cast<std::uint32_t>(index), 1);
   }
-  const std::optional<ID> reference =
-      index == 0 ? std::nullopt : sequence_position(box, static_cast<std::uint32_t>(index));
   // The type item's id is the key its children are looked up under, so it is known before the
   // integration that would otherwise assign it.
   const ID id{client_id_, store_.state_of(client_id_)};
@@ -129,6 +132,7 @@ MapRef ArrayRef::insert_map(std::size_t index) {
   return id.has_value() ? MapRef{doc_, *id, {}} : MapRef{};
 }
 
+#if YCPP_FEATURE_TEXT
 TextRef ArrayRef::insert_text(std::size_t index) {
   const std::optional<ID> id = doc_ == nullptr
                                    ? std::nullopt
@@ -136,6 +140,11 @@ TextRef ArrayRef::insert_text(std::size_t index) {
                                                        text_ref);
   return id.has_value() ? TextRef{doc_, *id, {}} : TextRef{};
 }
+#else
+TextRef ArrayRef::insert_text(std::size_t) {
+  return TextRef{};
+}
+#endif
 
 ArrayRef ArrayRef::insert_array(std::size_t index) {
   const std::optional<ID> id = doc_ == nullptr
@@ -226,6 +235,91 @@ std::string ArrayRef::to_json() const {
   }
   out.push_back(']');
   return out;
+}
+
+MapRef ArrayRef::child_map(std::size_t index) const {
+  if (doc_ == nullptr) {
+    return MapRef{};
+  }
+  const auto element = doc_->sequence_element(parent_, name_, index);
+  const Item* item = element.has_value() ? nested_type(element->item, map_ref) : nullptr;
+  return item == nullptr ? MapRef{} : MapRef{doc_, item->id, {}};
+}
+
+#if YCPP_FEATURE_TEXT
+TextRef ArrayRef::child_text(std::size_t index) const {
+  if (doc_ == nullptr) {
+    return TextRef{};
+  }
+  const auto element = doc_->sequence_element(parent_, name_, index);
+  const Item* item = element.has_value() ? nested_type(element->item, text_ref) : nullptr;
+  return item == nullptr ? TextRef{} : TextRef{doc_, item->id, {}};
+}
+#else
+TextRef ArrayRef::child_text(std::size_t) const {
+  return TextRef{};
+}
+#endif
+
+ArrayRef ArrayRef::child_array(std::size_t index) const {
+  if (doc_ == nullptr) {
+    return ArrayRef{};
+  }
+  const auto element = doc_->sequence_element(parent_, name_, index);
+  const Item* item = element.has_value() ? nested_type(element->item, array_ref) : nullptr;
+  return item == nullptr ? ArrayRef{} : ArrayRef{doc_, item->id, {}};
+}
+
+void Doc::dispatch_array_changes(const TransactionState& state) {
+  for (const ListChange& change : state.changed_lists) {
+    const Container* box = change.parent.has_value() ? find_container(change.parent, {})
+                                                     : find_root(change.name);
+    if (box == nullptr) {
+      continue;
+    }
+    const std::vector<Any> delta = ArrayRef::delta(*this, *box, state.before, state.deletes);
+    std::vector<std::pair<ArrayObserver, void*>> handlers;
+    for (const ArrayObserverEntry& entry : array_observers_) {
+      if (entry.parent == change.parent && entry.name == change.name && entry.handler != nullptr) {
+        handlers.emplace_back(entry.handler, entry.context);
+      }
+    }
+    // Holding the control block keeps it valid if a callback destroys the document.
+    const std::shared_ptr<DocLifetime> lifetime = lifetime_;
+    for (const auto& handler : handlers) {
+      handler.first(handler.second, delta);
+      if (lifetime->doc == nullptr) {
+        return;
+      }
+    }
+  }
+}
+
+// YArray.toJSON: the visible elements in order, each read as item_any does.
+Any Doc::array_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const {
+  AnyArray items{std::pmr::vector<Any>(memory_)};
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  std::optional<ID> cursor = box == nullptr ? std::nullopt : box->start;
+  while (cursor.has_value()) {
+    const Item* item = store_.item_at(*cursor);
+    if (item == nullptr) {
+      break;
+    }
+    if (!item->deleted) {
+      // A type is one element; any other content may hold several.
+      const bool nested = content_kind(item->content) == ContentKind::type;
+      const std::uint32_t length = content_length(item->content);
+      for (std::uint32_t offset = 0; offset < (nested ? 1u : length); ++offset) {
+        std::optional<Any> value = nested ? item_any(*item, depth)
+                                          : content_element(item->content, offset);
+        if (value.has_value()) {
+          items.items.push_back(std::move(*value));
+        }
+      }
+    }
+    cursor = item->right;
+  }
+  return Any{std::move(items)};
 }
 
 }  // namespace ycpp

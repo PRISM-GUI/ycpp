@@ -138,10 +138,8 @@ MapRef MapRef::map(std::string_view key) {
   }
   const Item* current = value_item(key);
   if (current != nullptr && !current->deleted) {
-    if (content_kind(current->content) != ContentKind::type) {
-      return MapRef{};
-    }
-    return MapRef{doc_, current->id, {}};
+    const Item* typed = nested_type(current, map_ref);
+    return typed == nullptr ? MapRef{} : MapRef{doc_, typed->id, {}};
   }
   doc_->local_set(parent_, name_, key,
                   Content{ContentType{map_ref, std::pmr::string(doc_->memory())}});
@@ -152,14 +150,15 @@ MapRef MapRef::map(std::string_view key) {
   return MapRef{doc_, created->id, {}};
 }
 
+#if YCPP_FEATURE_ARRAY
 ArrayRef MapRef::array(std::string_view key) {
   if (doc_ == nullptr || !utf8::is_valid(key)) {
     return ArrayRef{};
   }
   const Item* current = value_item(key);
   if (current != nullptr && !current->deleted) {
-    return content_kind(current->content) == ContentKind::type ? ArrayRef{doc_, current->id, {}}
-                                                              : ArrayRef{};
+    const Item* typed = nested_type(current, array_ref);
+    return typed == nullptr ? ArrayRef{} : ArrayRef{doc_, typed->id, {}};
   }
   doc_->local_set(parent_, name_, key,
                   Content{ContentType{array_ref, std::pmr::string(doc_->memory())}});
@@ -167,14 +166,29 @@ ArrayRef MapRef::array(std::string_view key) {
   return created == nullptr ? ArrayRef{} : ArrayRef{doc_, created->id, {}};
 }
 
+ArrayRef MapRef::child_array(std::string_view key) const {
+  const Item* item = doc_ == nullptr ? nullptr : nested_type(value_item(key), array_ref);
+  return item == nullptr ? ArrayRef{} : ArrayRef{doc_, item->id, {}};
+}
+#else
+ArrayRef MapRef::array(std::string_view) {
+  return ArrayRef{};
+}
+
+ArrayRef MapRef::child_array(std::string_view) const {
+  return ArrayRef{};
+}
+#endif
+
+#if YCPP_FEATURE_TEXT
 TextRef MapRef::text(std::string_view key) {
   if (doc_ == nullptr || !utf8::is_valid(key)) {
     return TextRef{};
   }
   const Item* current = value_item(key);
   if (current != nullptr && !current->deleted) {
-    return content_kind(current->content) == ContentKind::type ? TextRef{doc_, current->id, {}}
-                                                              : TextRef{};
+    const Item* typed = nested_type(current, text_ref);
+    return typed == nullptr ? TextRef{} : TextRef{doc_, typed->id, {}};
   }
   doc_->local_set(parent_, name_, key,
                   Content{ContentType{text_ref, std::pmr::string(doc_->memory())}});
@@ -182,19 +196,23 @@ TextRef MapRef::text(std::string_view key) {
   return created == nullptr ? TextRef{} : TextRef{doc_, created->id, {}};
 }
 
+TextRef MapRef::child_text(std::string_view key) const {
+  const Item* item = doc_ == nullptr ? nullptr : nested_type(value_item(key), text_ref);
+  return item == nullptr ? TextRef{} : TextRef{doc_, item->id, {}};
+}
+#else
+TextRef MapRef::text(std::string_view) {
+  return TextRef{};
+}
+
+TextRef MapRef::child_text(std::string_view) const {
+  return TextRef{};
+}
+#endif
+
 std::optional<MapRef> MapRef::child(std::string_view key) const {
-  if (doc_ == nullptr) {
-    return std::nullopt;
-  }
-  const Item* item = value_item(key);
-  if (item == nullptr || item->deleted) {
-    return std::nullopt;
-  }
-  const ContentType* type = std::get_if<ContentType>(&item->content);
-  if (type == nullptr || type->type_ref != map_ref) {
-    return std::nullopt;
-  }
-  return std::optional<MapRef>(MapRef{doc_, item->id, {}});
+  const Item* item = doc_ == nullptr ? nullptr : nested_type(value_item(key), map_ref);
+  return item == nullptr ? std::nullopt : std::optional<MapRef>(MapRef{doc_, item->id, {}});
 }
 
 void MapRef::for_each(Visitor visitor, void* context) const {
