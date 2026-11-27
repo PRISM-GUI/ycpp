@@ -15,6 +15,9 @@
 
 namespace ycpp {
 
+class ArrayRef;
+class TextRef;
+
 // A map shared type: a root map (Doc::map) or a nested one (MapRef::map). Handles are cheap to
 // copy and stay valid as long as the Doc does.
 // A handle to a map; it does not outlive its Doc (a Connection does, and is safe).
@@ -40,6 +43,9 @@ public:
   // The map under `key`, created when the key holds nothing. Disconnected when the key already
   // holds a value that is not a map.
   MapRef map(std::string_view key);
+  // The array and text under `key`, with the same create-when-absent rule.
+  ArrayRef array(std::string_view key);
+  TextRef text(std::string_view key);
 
   // The map the key already holds, if it holds one: unlike map(), no value is created.
   std::optional<MapRef> child(std::string_view key) const;
@@ -56,6 +62,7 @@ public:
 
 private:
   friend class Doc;
+  friend class ArrayRef;
   MapRef(Doc* doc, std::optional<ID> parent, std::string_view name)
       : doc_(doc), parent_(parent), name_(name, doc->memory()) {}
   const Item* value_item(std::string_view key) const;

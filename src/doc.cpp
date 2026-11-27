@@ -1,5 +1,6 @@
 // yjs/src/utils/Doc.js, with the apply path of yjs/src/utils/encoding.js applyUpdate
 #include "ycpp/doc.hpp"
+#include "ycpp/array.hpp"
 
 #include "ycpp/text.hpp"
 
@@ -165,6 +166,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       state_pool_(memory),
       map_observers_(memory),
       text_observers_(memory),
+      array_observers_(memory),
       observers_(memory) {}
 
 void Doc::remove_observer(std::uint64_t id) {
@@ -186,6 +188,13 @@ void Doc::remove_observer(std::uint64_t id) {
                                     });
   if (textual != text_observers_.end()) {
     text_observers_.erase(textual);
+  }
+  const auto arrayed = std::find_if(array_observers_.begin(), array_observers_.end(),
+                                    [id](const ArrayObserverEntry& observer) {
+                                      return observer.id == id;
+                                    });
+  if (arrayed != array_observers_.end()) {
+    array_observers_.erase(arrayed);
   }
 }
 
@@ -879,7 +888,7 @@ Doc::StatePointer Doc::take_state() {
   state_pool_.pop_back();
   state->before.clear();
   state->changed_keys.clear();
-  state->changed_texts.clear();
+  state->changed_lists.clear();
   state->deletes.clear();
   state->deleted.clear();
   state->touched.clear();
@@ -892,7 +901,7 @@ Doc::StatePointer Doc::take_state() {
 void Doc::recycle(StatePointer state) {
   state->before.clear();
   state->changed_keys.clear();
-  state->changed_texts.clear();
+  state->changed_lists.clear();
   state->deletes.clear();
   state->deleted.clear();
   state->touched.clear();
@@ -974,7 +983,7 @@ void Doc::run_cleanup(TransactionState& state) {
   // A split alone changes no state and touches no key, but it leaves two halves that Yjs would
   // have merged again, so `touched` counts as a change.
   const bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
-                       !state.changed_keys.empty() || !state.changed_texts.empty() ||
+                       !state.changed_keys.empty() || !state.changed_lists.empty() ||
                        !state.touched.empty();
   if (!changed) {
     return;
@@ -1006,6 +1015,12 @@ void Doc::run_cleanup(TransactionState& state) {
   if (guard->doc == nullptr) {
     return;
   }
+  if (!array_observers_.empty()) {
+    dispatch_array_changes(state);
+  }
+  if (guard->doc == nullptr) {
+    return;
+  }
   if (state.need_formatting_cleanup) {
     // Transaction.js runs this right after the observers, in a transaction of its own, and before
     // the garbage collection below.
@@ -1030,7 +1045,7 @@ void Doc::run_cleanup(TransactionState& state) {
 }
 
 void Doc::dispatch_text_changes(const TransactionState& state) {
-  for (const TextChange& change : state.changed_texts) {
+  for (const ListChange& change : state.changed_lists) {
     const Container* box = change.parent.has_value() ? find_container(change.parent, {})
                                                      : find_root(change.name);
     if (box == nullptr) {
@@ -1109,25 +1124,25 @@ std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view n
   return last_observer_;
 }
 
-std::pmr::vector<Doc::TextChange>& Doc::current_texts() {
-  return transactions_.back()->changed_texts;
+std::pmr::vector<Doc::ListChange>& Doc::current_lists() {
+  return transactions_.back()->changed_lists;
 }
 
 Doc::TransactionState& Doc::current_state() {
   return *transactions_.back();
 }
 
-void Doc::note_text_change(std::optional<ID> parent, std::string_view name) {
+void Doc::note_list_change(std::optional<ID> parent, std::string_view name) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
-  if (text_observers_.empty()) {
+  if (text_observers_.empty() && array_observers_.empty()) {
     return;
   }
-  for (const TextChange& change : current_texts()) {
+  for (const ListChange& change : current_lists()) {
     if (change.parent == parent && change.name == name) {
       return;
     }
   }
-  current_texts().push_back(TextChange{parent, std::pmr::string(name, memory_)});
+  current_lists().push_back(ListChange{parent, std::pmr::string(name, memory_)});
 }
 
 std::uint64_t Doc::add_text_observer(std::optional<ID> parent, std::string_view name,
@@ -1135,6 +1150,38 @@ std::uint64_t Doc::add_text_observer(std::optional<ID> parent, std::string_view 
   text_observers_.push_back(TextObserverEntry{++last_observer_, parent,
                                               std::pmr::string(name, memory_), handler, context});
   return last_observer_;
+}
+
+std::uint64_t Doc::add_array_observer(std::optional<ID> parent, std::string_view name,
+                                      ArrayObserver handler, void* context) {
+  array_observers_.push_back(ArrayObserverEntry{++last_observer_, parent,
+                                                std::pmr::string(name, memory_), handler, context});
+  return last_observer_;
+}
+
+void Doc::dispatch_array_changes(const TransactionState& state) {
+  for (const ListChange& change : state.changed_lists) {
+    const Container* box = change.parent.has_value() ? find_container(change.parent, {})
+                                                     : find_root(change.name);
+    if (box == nullptr) {
+      continue;
+    }
+    const std::vector<Any> delta = ArrayRef::delta(*this, *box, state.before, state.deletes);
+    std::vector<std::pair<ArrayObserver, void*>> handlers;
+    for (const ArrayObserverEntry& entry : array_observers_) {
+      if (entry.parent == change.parent && entry.name == change.name && entry.handler != nullptr) {
+        handlers.emplace_back(entry.handler, entry.context);
+      }
+    }
+    // Holding the control block keeps it valid if a callback destroys the document.
+    const std::shared_ptr<DocLifetime> lifetime = lifetime_;
+    for (const auto& handler : handlers) {
+      handler.first(handler.second, delta);
+      if (lifetime->doc == nullptr) {
+        return;
+      }
+    }
+  }
 }
 
 // YEvent.keys: an item added by this transaction counts as an update when the value it replaced was
@@ -1251,17 +1298,75 @@ std::optional<Any> Doc::content_any(const Content& content) const {
 }
 
 std::optional<Any> Doc::item_any(const Item& item, std::uint32_t depth) const {
-  // A nested type reads back as a snapshot of its live entries: Yjs hands out the live Y.Map, but a
-  // replaced or deleted one has already lost its children, so the snapshot says the same thing.
-  // Past max_any_depth the snapshot stops, because an Any that deep would recurse in its own copy
-  // and destructor; a deeper map is still reachable through MapRef.
+  // A nested type reads back as a snapshot of its live contents: Yjs hands out the live Y.Map or
+  // Y.Array, but a replaced or deleted one has already lost its children, so the snapshot says the
+  // same thing. Past max_any_depth the snapshot stops, because an Any that deep would recurse in its
+  // own copy and destructor; a deeper type is still reachable through MapRef or ArrayRef.
   if (content_kind(item.content) != ContentKind::type) {
     return content_any(item.content);
   }
   if (depth >= max_any_depth) {
     return std::nullopt;
   }
-  return container_any(item.id, {}, depth + 1);
+  return container_value(item.id, {}, std::get<ContentType>(item.content).type_ref, depth + 1);
+}
+
+Any Doc::container_value(std::optional<ID> parent, std::string_view name, std::uint32_t type_ref,
+                         std::uint32_t depth) const {
+  if (type_ref == array_ref) {
+    return array_any(parent, name, depth);
+  }
+  if (type_ref == text_ref) {
+    return Any{std::string_view(text_value(parent, name))};
+  }
+  return container_any(parent, name, depth);
+}
+
+// YArray.toJSON: the visible elements in order, each read as item_any does.
+Any Doc::array_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const {
+  AnyArray items{std::pmr::vector<Any>(memory_)};
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  std::optional<ID> cursor = box == nullptr ? std::nullopt : box->start;
+  while (cursor.has_value()) {
+    const Item* item = store_.item_at(*cursor);
+    if (item == nullptr) {
+      break;
+    }
+    if (!item->deleted) {
+      // A type is one element; any other content may hold several.
+      const bool nested = content_kind(item->content) == ContentKind::type;
+      const std::uint32_t length = content_length(item->content);
+      for (std::uint32_t offset = 0; offset < (nested ? 1u : length); ++offset) {
+        std::optional<Any> value = nested ? item_any(*item, depth)
+                                          : content_element(item->content, offset);
+        if (value.has_value()) {
+          items.items.push_back(std::move(*value));
+        }
+      }
+    }
+    cursor = item->right;
+  }
+  return Any{std::move(items)};
+}
+
+// YText.toJSON: the characters, with the formatting left to to_delta.
+std::string Doc::text_value(std::optional<ID> parent, std::string_view name) const {
+  std::string text;
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  std::optional<ID> cursor = box == nullptr ? std::nullopt : box->start;
+  while (cursor.has_value()) {
+    const Item* item = store_.item_at(*cursor);
+    if (item == nullptr) {
+      break;
+    }
+    if (!item->deleted) {
+      if (const auto* string = std::get_if<ContentString>(&item->content)) {
+        text.append(string->text);
+      }
+    }
+    cursor = item->right;
+  }
+  return text;
 }
 
 Any Doc::container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const {
@@ -1363,7 +1468,13 @@ std::string Doc::container_json(std::optional<ID> parent, std::string_view name)
     json += ':';
     const Item* item = store_.item_at(entry.id);
     if (item != nullptr && content_kind(item->content) == ContentKind::type) {
-      open_json_frame(stack, json, item->id, {});
+      const std::uint32_t type_ref = std::get<ContentType>(item->content).type_ref;
+      if (type_ref == map_ref) {
+        open_json_frame(stack, json, item->id, {});
+      } else {
+        // A text or array child renders its own shape; only a map has nested keys to walk.
+        json += ycpp::to_json(container_value(item->id, {}, type_ref, 0));
+      }
       continue;
     }
     json += item != nullptr ? scalar_json(*item) : "null";

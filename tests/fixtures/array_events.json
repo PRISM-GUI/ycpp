@@ -1,0 +1,412 @@
+{
+ "yjs": "13.6.33",
+ "scenarios": [
+  {
+   "name": "local inserts, an erase and a remote apply",
+   "gc": false,
+   "clients": [
+    4000,
+    4001
+   ],
+   "ops": [
+    {
+     "do": "observe",
+     "peer": 0,
+     "target": "a"
+    },
+    {
+     "do": "observe",
+     "peer": 1,
+     "target": "a"
+    },
+    {
+     "do": "insert",
+     "peer": 0,
+     "target": "a",
+     "index": 0,
+     "values": [
+      1,
+      "x",
+      true
+     ]
+    },
+    {
+     "do": "insert",
+     "peer": 0,
+     "target": "a",
+     "index": 3,
+     "values": [
+      null
+     ]
+    },
+    {
+     "do": "erase",
+     "peer": 0,
+     "target": "a",
+     "index": 1,
+     "len": 1
+    },
+    {
+     "do": "insert",
+     "peer": 0,
+     "target": "a",
+     "index": 1,
+     "values": [
+      "y"
+     ]
+    },
+    {
+     "do": "sync",
+     "from": 0,
+     "to": 1
+    },
+    {
+     "do": "insert",
+     "peer": 1,
+     "target": "a",
+     "index": 0,
+     "values": [
+      false
+     ]
+    },
+    {
+     "do": "sync",
+     "from": 1,
+     "to": 0
+    }
+   ],
+   "events": [
+    [
+     [
+      {
+       "insert": [
+        1,
+        "x",
+        true
+       ]
+      }
+     ],
+     [
+      {
+       "retain": 3
+      },
+      {
+       "insert": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "retain": 1
+      },
+      {
+       "delete": 1
+      }
+     ],
+     [
+      {
+       "retain": 1
+      },
+      {
+       "insert": [
+        "y"
+       ]
+      }
+     ],
+     [
+      {
+       "insert": [
+        false
+       ]
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "insert": [
+        1,
+        "y",
+        true,
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "insert": [
+        false
+       ]
+      }
+     ]
+    ]
+   ],
+   "finals": [
+    {
+     "array": "[false,1,\"y\",true,null]",
+     "map": "{}",
+     "state": "0201a11f0048a01f00017904a01f0008010161017d0188a01f000177017888a01f0102787ec8a01f00a01f010177017901a01f010101"
+    },
+    {
+     "array": "[false,1,\"y\",true,null]",
+     "map": "{}",
+     "state": "0201a11f0048a01f00017904a01f0008010161017d0188a01f000177017888a01f0102787ec8a01f00a01f010177017901a01f010101"
+    }
+   ]
+  },
+  {
+   "name": "typed elements inserted at an index",
+   "gc": false,
+   "clients": [
+    4010,
+    4011
+   ],
+   "ops": [
+    {
+     "do": "observe",
+     "peer": 0,
+     "target": "a"
+    },
+    {
+     "do": "observe",
+     "peer": 1,
+     "target": "a"
+    },
+    {
+     "do": "insert_map",
+     "peer": 0,
+     "index": 0,
+     "writes": [
+      [
+       "k",
+       1
+      ]
+     ]
+    },
+    {
+     "do": "insert_text",
+     "peer": 0,
+     "index": 1,
+     "text": "hi"
+    },
+    {
+     "do": "insert_array",
+     "peer": 0,
+     "index": 2,
+     "values": [
+      1,
+      2
+     ]
+    },
+    {
+     "do": "insert",
+     "peer": 0,
+     "target": "a",
+     "index": 3,
+     "values": [
+      "tail"
+     ]
+    },
+    {
+     "do": "sync",
+     "from": 0,
+     "to": 1
+    }
+   ],
+   "events": [
+    [
+     [
+      {
+       "insert": [
+        {}
+       ]
+      }
+     ],
+     [
+      {
+       "retain": 1
+      },
+      {
+       "insert": [
+        {}
+       ]
+      }
+     ],
+     [
+      {
+       "retain": 2
+      },
+      {
+       "insert": [
+        {}
+       ]
+      }
+     ],
+     [
+      {
+       "retain": 3
+      },
+      {
+       "insert": [
+        "tail"
+       ]
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "insert": [
+        {},
+        {},
+        {},
+        "tail"
+       ]
+      }
+     ]
+    ]
+   ],
+   "finals": [
+    {
+     "array": "[{\"k\":1},\"hi\",[1,2],\"tail\"]",
+     "map": "{}",
+     "state": "0107aa1f0007010161012800aa1f00016b017d0187aa1f00020400aa1f0202686987aa1f02000800aa1f05027d017d0288aa1f050177047461696c00"
+    },
+    {
+     "array": "[{\"k\":1},\"hi\",[1,2],\"tail\"]",
+     "map": "{}",
+     "state": "0107aa1f0007010161012800aa1f00016b017d0187aa1f00020400aa1f0202686987aa1f02000800aa1f05027d017d0288aa1f050177047461696c00"
+    }
+   ]
+  },
+  {
+   "name": "map child array and text written on both peers",
+   "gc": true,
+   "clients": [
+    4020,
+    4021
+   ],
+   "ops": [
+    {
+     "do": "map_array",
+     "peer": 0,
+     "root": "root",
+     "key": "arr",
+     "values": [
+      1,
+      2
+     ]
+    },
+    {
+     "do": "map_text",
+     "peer": 0,
+     "root": "root",
+     "key": "txt",
+     "text": "hey"
+    },
+    {
+     "do": "sync",
+     "from": 0,
+     "to": 1
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "arr"
+     }
+    },
+    {
+     "do": "observe",
+     "peer": 1,
+     "target": {
+      "root": "root",
+      "key": "arr"
+     }
+    },
+    {
+     "do": "insert",
+     "peer": 1,
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 1,
+     "values": [
+      9
+     ]
+    },
+    {
+     "do": "sync",
+     "from": 1,
+     "to": 0
+    },
+    {
+     "do": "erase",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 0,
+     "len": 1
+    },
+    {
+     "do": "sync",
+     "from": 0,
+     "to": 1
+    }
+   ],
+   "events": [
+    [
+     [
+      {
+       "retain": 1
+      },
+      {
+       "insert": [
+        9
+       ]
+      }
+     ],
+     [
+      {
+       "delete": 1
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "retain": 1
+      },
+      {
+       "insert": [
+        9
+       ]
+      }
+     ],
+     [
+      {
+       "delete": 1
+      }
+     ]
+    ]
+   ],
+   "finals": [
+    {
+     "array": "[]",
+     "map": "{\"arr\":[9,2],\"txt\":\"hey\"}",
+     "state": "0201b51f00c8b41f01b41f02017d0905b41f00270104726f6f7403617272000100b41f000188b41f01017d02270104726f6f7403747874020400b41f030368657901b41f010101"
+    },
+    {
+     "array": "[]",
+     "map": "{\"arr\":[9,2],\"txt\":\"hey\"}",
+     "state": "0201b51f00c8b41f01b41f02017d0905b41f00270104726f6f7403617272000100b41f000188b41f01017d02270104726f6f7403747874020400b41f030368657901b41f010101"
+    }
+   ]
+  }
+ ]
+}

@@ -372,10 +372,19 @@ bool Doc::sequence_insert(std::optional<ID> parent, std::string_view name, std::
   }
 
   const std::uint32_t start_index = static_cast<std::uint32_t>(index);
-  std::uint32_t remaining = start_index;
+  const std::optional<ID> node = sequence_position(box, start_index);
+  update_marker_changes(box, start_index, static_cast<std::int64_t>(values.size()));
+  insert_after(box, node, values);
+  finish_local();
+  return true;
+}
+
+// The item an insert at index goes after: the walk typeListInsertGenerics does, splitting the item
+// the index falls inside so the new item starts on a boundary.
+std::optional<ID> Doc::sequence_position(Container& box, std::uint32_t index) {
+  std::uint32_t remaining = index;
   std::optional<ID> node = box.start;
-  std::optional<MarkerPosition> marker = find_marker(box, remaining);
-  if (marker.has_value()) {
+  if (const std::optional<MarkerPosition> marker = find_marker(box, remaining)) {
     node = marker->item;
     remaining = remaining > marker->index ? remaining - marker->index : 0;
     if (remaining == 0) {
@@ -417,11 +426,7 @@ bool Doc::sequence_insert(std::optional<ID> parent, std::string_view name, std::
     }
     node = item->right;
   }
-
-  update_marker_changes(box, start_index, static_cast<std::int64_t>(values.size()));
-  insert_after(box, node, values);
-  finish_local();
-  return true;
+  return node;
 }
 
 bool Doc::sequence_erase(std::optional<ID> parent, std::string_view name, std::size_t index,
@@ -459,7 +464,10 @@ std::optional<Any> Doc::sequence_get(std::optional<ID> parent, std::string_view 
     if (visible(*item)) {
       const std::uint32_t length = content_length(item->content);
       if (remaining < length) {
-        return content_element(item->content, remaining);
+        // A nested type is one element: it reads back as a snapshot of its contents, as Y.Map and
+        // Y.Array do, not as an opaque value.
+        return content_kind(item->content) == ContentKind::type ? item_any(*item)
+                                                               : content_element(item->content, remaining);
       }
       remaining -= length;
     }
@@ -492,12 +500,15 @@ std::vector<Any> Doc::sequence_slice(std::optional<ID> parent, std::string_view 
       } else {
         // typeListSlice starts at a negative offset when `start` reaches past the head, and reads
         // undefined for it, which JSON renders as null.
+        const bool nested = content_kind(item->content) == ContentKind::type;
         for (std::ptrdiff_t offset = from; offset < item_length && remaining > 0;
              ++offset, --remaining) {
           if (offset < 0) {
             result.push_back(Any{});
           } else if (std::optional<Any> element =
-                         content_element(item->content, static_cast<std::uint32_t>(offset))) {
+                         nested ? item_any(*item)
+                                : content_element(item->content,
+                                                  static_cast<std::uint32_t>(offset))) {
             result.push_back(std::move(*element));
           }
         }

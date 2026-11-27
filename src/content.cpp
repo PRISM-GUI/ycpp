@@ -35,7 +35,8 @@ std::uint32_t content_length(const Content& content) {
 
 bool content_countable(const Content& content) {
   switch (content_kind(content)) {
-    case ContentKind::type:
+    // ContentType.isCountable is true and its length 1: a nested type is one visible element of the
+    // list that holds it, which is what makes an array of maps readable.
     case ContentKind::format:
     case ContentKind::deleted:
       return false;

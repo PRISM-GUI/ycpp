@@ -1,6 +1,9 @@
 // yjs/src/types/YMap.js and the map helpers of yjs/src/types/AbstractType.js
 #include "ycpp/map.hpp"
 
+#include "ycpp/array.hpp"
+#include "ycpp/text.hpp"
+
 #include "ycpp/utf8.hpp"
 
 #include "ycpp/encoding.hpp"
@@ -147,6 +150,36 @@ MapRef MapRef::map(std::string_view key) {
     return MapRef{};
   }
   return MapRef{doc_, created->id, {}};
+}
+
+ArrayRef MapRef::array(std::string_view key) {
+  if (doc_ == nullptr || !utf8::is_valid(key)) {
+    return ArrayRef{};
+  }
+  const Item* current = value_item(key);
+  if (current != nullptr && !current->deleted) {
+    return content_kind(current->content) == ContentKind::type ? ArrayRef{doc_, current->id, {}}
+                                                              : ArrayRef{};
+  }
+  doc_->local_set(parent_, name_, key,
+                  Content{ContentType{array_ref, std::pmr::string(doc_->memory())}});
+  const Item* created = value_item(key);
+  return created == nullptr ? ArrayRef{} : ArrayRef{doc_, created->id, {}};
+}
+
+TextRef MapRef::text(std::string_view key) {
+  if (doc_ == nullptr || !utf8::is_valid(key)) {
+    return TextRef{};
+  }
+  const Item* current = value_item(key);
+  if (current != nullptr && !current->deleted) {
+    return content_kind(current->content) == ContentKind::type ? TextRef{doc_, current->id, {}}
+                                                              : TextRef{};
+  }
+  doc_->local_set(parent_, name_, key,
+                  Content{ContentType{text_ref, std::pmr::string(doc_->memory())}});
+  const Item* created = value_item(key);
+  return created == nullptr ? TextRef{} : TextRef{doc_, created->id, {}};
 }
 
 std::optional<MapRef> MapRef::child(std::string_view key) const {

@@ -2,6 +2,7 @@
 #include "ycpp/doc.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -400,7 +401,7 @@ void Doc::integrate(Item item) {
       // ContentFormat.integrate: a list that has ever held a format can keep redundant ones.
       box->has_formatting = true;
     }
-    note_text_change(box->parent, box->name);
+    note_list_change(box->parent, box->name);
     if (applying_remote()) {
       // AbstractType._callObserver: a remote change clears the markers it may have invalidated.
       box->markers.clear();
@@ -602,7 +603,7 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
     if (item->parent_sub.has_value()) {
       note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
     } else {
-      note_text_change(item_parent_id(*item), item_root_key(*item));
+      note_list_change(item_parent_id(*item), item_root_key(*item));
       if (applying_remote()) {
         if (Container* box = find_container(item_parent_id(*item), item_root_key(*item))) {
           box->markers.clear();
@@ -698,49 +699,87 @@ void Doc::collect_garbage(const DeleteSet& deletes) {
   }
 }
 
-bool Doc::merge_content(Content& left, const Content& right) {
+// The contents merge_structs can fuse: Yjs's Content*.mergeWith all copy the right-hand side in.
+bool mergeable_content(const Content& content) {
+  switch (content_kind(content)) {
+    case ContentKind::deleted:
+    case ContentKind::string:
+    case ContentKind::json:
+    case ContentKind::any:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// How much room a merged run needs in the left struct: characters for a string, elements otherwise.
+std::uint64_t content_slots(const Content& content) {
+  if (const auto* string = std::get_if<ContentString>(&content)) {
+    return string->text.size();
+  }
+  if (const auto* json = std::get_if<ContentJson>(&content)) {
+    return json->values.size();
+  }
+  if (const auto* any = std::get_if<ContentAny>(&content)) {
+    return any->values.size();
+  }
+  return 0;
+}
+
+std::uint64_t struct_slots(const Struct& value) {
+  const Item* item = std::get_if<Item>(&value);
+  return item == nullptr ? 0 : content_slots(item->content);
+}
+
+bool Doc::merge_content(Content& left, Content& right) {
   if (auto* deleted = std::get_if<ContentDeleted>(&left)) {
     deleted->len += std::get<ContentDeleted>(right).len;
     return true;
   }
   if (auto* string = std::get_if<ContentString>(&left)) {
-    const ContentString& tail = std::get<ContentString>(right);
+    ContentString& tail = std::get<ContentString>(right);
     string->text += tail.text;
     string->utf16_length += tail.utf16_length;
     return true;
   }
   if (auto* json = std::get_if<ContentJson>(&left)) {
-    const std::pmr::vector<Any>& tail = std::get<ContentJson>(right).values;
-    json->values.insert(json->values.end(), tail.begin(), tail.end());
+    std::pmr::vector<Any>& tail = std::get<ContentJson>(right).values;
+    json->values.insert(json->values.end(), std::make_move_iterator(tail.begin()),
+                        std::make_move_iterator(tail.end()));
     return true;
   }
   if (auto* any = std::get_if<ContentAny>(&left)) {
-    const std::pmr::vector<Any>& tail = std::get<ContentAny>(right).values;
-    any->values.insert(any->values.end(), tail.begin(), tail.end());
+    std::pmr::vector<Any>& tail = std::get<ContentAny>(right).values;
+    any->values.insert(any->values.end(), std::make_move_iterator(tail.begin()),
+                       std::make_move_iterator(tail.end()));
     return true;
   }
   return false;
 }
 
-bool Doc::merge_pair(Struct& left, Struct& right) {
-  if (auto* gc_left = std::get_if<Gc>(&left)) {
-    const auto* gc_right = std::get_if<Gc>(&right);
-    if (gc_right == nullptr) {
-      return false;
-    }
-    gc_left->len += gc_right->len;
-    return true;
+void Doc::reserve_content(Content& target, std::uint64_t added) {
+  if (auto* string = std::get_if<ContentString>(&target)) {
+    string->text.reserve(string->text.size() + added);
+    return;
   }
-  if (auto* skip_left = std::get_if<Skip>(&left)) {
-    const auto* skip_right = std::get_if<Skip>(&right);
-    if (skip_right == nullptr) {
-      return false;
-    }
-    skip_left->len += skip_right->len;
-    return true;
+  if (auto* json = std::get_if<ContentJson>(&target)) {
+    json->values.reserve(json->values.size() + added);
+    return;
   }
-  Item* head = std::get_if<Item>(&left);
-  Item* tail = std::get_if<Item>(&right);
+  if (auto* any = std::get_if<ContentAny>(&target)) {
+    any->values.reserve(any->values.size() + added);
+  }
+}
+
+// Every check Item.mergeWith makes before it touches either side. It reads the two structs as they
+// are, so a whole run can be checked before anything is merged.
+bool Doc::mergeable(const Struct& left, const Struct& right) const {
+  if (std::holds_alternative<Gc>(left) || std::holds_alternative<Skip>(left)) {
+    return std::holds_alternative<Gc>(right) == std::holds_alternative<Gc>(left) &&
+           std::holds_alternative<Skip>(right) == std::holds_alternative<Skip>(left);
+  }
+  const Item* head = std::get_if<Item>(&left);
+  const Item* tail = std::get_if<Item>(&right);
   if (head == nullptr || tail == nullptr || head->deleted != tail->deleted) {
     return false;
   }
@@ -754,10 +793,24 @@ bool Doc::merge_pair(Struct& left, Struct& right) {
       head->right_origin != tail->right_origin) {
     return false;
   }
-  if (content_kind(head->content) != content_kind(tail->content) ||
-      !merge_content(head->content, tail->content)) {
-    return false;
+  return content_kind(head->content) == content_kind(tail->content) &&
+         mergeable_content(tail->content);
+}
+
+// Item.mergeWith: the right-hand content joins the left one, and the left struct takes over its
+// links and its key.
+void Doc::merge_into(Struct& left, Struct& right) {
+  if (auto* gc_left = std::get_if<Gc>(&left)) {
+    gc_left->len += std::get<Gc>(right).len;
+    return;
   }
+  if (auto* skip_left = std::get_if<Skip>(&left)) {
+    skip_left->len += std::get<Skip>(right).len;
+    return;
+  }
+  Item* head = std::get_if<Item>(&left);
+  Item* tail = std::get_if<Item>(&right);
+  merge_content(head->content, tail->content);
   head->right = tail->right;
   if (head->right.has_value()) {
     if (Item* next = store_.item_at(*head->right)) {
@@ -772,18 +825,31 @@ bool Doc::merge_pair(Struct& left, Struct& right) {
       }
     }
   }
-  return true;
 }
 
 std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t position) {
   std::size_t index = position;
-  while (index > 0 && merge_pair(block.structs[index - 1], block.structs[index])) {
+  while (index > 0 && mergeable(block.structs[index - 1], block.structs[index])) {
     --index;
   }
   const std::size_t merged = position - index;
-  if (merged != 0) {
-    block.structs.erase(position + 1 - merged, position + 1);
+  if (merged == 0) {
+    return 0;
   }
+  // The whole run lands in its leftmost struct. Appending one struct at a time into a vector that
+  // has to reallocate leaves every intermediate buffer behind in the heap, so a run of N values
+  // costs its square in memory; reserving the total once makes it one buffer of N.
+  std::uint64_t added = 0;
+  for (std::size_t at = index + 1; at <= position; ++at) {
+    added += struct_slots(block.structs[at]);
+  }
+  if (Item* head = std::get_if<Item>(&block.structs[index]); head != nullptr) {
+    reserve_content(head->content, added);
+  }
+  for (std::size_t at = index + 1; at <= position; ++at) {
+    merge_into(block.structs[index], block.structs[at]);
+  }
+  block.structs.erase(index + 1, position + 1);
   return merged;
 }
 

@@ -2,7 +2,9 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <memory_resource>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -13,6 +15,8 @@
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/json.hpp"
+#include "ycpp/map.hpp"
+#include "ycpp/text.hpp"
 
 using namespace ycpp;
 
@@ -196,4 +200,203 @@ TEST_CASE("yjs array sessions replay to the same content and state") {
                    << " states match yjs");
   CHECK_EQ(contents, total);
   CHECK_EQ(states, total);
+}
+
+namespace {
+
+// One observed event: the delta as JSON, the way tests/differential/gen_array_events.mjs records it.
+struct EventLog {
+  std::vector<std::string> deltas;
+};
+
+// The array a script op names: the root "a", or the array under a map key.
+ArrayRef script_array(Doc& doc, const Any& target) {
+  if (target.kind() != AnyKind::map) {
+    return doc.array("a");
+  }
+  return doc.map(std::string(field(target, "root").as_string()))
+      .array(std::string(field(target, "key").as_string()));
+}
+
+std::vector<Any> script_values(const Any& op) {
+  std::vector<Any> values;
+  for (const Any& value : field(op, "values").as_array().items) {
+    values.push_back(value);
+  }
+  return values;
+}
+
+void observe_array(ArrayRef& array, EventLog& log) {
+  // The log outlives the array handle, and the observer runs inside the callback with the delta the
+  // document computed for the transaction.
+  array.observe(
+      [](void* context, std::span<const Any> delta) {
+        AnyArray ops{std::pmr::vector<Any>{delta.begin(), delta.end()}};
+        static_cast<EventLog*>(context)->deltas.push_back(ycpp::to_json(Any{std::move(ops)}));
+      },
+      &log);
+}
+
+}  // namespace
+
+// tests/differential/gen_array_events.mjs: scripted Yjs sessions whose YArrayEvent deltas, final
+// contents and states are compared here.
+TEST_CASE("yjs array events replay to the same deltas, contents and state") {
+  const std::string text = read_fixture(std::string(TEST_FIXTURE_DIR) + "/array_events.json");
+  const auto parsed = parse_json(text);
+  REQUIRE(parsed.has_value());
+
+  std::size_t compared_events = 0;
+  for (const Any& entry : field(*parsed, "scenarios").as_array().items) {
+    CAPTURE(std::string(field(entry, "name").as_string()));
+    const bool gc = field(entry, "gc").as_bool();
+    std::vector<Doc> docs;
+    std::vector<EventLog> logs;
+    for (const Any& client : field(entry, "clients").as_array().items) {
+      docs.emplace_back(static_cast<std::uint64_t>(client.as_integer()), gc);
+      logs.emplace_back();
+    }
+    for (const Any& op : field(entry, "ops").as_array().items) {
+      const std::string action = std::string(field(op, "do").as_string());
+      if (action == "sync") {
+        Doc& from = docs[static_cast<std::size_t>(field(op, "from").as_integer())];
+        Doc& to = docs[static_cast<std::size_t>(field(op, "to").as_integer())];
+        REQUIRE(to.apply_update(from.encode_state_as_update(to.state_vector())).has_value());
+        continue;
+      }
+      Doc& doc = docs[static_cast<std::size_t>(field(op, "peer").as_integer())];
+      if (action == "observe") {
+        const std::size_t peer = static_cast<std::size_t>(field(op, "peer").as_integer());
+        ArrayRef target = script_array(doc, field(op, "target"));
+        REQUIRE(target.connected());
+        observe_array(target, logs[peer]);
+      } else if (action == "insert") {
+        const std::vector<Any> values = script_values(op);
+        ArrayRef target = script_array(doc, field(op, "target"));
+        REQUIRE(target.insert(static_cast<std::size_t>(field(op, "index").as_integer()), values));
+      } else if (action == "erase") {
+        ArrayRef target = script_array(doc, field(op, "target"));
+        target.erase(static_cast<std::size_t>(field(op, "index").as_integer()),
+                     static_cast<std::size_t>(field(op, "len").as_integer()));
+      } else if (action == "insert_map") {
+        MapRef nested = doc.array("a").insert_map(
+            static_cast<std::size_t>(field(op, "index").as_integer()));
+        REQUIRE(nested.connected());
+        for (const Any& write : field(op, "writes").as_array().items) {
+          const auto& pair = write.as_array().items;
+          REQUIRE(nested.set(std::string(pair[0].as_string()), pair[1]).has_value());
+        }
+      } else if (action == "insert_text") {
+        TextRef nested = doc.array("a").insert_text(
+            static_cast<std::size_t>(field(op, "index").as_integer()));
+        REQUIRE(nested.connected());
+        REQUIRE(nested.insert(0, field(op, "text").as_string()).has_value());
+      } else if (action == "insert_array") {
+        ArrayRef nested = doc.array("a").insert_array(
+            static_cast<std::size_t>(field(op, "index").as_integer()));
+        REQUIRE(nested.connected());
+        REQUIRE(nested.insert(0, script_values(op)));
+      } else if (action == "map_array") {
+        MapRef box = doc.map(std::string(field(op, "root").as_string()));
+        ArrayRef nested = box.array(std::string(field(op, "key").as_string()));
+        REQUIRE(nested.connected());
+        REQUIRE(nested.insert(0, script_values(op)));
+      } else if (action == "map_text") {
+        MapRef box = doc.map(std::string(field(op, "root").as_string()));
+        TextRef nested = box.text(std::string(field(op, "key").as_string()));
+        REQUIRE(nested.connected());
+        REQUIRE(nested.insert(0, field(op, "text").as_string()).has_value());
+      } else {
+        FAIL("unknown op " << action);
+      }
+    }
+
+    const auto& events = field(entry, "events").as_array().items;
+    for (std::size_t peer = 0; peer < logs.size(); ++peer) {
+      const auto& expected = events[peer].as_array().items;
+      REQUIRE_EQ(logs[peer].deltas.size(), expected.size());
+      for (std::size_t index = 0; index < expected.size(); ++index) {
+        CAPTURE(peer);
+        CHECK_EQ(logs[peer].deltas[index], ycpp::to_json(expected[index]));
+        ++compared_events;
+      }
+    }
+    const auto& finals = field(entry, "finals").as_array().items;
+    for (std::size_t peer = 0; peer < docs.size(); ++peer) {
+      CAPTURE(peer);
+      CHECK_EQ(docs[peer].array("a").to_json(),
+               std::string(field(finals[peer], "array").as_string()));
+      CHECK_EQ(docs[peer].map("root").to_json(),
+               std::string(field(finals[peer], "map").as_string()));
+      CHECK_EQ(hex_of(docs[peer].encode_state_as_update()),
+               std::string(field(finals[peer], "state").as_string()));
+    }
+  }
+  MESSAGE(compared_events << " event deltas match yjs");
+}
+
+namespace {
+
+// Counts what the document asks its resource for: a board's arena has no way to hand memory back, so
+// the total requested bytes, not the peak, is what a long merge costs it.
+class CountingResource : public std::pmr::memory_resource {
+public:
+  explicit CountingResource(std::pmr::memory_resource* upstream = std::pmr::new_delete_resource())
+      : upstream_(upstream) {}
+
+  std::size_t total() const { return total_; }
+  std::size_t peak() const { return peak_; }
+
+private:
+  void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+    total_ += bytes;
+    current_ += bytes;
+    peak_ = std::max(peak_, current_);
+    return upstream_->allocate(bytes, alignment);
+  }
+
+  void do_deallocate(void* block, std::size_t bytes, std::size_t alignment) override {
+    current_ -= bytes;
+    upstream_->deallocate(block, bytes, alignment);
+  }
+
+  bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
+    return this == &other;
+  }
+
+  std::pmr::memory_resource* upstream_;
+  std::size_t total_ = 0;
+  std::size_t current_ = 0;
+  std::size_t peak_ = 0;
+};
+
+}  // namespace
+
+// One transaction that appends a value at a time fuses into a single content run on commit. Appending
+// into that run one struct at a time reallocates the buffer once per struct, and every intermediate
+// buffer stays in the heap: 12 000 values cost about 3.4 GB of virtual memory before this reserved the
+// run's length first. The budget here is four times the values themselves.
+TEST_CASE("merging a long content run stays linear in memory") {
+  constexpr std::int64_t count = 12000;
+  CountingResource counter;
+  std::size_t before_merge = 0;
+  {
+    Doc doc(1, false, &counter);
+    {
+      const Doc::TransactionGuard guard = doc.transact();
+      ArrayRef array = doc.array("a");
+      for (std::int64_t index = 0; index < count; ++index) {
+        REQUIRE(array.push_back(Any{index}));
+      }
+      // Everything the document holds before cleanup runs; the commit below is what merges the run.
+      before_merge = counter.total();
+    }
+    REQUIRE_EQ(doc.array("a").length(), static_cast<std::size_t>(count));
+  }
+  const std::size_t content = static_cast<std::size_t>(count) * sizeof(Any);
+  const std::size_t merge_bytes = counter.total() - before_merge;
+  MESSAGE("merging " << count << " values requested " << merge_bytes << " bytes, peak "
+                     << counter.peak() << " bytes live at once, " << content
+                     << " bytes of content");
+  CHECK_LT(merge_bytes, 4 * content);
 }

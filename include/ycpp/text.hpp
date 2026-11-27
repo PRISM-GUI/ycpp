@@ -57,6 +57,8 @@ public:
 
 private:
   friend class Doc;
+  friend class ArrayRef;
+  friend class MapRef;
 
   TextRef(Doc* doc, std::optional<ID> parent, std::string_view name);
 

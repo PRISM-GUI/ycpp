@@ -44,6 +44,7 @@ public:
 
 private:
   friend class Doc;
+  friend class ArrayRef;
   friend class MapRef;
   friend class TextRef;
   Connection(std::shared_ptr<DocLifetime> lifetime, std::uint64_t id)
@@ -73,6 +74,10 @@ using MapObserver = void (*)(void* context, std::span<const MapChange> changes);
 // Called once per transaction that changed an observed text, with Yjs's delta for it: a list of
 // `insert` / `retain` / `delete` operations, each optionally carrying `attributes`.
 using TextObserver = void (*)(void* context, std::span<const Any> delta);
+
+// Called once per transaction that changed an observed array, with Yjs's YArrayEvent delta: the same
+// `insert` / `retain` / `delete` operations as a text event, over array elements instead of text.
+using ArrayObserver = void (*)(void* context, std::span<const Any> delta);
 
 class Doc {
 public:
@@ -220,8 +225,9 @@ private:
     void* context = nullptr;
   };
 
-  // One text a transaction touched, so its observers can be handed a delta.
-  struct TextChange {
+  // One list a transaction touched, so its text and array observers can be handed a delta. Yjs keeps
+  // the same set in transaction.changed, and text and array containers share the machinery.
+  struct ListChange {
     std::optional<ID> parent;
     std::pmr::string name;
   };
@@ -234,16 +240,24 @@ private:
     void* context = nullptr;
   };
 
+  struct ArrayObserverEntry {
+    std::uint64_t id = 0;
+    std::optional<ID> parent;
+    std::pmr::string name;
+    ArrayObserver handler = nullptr;
+    void* context = nullptr;
+  };
+
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
   struct TransactionState {
     explicit TransactionState(std::pmr::memory_resource* memory, bool local = true)
-        : before(memory), changed_keys(memory), changed_texts(memory), deletes(memory),
+        : before(memory), changed_keys(memory), changed_lists(memory), deletes(memory),
           deleted(memory), origin{}, local(local), touched(memory) {}
 
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
-    std::pmr::vector<TextChange> changed_texts;
+    std::pmr::vector<ListChange> changed_lists;
     DeleteSet deletes;
     // The structs `deletes` covers, in the order they were deleted. Yjs iterates its delete set in
     // that order and the formatting cleanup is order sensitive, while DeleteSet sorts by client.
@@ -263,6 +277,7 @@ private:
   using StatePointer = std::unique_ptr<TransactionState>;
 
   friend class Connection;
+  friend class ArrayRef;
   friend class MapRef;
   friend class TextRef;
 
@@ -277,6 +292,11 @@ private:
 
   // The list machinery: Yjs typeList* plus the ArraySearchMarker bookkeeping in AbstractType.js.
   Container& sequence_container(std::optional<ID> parent, std::string_view name);
+  // The item an insert at `index` goes after, splitting the item the index falls inside.
+  std::optional<ID> sequence_position(Container& box, std::uint32_t index);
+  // typeListInsertGenerics with a ContentType: the typed element's id, or nothing when the index is
+  // past the end.
+  std::optional<ID> insert_type(Container& box, std::size_t index, std::uint32_t type_ref);
   const Container* find_sequence(std::optional<ID> parent, std::string_view name) const;
   std::optional<MarkerPosition> find_marker(const Container& box, std::uint32_t index) const;
   void mark_position(const Container& box, std::optional<ID> item, std::uint32_t index) const;
@@ -315,8 +335,10 @@ private:
   void merge_touched(const std::pmr::vector<ID>& touched);
   void note_touched(ID id);
   std::size_t merge_with_lefts(StructStore::ClientStructs& block, std::size_t position);
-  bool merge_pair(Struct& left, Struct& right);
-  bool merge_content(Content& left, const Content& right);
+  bool mergeable(const Struct& left, const Struct& right) const;
+  void merge_into(Struct& left, Struct& right);
+  bool merge_content(Content& left, Content& right);
+  void reserve_content(Content& target, std::uint64_t added);
   Take take_struct(Struct& value);
   // The pending structs as the encoder needs them: sorted by client and clock, with a struct a later
   // update covers whole dropped and one it covers partly trimmed, which is what mergeUpdatesV2 does.
@@ -367,17 +389,24 @@ private:
   void dispatch_map_changes(const TransactionState& state);
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
-  std::pmr::vector<TextChange>& current_texts();
+  std::pmr::vector<ListChange>& current_lists();
   TransactionState& current_state();
-  void note_text_change(std::optional<ID> parent, std::string_view name);
+  void note_list_change(std::optional<ID> parent, std::string_view name);
   // Yjs cleanupYTextAfterTransaction: drop the format items a remote transaction left redundant.
   void cleanup_text_after_transaction(const TransactionState& state);
   void dispatch_text_changes(const TransactionState& state);
+  void dispatch_array_changes(const TransactionState& state);
   std::uint64_t add_text_observer(std::optional<ID> parent, std::string_view name,
                                   TextObserver handler, void* context);
+  std::uint64_t add_array_observer(std::optional<ID> parent, std::string_view name,
+                                   ArrayObserver handler, void* context);
   std::optional<Any> content_any(const Content& content) const;
   std::optional<Any> item_any(const Item& item, std::uint32_t depth = 0) const;
   Any container_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
+  Any container_value(std::optional<ID> parent, std::string_view name, std::uint32_t type_ref,
+                      std::uint32_t depth) const;
+  Any array_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const;
+  std::string text_value(std::optional<ID> parent, std::string_view name) const;
   // Frames for the iterative JSON renderer: a nested type would otherwise recurse per level.
   // A key view, not a copy: rendering a 10k-key map must not allocate a string per key.
   struct JsonEntry {
@@ -436,6 +465,7 @@ private:
   Any no_origin_;
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<TextObserverEntry> text_observers_;
+  std::pmr::vector<ArrayObserverEntry> array_observers_;
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;
   // Yjs globalSearchMarkerTimestamp: markers are recycled newest-last, so an old one is overwritten

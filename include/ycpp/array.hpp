@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <expected>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <string>
@@ -9,14 +10,17 @@
 #include <vector>
 
 #include "ycpp/any.hpp"
+#include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 
 namespace ycpp {
 
-class Doc;
+class MapRef;
+class TextRef;
 
-// A cheap handle on a root array, like MapRef and TextRef. Every write goes through the document's
-// own sequence helpers, so values are validated and each call is its own transaction.
+// A cheap handle on an array: a root one (Doc::array) or a nested one (MapRef::array). Every write
+// goes through the document's own sequence helpers, so values are validated and each call is its own
+// transaction.
 class ArrayRef {
 public:
   ArrayRef() = default;
@@ -36,12 +40,30 @@ public:
   bool push_front(const Any& value);
   bool erase(std::size_t index, std::size_t length);
 
+  // YArray.insert with a shared type: the element is a map, a text or an array of its own. The
+  // returned handle is disconnected when the index is out of range.
+  MapRef insert_map(std::size_t index);
+  TextRef insert_text(std::size_t index);
+  ArrayRef insert_array(std::size_t index);
+
+  // One call per transaction that changed this array, with Yjs's YArrayEvent delta.
+  Connection observe(ArrayObserver observer, void* context = nullptr);
+
+  // YEvent.changes for a YArray: `retain` / `insert` / `delete` over the elements the transaction
+  // touched, with a trailing retain left out.
+  static std::vector<Any> delta(Doc& doc, const Doc::Container& box, const StateVector& before,
+                               const DeleteSet& deletes);
+
 private:
   friend class Doc;
+  friend class MapRef;
 
-  ArrayRef(Doc* doc, std::string_view name);
+  ArrayRef(Doc* doc, std::optional<ID> parent, std::string_view name)
+      : doc_(doc), parent_(parent), name_(name, doc->memory()) {}
+
   Doc* doc_ = nullptr;
-  std::string name_;
+  std::optional<ID> parent_;
+  std::pmr::string name_;
 };
 
 }  // namespace ycpp
