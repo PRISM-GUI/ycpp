@@ -10,6 +10,33 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 test = ["pytest", "hypothesis", "pycrdt"]
+parity = ["pycrdt"]
 
 [tool.meson-python.args]
 setup = ["-Dpython=enabled"]
+
+[tool.cibuildwheel]
+# CPython 3.10-3.14, plus the free-threaded 3.14t/3.15t builds. Identifiers for interpreters a runner
+# does not have are simply not built, so 3.15t is here ahead of its release on purpose.
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315t-*"
+build-frontend = "build"
+# 3.15t needs the prerelease Python; 3.14t ships with cibuildwheel 3.
+enable = ["cpython-prerelease"]
+before-build = "pip install 'meson-python>=0.16.0'"
+# The tests that need node (the Yjs oracle in python/tests/fuzzing) skip themselves when node is not
+# on PATH, so the wheel tests need only pytest and hypothesis; pycrdt tests skip without it.
+test-command = "python -m pytest {project}/python/tests -q"
+test-requires = ["pytest", "hypothesis"]
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+# SSE4.2 (x86-64-v2) is the wheel baseline from docs/superpowers/specs/2026-11-26-ycpp-design.md: pip
+# cannot pick a wheel by CPU level, so nothing above SSE4.2 may be required. The aarch64 job overrides
+# CXXFLAGS from the workflow, because -msse4.2 does not exist there.
+environment = { CXXFLAGS = "-O2 -msse4.2" }
+
+[tool.cibuildwheel.macos]
+archs = ["x86_64", "arm64"]
+# Same baseline for the Intel wheels. The arm64 job clears the flags in the workflow.
+environment = { CXXFLAGS = "-O2 -msse4.2" }

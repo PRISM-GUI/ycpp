@@ -20,7 +20,28 @@ print(doc.get_update().hex()) # full update, applicable to a pycrdt.Doc
 root.observe(lambda event: print(event.keys))
 ```
 
-## Build and install
+## Install
+
+```sh
+pip install ycpp            # binary wheel for your interpreter and platform
+pip install "ycpp[test]"    # adds pytest and hypothesis for the test suite
+pip install "ycpp[test,parity]"  # also adds pycrdt, for the cross-library tests
+```
+
+Wheels cover CPython 3.10 to 3.14 and the free-threaded 3.14t/3.15t builds, on
+Linux (`manylinux_2_28`, x86_64 and aarch64), macOS (x86_64 and arm64) and
+Windows (amd64). Only that one manylinux tag is produced on purpose: building
+against an older glibc means the wheel cannot reference a newer C++ runtime.
+
+Windows wheels are **untested**: ycpp has never been compiled with MSVC here. The
+workflow passes `-Dcpp_std=c++latest` (MSVC's name for C++23, `/std:c++latest`)
+through meson-python's setup args, and the wheel is built and imported by the CI
+job, but until that job has run green once treat Windows as experimental.
+`pip install .` from a checkout builds from source with the same meson-python
+configuration; the wheels are built by cibuildwheel, see
+`[tool.cibuildwheel]` in `pyproject.toml`.
+
+## Build and install from source
 
 The bindings are built by meson-python through a meson feature option, disabled
 by default:
@@ -98,8 +119,21 @@ the difference is only entry ordering.
   `Text.insert(2, "Ω")` on `"héllo wörld"` gives `"héΩllo wörld"`, and the
   update bytes match node+yjs. pycrdt/Yrs counts UTF-8 bytes there and appends
   (`"héllo wörldΩ"`), so it disagrees with its own reference implementation.
-- Text updates for a no-op `format` carry one extra struct with a null
-  attribute (see `NEEDS.md`); content and `diff()` are unaffected.
+- A range that ends **inside** a surrogate pair is split the way Yjs splits it:
+  `text.insert(0, "😀"); text.format(0, 1, {})` leaves two U+FFFD and
+  `01018407000401047465787406efbfbdefbfbd00`, exactly Yjs's bytes (and
+  pycrdt/Yrs's too). Splits are defined per UTF-16 unit, not per code point.
+- A **string** `insert_embed` is stored as an embed, as pycrdt/Yrs does
+  (`str(text) == ""`, length 1, state
+  `0101840700050104746578740722656d6265642200`). Yjs instead inserts it as
+  text (`"embed"`, length 5, state `01018407000401047465787405656d62656400`),
+  so treat string embeds as a pycrdt-compatible choice, not a Yjs one.
+- A plain `insert` immediately after a formatted run inherits the previous
+  attributes in `to_delta()` (`insert(0, "a", {"bold": True})` then
+  `insert(1, "a", {})` reports one bold `"aa"` run instead of two runs), and it
+  costs one extra format struct in the encoded state. Pinned as
+  `xfail(strict=True)` in `python/tests/test_fuzz_regressions.py` until the
+  engine takes an insert overload without attributes.
 - Concurrent inserts at the same index interleave in a different order than Yrs
   (`"inline,k,inline"` vs `"inline,inline,k"` for the same set of inserts). Both
   are valid; the resulting strings differ.
@@ -119,7 +153,8 @@ handle instead of `None`.
 
 ## Thread safety
 
-Free-threaded builds give each document its own `nb::ft_mutex`. Every call into
+Free-threaded builds give each document its own `nb::ft_mutex`, and wheels exist
+for 3.14t and 3.15t, so `PYTHON_GIL=0` needs no compilation. Every call into
 a document releases the GIL first and takes that mutex second, so a thread never
 waits for a document while holding the GIL; document calls encode their events
 into a queue, and the Python callbacks run after the lock is dropped. That is
@@ -211,7 +246,10 @@ uv pip install --python .venv-ft/bin/python meson-python nanobind pytest pycrdt 
 ```
 
 The suite passes on CPython 3.14.7 (GIL) and 3.15.0rc2 (`Py_GIL_DISABLED=1`,
-`PYTHON_GIL=0`).
+`PYTHON_GIL=0`). `pycrdt` is optional: without it the cross-library tests skip and
+the fuzzing state machine drops its pycrdt map cross-check (the Yjs oracle keeps
+checking text), which is what the wheel tests do on interpreters where pycrdt
+has no wheel.
 
 ## Benchmarks
 

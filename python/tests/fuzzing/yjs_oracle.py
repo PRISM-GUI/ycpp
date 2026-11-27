@@ -6,6 +6,17 @@ import subprocess
 from pathlib import Path
 
 ORACLE = Path(__file__).with_name("node") / "oracle.mjs"
+# python/tests/fuzzing/node/oracle.mjs -> repo root
+YJS = ORACLE.parents[4] / "tests" / "differential" / "node_modules" / "yjs" / "dist" / "yjs.mjs"
+
+
+def unavailable_reason() -> str | None:
+    """Why the oracle cannot run here, or None when it can. Wheel tests on a bare runner skip."""
+    if shutil.which("node") is None:
+        return "node is not installed"
+    if not YJS.exists():
+        return f"yjs is not vendored at {YJS}"
+    return None
 
 
 class YjsOracle:

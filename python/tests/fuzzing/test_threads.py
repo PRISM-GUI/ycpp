@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from .session import Session
-from .yjs_oracle import YjsOracle
+from .yjs_oracle import YjsOracle, unavailable_reason
 
 THREADS = 8
 OPS = 120
@@ -35,6 +35,9 @@ def drive(session: Session, index: int, seed: int) -> None:
 
 @pytest.fixture(scope="module")
 def oracle():
+    reason = unavailable_reason()
+    if reason is not None:
+        pytest.skip(f"the Yjs oracle is unavailable: {reason}")
     with YjsOracle() as running:
         yield running
 

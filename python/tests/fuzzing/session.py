@@ -6,7 +6,11 @@ import threading
 from collections import Counter
 
 import ycpp
-import pycrdt
+
+try:
+    import pycrdt
+except ImportError:  # no free-threaded wheels: the map cross-check is optional
+    pycrdt = None
 
 from .yjs_oracle import YjsOracle
 
@@ -113,7 +117,8 @@ class Session:
             self.docs.append(doc)
             self.maps.append(doc.get("root", type=ycpp.Map))
             self.texts.append(doc.get("text", type=ycpp.Text))
-            self.mirrors.append(pycrdt.Doc(client_id=client_base + index))
+            if pycrdt is not None:
+                self.mirrors.append(pycrdt.Doc(client_id=client_base + index))
             doc.observe(self._replicator(index))
         oracle.reset([(client_base + index, gc) for index in range(peers)])
 
@@ -126,7 +131,8 @@ class Session:
 
     def _replicate(self, index: int, update: bytes) -> None:
         with self.lock:
-            self.mirrors[index].apply_update(update)
+            if pycrdt is not None:
+                self.mirrors[index].apply_update(update)
             if not getattr(self._local_text_op, "active", False):
                 self.oracle.apply(index, update)
 
@@ -231,6 +237,8 @@ class Session:
             self._check_maps_against_pycrdt()
 
     def _check_maps_against_pycrdt(self) -> None:
+        if pycrdt is None:
+            return
         for index, mirror in enumerate(self.mirrors):
             expected = normalise_value(mirror.get("root", type=pycrdt.Map).to_py())
             assert normalise_value(self.maps[index].to_py()) == expected, (

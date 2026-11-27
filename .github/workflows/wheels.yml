@@ -1,0 +1,79 @@
+name: wheels
+
+# Builds and tests wheels; publishing is a separate, manual step.
+on:
+  push:
+    paths:
+      - "python/**"
+      - "include/**"
+      - "src/**"
+      - "subprojects/*.wrap"
+      - "meson.build"
+      - "meson.options"
+      - "pyproject.toml"
+      - ".github/workflows/wheels.yml"
+  pull_request:
+    paths:
+      - "python/**"
+      - "include/**"
+      - "src/**"
+      - "subprojects/*.wrap"
+      - "meson.build"
+      - "meson.options"
+      - "pyproject.toml"
+      - ".github/workflows/wheels.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04, archs: x86_64 }
+          - { name: linux-aarch64, os: ubuntu-24.04, archs: aarch64, qemu: true }
+          - { name: macos-x86_64, os: macos-13, archs: x86_64 }
+          - { name: macos-arm64, os: macos-14, archs: arm64 }
+          - { name: windows-amd64, os: windows-2022, archs: AMD64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up QEMU
+        if: matrix.qemu
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      # pyproject.toml asks for an SSE4.2 (x86-64-v2) baseline, which the design doc makes the minimum
+      # for wheels. That flag does not exist on aarch64/arm64, so those jobs override the environment.
+      - name: Drop the x86-64 baseline on aarch64
+        if: matrix.archs == 'aarch64'
+        run: echo 'CIBW_ENVIRONMENT_LINUX=CXXFLAGS=-O2' >> "$GITHUB_ENV"
+
+      - name: Drop the x86-64 baseline on arm64
+        if: matrix.archs == 'arm64'
+        run: echo 'CIBW_ENVIRONMENT_MACOS=CXXFLAGS=-O2' >> "$GITHUB_ENV"
+
+      - name: Build and test wheels
+        uses: pypa/cibuildwheel@v3.4.1
+        env:
+          CIBW_ARCHS: ${{ matrix.archs }}
+      # MSVC has no c++23 spelling in this Meson; it calls it c++latest (/std:c++latest).
+      CIBW_CONFIG_SETTINGS_WINDOWS: "setup-args=-Dcpp_std=c++latest"
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.name }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
