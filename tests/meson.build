@@ -28,6 +28,7 @@ test_sources = {
 }
 if get_option('text').enabled()
   test_sources += {'text': 'test_text.cpp'}
+  test_sources += {'text_remote': 'test_text_remote.cpp'}
 endif
 
 foreach name, source : test_sources
