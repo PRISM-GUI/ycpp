@@ -64,20 +64,46 @@ ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))
 # instruction set at build time, because a wheel cannot dispatch per call and a board build must stay
 # scalar (and small).
 simd_choice = get_option('simd')
+cpp_compiler = meson.get_compiler('cpp')
 simd_args = []
 simd_deps = []
 if simd_choice != 'none'
   simd_deps += dependency('xsimd', fallback: ['xsimd', 'xsimd_dep'])
   simd_args += '-DYCPP_UTF8_SIMD'
-  simd_isa = {'sse4.2': '-msse4.2', 'avx2': '-mavx2', 'native': '-march=native'}
-  if host_machine.cpu_family() in ['x86', 'x86_64']
-    simd_args += simd_isa[simd_choice]
-  elif simd_choice == 'native'
-    simd_args += '-march=native'
+  x86 = host_machine.cpu_family() in ['x86', 'x86_64']
+  if not x86
+    # An arm build has no x86 level to fix: keep the kernels, leave the ISA to the compiler, which on
+    # arm64 is NEON anyway.
+    if simd_choice == 'native'
+      simd_args += '-march=native'
+    else
+      warning('simd=' + simd_choice + ' has no x86 meaning on ' + host_machine.cpu_family() + '; using the default ISA')
+    endif
+  elif cpp_compiler.get_id() == 'msvc'
+    # MSVC has no switch that targets SSE4.2: the intrinsics are always available, and xsimd chooses
+    # its kernels from the predefined macros, so the define is what selects the sse4_2 path. For AVX2
+    # the switch exists, and it is also the highest level MSVC can fix at build time.
+    if simd_choice == 'sse4.2'
+      # The whole ladder: xsimd's sse4_2 kernels also use SSSE3 and SSE4.1 intrinsics, and MSVC still
+      # emits them without an /arch switch as long as the macros say the level exists.
+      simd_args += ['-D__SSE3__', '-D__SSSE3__', '-D__SSE4_1__', '-D__SSE4_2__']
+    else
+      simd_args += '/arch:AVX2'
+    endif
   else
-    # An arm build asked for an x86 level: keep the vector path on the compiler's own baseline.
-    warning('simd=' + simd_choice + ' has no x86 meaning on ' + host_machine.cpu_family() + '; using the default ISA')
+    # gcc, clang and clang-cl all take the GNU flags.
+    simd_isa = {'sse4.2': '-msse4.2', 'avx2': '-mavx2', 'native': '-march=native'}
+    simd_args += simd_isa[simd_choice]
   endif
+endif
+
+# No exceptions: the decoder returns std::expected and nothing below throws. MSVC has no switch for
+# that which keeps its standard library usable (`_HAS_EXCEPTIONS=0` is a well-known source of header
+# incompatibilities), so it keeps the default and pays only the unwind tables: ycpp never throws, so
+# the behaviour is the same. Every other compiler gets the real thing.
+no_exceptions_args = []
+if cpp_compiler.get_id() != 'msvc'
+  no_exceptions_args += '-fno-exceptions'
 endif
 
 ycpp_lib = library(
@@ -85,7 +111,7 @@ ycpp_lib = library(
   ycpp_sources,
   include_directories: ycpp_include,
   dependencies: [dragonbox_dep, fast_float_dep] + simd_deps,
-  cpp_args: ['-fno-exceptions', ycpp_depth_arg] + simd_args,
+  cpp_args: no_exceptions_args + [ycpp_depth_arg] + simd_args,
 )
 
 ycpp_dep = declare_dependency(
@@ -101,6 +127,9 @@ meson.override_dependency('ycpp', ycpp_dep)
 # are not a consumer's business, and a board build has no host to run them on.
 if not meson.is_subproject()
   if get_option('fuzz')
+    if cpp_compiler.get_id() != 'clang'
+      error('-Dfuzz=true needs clang: -fsanitize=fuzzer is a clang feature, not an MSVC or gcc one')
+    endif
     # Not registered as a test: run it by hand, e.g.
     #   builddir-fuzz/fuzz_apply_update -max_total_time=300
     executable(
@@ -114,7 +143,7 @@ if not meson.is_subproject()
 
   subdir('tests')
 
-  if get_option('benchmarks')
+  if get_option('benchmarks') or get_option('utf8_check')
     subdir('benchmarks')
   endif
 endif

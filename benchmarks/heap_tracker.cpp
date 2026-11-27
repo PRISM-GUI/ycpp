@@ -2,6 +2,15 @@
 // executable can see both ycpp's and libyrs.a's allocations on the same basis.
 #include "heap_tracker.hpp"
 
+// `--wrap` is a GNU linker feature and `malloc_usable_size` is a glibc one, so the counters only exist
+// where meson sets BENCH_HEAP=1 (an ELF toolchain). The benchmarks build everywhere with the same API;
+// off Linux the heap column is simply empty.
+#if !defined(BENCH_HEAP)
+#define BENCH_HEAP 0
+#endif
+
+#if BENCH_HEAP
+
 #include <malloc.h>
 
 #include <cstddef>
@@ -124,3 +133,33 @@ void operator delete(void* pointer, std::size_t, std::align_val_t) noexcept {
 void operator delete[](void* pointer, std::size_t, std::align_val_t) noexcept {
   heap::release_and_free(pointer);
 }
+#else
+
+#include <cstdlib>
+#include <new>
+
+namespace heap {
+
+std::size_t live = 0;
+std::size_t peak = 0;
+
+void note(void*) {}
+void release(void*) {}
+void reset_peak() {}
+
+void* allocate(std::size_t size, std::size_t alignment) {
+  const std::size_t bytes = size == 0 ? 1 : size;
+  void* pointer = alignment <= __STDCPP_DEFAULT_NEW_ALIGNMENT__
+                      ? std::malloc(bytes)
+                      : std::aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment);
+  if (pointer == nullptr) {
+    throw std::bad_alloc{};
+  }
+  return pointer;
+}
+
+void release_and_free(void* pointer) { std::free(pointer); }
+
+}
+
+#endif

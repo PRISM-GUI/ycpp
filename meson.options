@@ -8,6 +8,8 @@ option('v2', type: 'feature', value: 'disabled', description: 'Update encoding v
 option('max_any_depth', type: 'integer', value: 32, description: 'Nesting depth accepted when decoding an Any value')
 option('simd', type: 'combo', choices: ['none', 'sse4.2', 'avx2', 'native'], value: 'none',
   description: 'Vectorised UTF-8 validation and UTF-16 counting (xsimd); the ISA flag only applies on x86, where the wheels use sse4.2')
+option('utf8_check', type: 'boolean', value: false,
+  description: 'Build the UTF-8 differential check (benchmarks/utf8_check) and register it as a test')
 option('fuzz', type: 'boolean', value: false, description: 'Build the libFuzzer target for apply_update (needs clang)')
 option('benchmarks', type: 'boolean', value: false, description: 'Build the map benchmarks (benchmarks/map_bench)')
 option('bench_yrs', type: 'feature', value: 'disabled', description: 'Add the Yrs engine to the benchmarks (yffi subproject, needs cargo)')
