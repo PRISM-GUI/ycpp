@@ -498,6 +498,13 @@ std::expected<void, Error> TextRef::insert_content(std::size_t index, Content co
   doc()->begin_local();
   Doc::Container& container = box();
   Pos pos = position(container, clamp_position(index), attributes == nullptr);
+  const std::size_t inherited = pos.attributes.entries.size();
+  const std::size_t named = attributes == nullptr ? 0 : attributes->entries.size();
+  // write emits the content once plus at most one format item per attribute involved on each side.
+  if (!doc()->clock_room(content_length(content) + 2 * (inherited + named))) {
+    doc()->cancel_local();
+    return std::unexpected(Error::clock_exhausted);
+  }
   write(container, pos, std::move(content), attributes);
   doc()->finish_local();
   return {};
@@ -528,6 +535,13 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
   doc()->begin_local();
   Doc::Container& container = box();
   Pos pos = position(container, clamp_position(index), false);
+  // rewrite pads a format that reaches past the end with one item, and sets or restores one format
+  // item per attribute involved.
+  if (!doc()->clock_room(clamp_position(length) + 2 * (attributes.entries.size() +
+                                                       pos.attributes.entries.size()))) {
+    doc()->cancel_local();
+    return std::unexpected(Error::clock_exhausted);
+  }
   if (pos.right != no_slot) {
     rewrite(container, pos, clamp_position(length), attributes);
   }

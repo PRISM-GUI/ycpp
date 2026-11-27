@@ -85,7 +85,9 @@ std::expected<void, Error> MapRef::set(std::string_view key, const Any& value) {
   if (const auto problem = any_writable(value, max_any_depth)) {
     return std::unexpected(*problem);
   }
-  doc()->local_set(parent_, name_, key, value_content(value, doc()->memory()));
+  if (!doc()->local_set(parent_, name_, key, value_content(value, doc()->memory()))) {
+    return std::unexpected(Error::clock_exhausted);
+  }
   return {};
 }
 
@@ -129,8 +131,10 @@ MapRef MapRef::map(std::string_view key) {
     const Item* typed = nested_type(current, map_ref);
     return typed == nullptr ? MapRef{} : MapRef{lifetime_, typed->id, {}};
   }
-  doc()->local_set(parent_, name_, key,
-                  Content{ContentType{map_ref, std::pmr::string(doc()->memory())}});
+  if (!doc()->local_set(parent_, name_, key,
+                        Content{ContentType{map_ref, std::pmr::string(doc()->memory())}})) {
+    return MapRef{};
+  }
   const Item* created = value_item(key);
   if (created == nullptr) {
     return MapRef{};
@@ -148,8 +152,10 @@ ArrayRef MapRef::array(std::string_view key) {
     const Item* typed = nested_type(current, array_ref);
     return typed == nullptr ? ArrayRef{} : ArrayRef{lifetime_, typed->id, {}};
   }
-  doc()->local_set(parent_, name_, key,
-                  Content{ContentType{array_ref, std::pmr::string(doc()->memory())}});
+  if (!doc()->local_set(parent_, name_, key,
+                        Content{ContentType{array_ref, std::pmr::string(doc()->memory())}})) {
+    return ArrayRef{};
+  }
   const Item* created = value_item(key);
   return created == nullptr ? ArrayRef{} : ArrayRef{lifetime_, created->id, {}};
 }
@@ -178,8 +184,10 @@ TextRef MapRef::text(std::string_view key) {
     const Item* typed = nested_type(current, text_ref);
     return typed == nullptr ? TextRef{} : TextRef{lifetime_, typed->id, {}};
   }
-  doc()->local_set(parent_, name_, key,
-                  Content{ContentType{text_ref, std::pmr::string(doc()->memory())}});
+  if (!doc()->local_set(parent_, name_, key,
+                        Content{ContentType{text_ref, std::pmr::string(doc()->memory())}})) {
+    return TextRef{};
+  }
   const Item* created = value_item(key);
   return created == nullptr ? TextRef{} : TextRef{lifetime_, created->id, {}};
 }

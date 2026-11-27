@@ -289,9 +289,13 @@ void Doc::update_marker_changes(const Container& box, std::uint32_t index, std::
   }
 }
 
-void Doc::insert_after(Container& box, Slot reference, std::span<const Any> values) {
+bool Doc::insert_after(Container& box, Slot reference, std::span<const Any> values) {
   if (values.empty()) {
-    return;
+    return true;
+  }
+  // pack emits one struct per value at most, and a ContentAny run holds several values in one clock.
+  if (!clock_room(values.size())) {
+    return false;
   }
   // Item.write sends a struct's parent block only when both origins are absent, so the right
   // neighbour is read once, as typeListInsertGenericsAfter does.
@@ -322,6 +326,7 @@ void Doc::insert_after(Container& box, Slot reference, std::span<const Any> valu
     left = id;
     left_length = length;
   }
+  return true;
 }
 
 void Doc::erase_into(Container& box, std::uint32_t index, std::uint32_t length) {
@@ -393,20 +398,23 @@ bool Doc::sequence_insert(std::optional<ID> parent, std::string_view name, std::
   if (index > box.length) {
     return false;
   }
+  if (!clock_room(values.size())) {
+    return false;
+  }
   begin_local();
   if (index == 0) {
     update_marker_changes(box, 0, static_cast<std::int64_t>(values.size()));
-    insert_after(box, no_slot, values);
+    const bool inserted = insert_after(box, no_slot, values);
     finish_local();
-    return true;
+    return inserted;
   }
 
   const std::uint32_t start_index = static_cast<std::uint32_t>(index);
   const Slot node = sequence_position(box, start_index);
   update_marker_changes(box, start_index, static_cast<std::int64_t>(values.size()));
-  insert_after(box, node, values);
+  const bool inserted = insert_after(box, node, values);
   finish_local();
-  return true;
+  return inserted;
 }
 
 // The item an insert at index goes after: the walk typeListInsertGenerics does, splitting the item

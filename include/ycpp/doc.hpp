@@ -319,7 +319,7 @@ private:
   void overwrite_marker(SequenceMarker& marker, std::optional<ID> item, std::uint32_t index) const;
   bool marker_taken(const Container& box, std::optional<ID> item, const SequenceMarker* skip) const;
   void update_marker_changes(const Container& box, std::uint32_t index, std::int64_t delta) const;
-  void insert_after(Container& box, Slot reference, std::span<const Any> values);
+  bool insert_after(Container& box, Slot reference, std::span<const Any> values);
   void erase_into(Container& box, std::uint32_t index, std::uint32_t length);
   void adjust_length(const Item& item, std::int64_t delta);
   std::optional<Any> content_element(const Content& content, std::uint32_t offset) const;
@@ -384,7 +384,10 @@ private:
   void notify(std::span<const byte> update);
   void remove_observer(std::uint64_t id);
 
-  void local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
+  // A local struct must end at or below 2^32 - 1, the largest clock the wire can carry. A peer can
+  // fill our client's clock by sending structs under our id, so every local write asks first.
+  bool clock_room(std::uint64_t length) const;
+  bool local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
                  Content content);
   void local_erase(std::optional<ID> parent, std::string_view name, std::string_view key);
   void begin_local(bool local = true);

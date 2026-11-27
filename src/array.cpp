@@ -89,7 +89,7 @@ bool ArrayRef::erase(std::size_t index, std::size_t length) {
 }
 
 std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint32_t type_ref) {
-  if (index > box.length) {
+  if (index > box.length || !clock_room(1)) {
     return std::nullopt;
   }
   begin_local();

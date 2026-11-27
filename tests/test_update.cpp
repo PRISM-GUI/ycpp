@@ -742,6 +742,51 @@ TEST_CASE("decode_update rejects a struct that ends past the clock space") {
   CHECK_EQ(update->store.state_of(1), 0xffffffffu);
 }
 
+// A peer can send structs under our own client id with clocks near the top of the space Yjs lets it
+// use, which the decoder accepts. The next local write must be refused; it used to abort the process.
+TEST_CASE("a local write past the clock space is refused") {
+  const std::vector<byte> update =
+      read_bytes(std::string(TEST_FIXTURE_DIR) + "/../fuzz_crashers/clock-space-abort.bin");
+  Doc doc(1, true);
+  REQUIRE(doc.apply_update(update).has_value());
+  const std::string before = doc.to_json("root");
+  const std::uint64_t clock_before = doc.state_vector().get(1);
+
+  MapRef map = doc.map("root");
+  const std::expected<void, Error> written = map.set("probe", Any{std::int64_t{1}});
+  CHECK_FALSE(written.has_value());
+  CHECK_EQ(written.error(), Error::clock_exhausted);
+  CHECK_EQ(doc.to_json("root"), before);
+  CHECK_EQ(doc.state_vector().get(1), clock_before);
+}
+
+// A peer can cover the rest of our client's clock space with one deleted-content struct, which the
+// decoder accepts. Text writes then have to be refused, not abort.
+TEST_CASE("a text write past the clock space is refused") {
+  Doc doc(1, true);
+  TextRef text = doc.text("t");
+  REQUIRE(text.insert(0, "abc").has_value());
+  const std::uint32_t clock = doc.state_vector().get(1);
+
+  Encoder jump;
+  jump.write_var_uint(1);                          // one client
+  jump.write_var_uint(1);                          // one struct
+  jump.write_var_uint(1);                          // client 1, our own id
+  jump.write_var_uint(clock);                      // the next clock we would use
+  jump.write_uint8(1);                             // deleted content
+  jump.write_var_uint(1);                          // parent is a root key
+  jump.write_var_string("x");
+  jump.write_var_uint(0xffffffffu - clock);        // up to the last clock
+  jump.write_var_uint(0);                          // empty delete set
+  REQUIRE(doc.apply_update(jump.bytes()).has_value());
+  CHECK_EQ(doc.state_vector().get(1), 0xffffffffu);
+
+  const std::expected<void, Error> inserted = text.insert(0, "x");
+  CHECK_FALSE(inserted.has_value());
+  CHECK_EQ(inserted.error(), Error::clock_exhausted);
+  CHECK_EQ(text.to_string(), "abc");
+}
+
 TEST_CASE("decode_update rejects malformed utf-8 in a string") {
   const std::vector<std::vector<byte>> malformed = {
       {0xf0, 0x9f, 0x98},      // four byte sequence cut short

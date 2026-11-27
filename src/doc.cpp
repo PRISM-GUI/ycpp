@@ -1044,8 +1044,11 @@ void Doc::run_cleanup(TransactionState& state) {
   active_origin_ = nullptr;
 }
 
-void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
+bool Doc::local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
                     Content content) {
+  if (!clock_room(content_length(content))) {
+    return false;
+  }
   begin_local();
   Container& box = parent.has_value() ? container_item(*parent) : container_root(name);
   const KeyIndex::Entry* existing = box.keys.entry(key);
@@ -1067,6 +1070,7 @@ void Doc::local_set(std::optional<ID> parent, std::string_view name, std::string
   item.content = std::move(content);
   integrate(std::move(item));
   finish_local();
+  return true;
 }
 
 void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::string_view key) {

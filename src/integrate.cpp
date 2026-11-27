@@ -382,14 +382,15 @@ void Doc::adopt_keys(Struct& value) {
   }
 }
 
+bool Doc::clock_room(std::uint64_t length) const {
+  return std::uint64_t{store_.state_of(client_id_)} + length <= 0xffffffffull;
+}
+
 Slot Doc::integrate(Item item) {
-  // A client's clock is 32 bits on the wire, so a document can run out of it. Every encoder, delete
-  // range and merge assumes a struct ends at or below 2^32 - 1; a local write that would pass it is
-  // refused here (the remote path is already bounded by the decoder). Reaching this needs 4 billion
-  // local edits, so it aborts with a message instead of threading an error through every write.
+  // Local writers refuse before they get here and the decoder refuses clocks past the space, so this
+  // only keeps a caller that missed a guard from storing a struct the wire cannot carry.
   if (std::uint64_t{item.id.clock} + content_length(item.content) > 0xffffffffull) {
-    std::fputs("ycpp: local write past the 32-bit clock space\n", stderr);
-    std::abort();
+    return no_slot;
   }
   std::optional<Slot> left;
   std::optional<Slot> right;
