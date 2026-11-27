@@ -13,8 +13,10 @@
 #include <vector>
 
 #include "ycpp/content.hpp"
+#include "ycpp/array.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/map.hpp"
+#include "ycpp/text.hpp"
 #include "ycpp/update.hpp"
 
 using namespace ycpp;
@@ -907,4 +909,52 @@ TEST_CASE("a write after a transaction guard outlived its dispatch still lands")
   // The transaction stack must never be empty while a guard is alive.
   REQUIRE(doc.map("root").set("b", Any{2}).has_value());
   CHECK_EQ(doc.to_json("root"), R"({"a":1,"b":2})");
+}
+
+TEST_CASE("a handle follows the document it was made from when that document is moved") {
+  Doc a(1);
+  MapRef root = a.map("root");
+  MapRef nested = root.map("nested");
+  REQUIRE(root.set("k", Any{1}).has_value());
+  REQUIRE(nested.set("n", Any{1}).has_value());
+
+  Doc b = std::move(a);
+  // The handles name the document's lifetime block, which the move re-points at `b`.
+  REQUIRE(root.set("k", Any{2}).has_value());
+  REQUIRE(nested.set("n", Any{2}).has_value());
+  CHECK_EQ(b.to_json("root"), R"({"k":2,"nested":{"n":2}})");
+}
+
+TEST_CASE("a handle whose document is gone is inert") {
+  MapRef root;
+  MapRef nested;
+  {
+    Doc doc(1);
+    root = doc.map("root");
+    nested = root.map("nested");
+    REQUIRE(root.set("k", Any{1}).has_value());
+  }
+  CHECK_FALSE(root.connected());
+  CHECK_FALSE(nested.connected());
+  CHECK_FALSE(root.set("k", Any{2}).has_value());
+  CHECK_FALSE(root.get("k").has_value());
+  CHECK_EQ(root.size(), 0u);
+  CHECK_FALSE(root.erase("k"));
+  CHECK_EQ(nested.size(), 0u);
+  CHECK_FALSE(nested.set("n", Any{1}).has_value());
+}
+
+TEST_CASE("handles stay valid while a vector of documents reallocates around them") {
+  std::vector<Doc> docs;
+  docs.reserve(1);
+  docs.emplace_back(1);
+  MapRef root = docs.front().map("root");
+  REQUIRE(root.set("k", Any{1}).has_value());
+
+  for (int more = 2; more <= 4; ++more) {
+    docs.emplace_back(static_cast<std::uint64_t>(more));
+    REQUIRE(root.set("k", Any{more}).has_value());
+  }
+  CHECK_EQ(docs.front().to_json("root"), R"({"k":4})");
+  CHECK_EQ(docs.size(), 4u);
 }

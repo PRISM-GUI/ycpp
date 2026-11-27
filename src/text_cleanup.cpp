@@ -78,20 +78,20 @@ std::string_view item_root_key(const Item& item) {
 
 using namespace text_detail;
 
-TextRef::TextRef(Doc* doc, std::optional<ID> parent, std::string_view name)
-    : doc_(doc), parent_(parent), name_(name, doc->memory_) {}
+TextRef::TextRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent, std::string_view name)
+    : lifetime_(std::move(lifetime)), parent_(parent), name_(name, lifetime_->doc->memory_) {}
 
 Doc::Container& TextRef::box() const {
-  return parent_.has_value() ? doc_->container_item(*parent_) : doc_->container_root(name_);
+  return parent_.has_value() ? doc()->container_item(*parent_) : doc()->container_root(name_);
 }
 
 std::size_t TextRef::tidy(Slot start, Slot current, const AnyMap& start_attributes,
                           AnyMap& current_attributes) const {
   Slot end = start;
   std::pmr::vector<std::pair<std::pmr::string, const ContentFormat*>> end_formats(
-      doc_->memory_);
+      doc()->memory_);
   while (end != no_slot) {
-    const Item* node = doc_->store_.item_at_slot(end);
+    const Item* node = doc()->store_.item_at_slot(end);
     if (node == nullptr || countable(*node)) {
       break;
     }
@@ -105,7 +105,7 @@ std::size_t TextRef::tidy(Slot start, Slot current, const AnyMap& start_attribut
         if (found != end_formats.end()) {
           found->second = format;
         } else {
-          end_formats.emplace_back(std::pmr::string(format->key, doc_->memory_), format);
+          end_formats.emplace_back(std::pmr::string(format->key, doc()->memory_), format);
         }
       }
     }
@@ -117,7 +117,7 @@ std::size_t TextRef::tidy(Slot start, Slot current, const AnyMap& start_attribut
     if (current == cursor) {
       reached_current = true;
     }
-    const Item* node = doc_->store_.item_at_slot(cursor);
+    const Item* node = doc()->store_.item_at_slot(cursor);
     if (node == nullptr) {
       break;
     }
@@ -133,7 +133,7 @@ std::size_t TextRef::tidy(Slot start, Slot current, const AnyMap& start_attribut
       }
       const bool end_says_something_else = end_value == nullptr;
       if (end_says_something_else || same_attr(start_attributes, format->key, format->value)) {
-        doc_->delete_range(id, content_length(node->content));
+        doc()->delete_range(id, content_length(node->content));
         ++cleanups;
         if (!reached_current && same_attr(current_attributes, format->key, format->value) &&
             !same_attr(start_attributes, format->key, format->value)) {
@@ -141,14 +141,14 @@ std::size_t TextRef::tidy(Slot start, Slot current, const AnyMap& start_attribut
           if (start_value == nullptr || start_value->kind() == AnyKind::null) {
             attr_erase(current_attributes, format->key);
           } else {
-            attr_set(current_attributes, format->key, *start_value, doc_->memory_);
+            attr_set(current_attributes, format->key, *start_value, doc()->memory_);
           }
         }
       }
       if (!reached_current && !node->deleted && format->value.kind() == AnyKind::null) {
         attr_erase(current_attributes, format->key);
       } else if (!reached_current && !node->deleted) {
-        attr_set(current_attributes, format->key, format->value, doc_->memory_);
+        attr_set(current_attributes, format->key, format->value, doc()->memory_);
       }
     }
     cursor = next;
@@ -161,10 +161,10 @@ std::size_t TextRef::formatting_pass() {
   std::size_t cleanups = 0;
   Slot start = container.start;
   Slot end = container.start;
-  AnyMap start_attributes = map_with(doc_->memory_);
-  AnyMap current_attributes = map_with(doc_->memory_);
+  AnyMap start_attributes = map_with(doc()->memory_);
+  AnyMap current_attributes = map_with(doc()->memory_);
   while (end != no_slot) {
-    const Item* node = doc_->store_.item_at_slot(end);
+    const Item* node = doc()->store_.item_at_slot(end);
     if (node == nullptr) {
       break;
     }
@@ -175,13 +175,13 @@ std::size_t TextRef::formatting_pass() {
         if (format->value.kind() == AnyKind::null) {
           attr_erase(current_attributes, format->key);
         } else {
-          attr_set(current_attributes, format->key, format->value, doc_->memory_);
+          attr_set(current_attributes, format->key, format->value, doc()->memory_);
         }
       } else {
         cleanups += tidy(start, end, start_attributes, current_attributes);
-        start_attributes = map_with(doc_->memory_);
+        start_attributes = map_with(doc()->memory_);
         for (const auto& entry : current_attributes.entries) {
-          attr_set(start_attributes, entry.first, entry.second, doc_->memory_);
+          attr_set(start_attributes, entry.first, entry.second, doc()->memory_);
         }
         start = end;
       }
@@ -197,20 +197,20 @@ std::size_t TextRef::formatting_pass() {
 std::size_t TextRef::contextless_pass(Slot item) {
   Slot cursor = item;
   while (cursor != no_slot) {
-    const Item* node = doc_->store_.item_at_slot(cursor);
+    const Item* node = doc()->store_.item_at_slot(cursor);
     if (node == nullptr || node->right == no_slot) {
       break;
     }
-    const Item* right = doc_->store_.item_at_slot(node->right);
+    const Item* right = doc()->store_.item_at_slot(node->right);
     if (right != nullptr && !right->deleted && content_countable(right->content)) {
       break;
     }
     cursor = node->right;
   }
-  std::pmr::vector<std::string_view> seen(doc_->memory_);
+  std::pmr::vector<std::string_view> seen(doc()->memory_);
   std::size_t cleanups = 0;
   while (cursor != no_slot) {
-    const Item* node = doc_->store_.item_at_slot(cursor);
+    const Item* node = doc()->store_.item_at_slot(cursor);
     if (node == nullptr) {
       break;
     }
@@ -231,7 +231,7 @@ std::size_t TextRef::contextless_pass(Slot item) {
           }
         }
         if (known) {
-          doc_->delete_range(id, content_length(node->content));
+          doc()->delete_range(id, content_length(node->content));
           ++cleanups;
         } else {
           seen.push_back(format->key);
@@ -308,12 +308,12 @@ void Doc::cleanup_text_after_transaction(const TransactionState& state) {
     if (content_kind(item->content) == ContentKind::format) {
       remember(box);
     } else {
-      TextRef ref_text{this, box->parent, box->name};
+      TextRef ref_text{lifetime_, box->parent, box->name};
       ref_text.contextless_pass(*ref);
     }
   }
   for (Container* box : full_cleanup) {
-    TextRef ref_text{this, box->parent, box->name};
+    TextRef ref_text{lifetime_, box->parent, box->name};
     ref_text.formatting_pass();
   }
   StatePointer done = std::move(transactions_.back());

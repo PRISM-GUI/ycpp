@@ -143,6 +143,20 @@ bool Doc::marker_taken(const Container& box, std::optional<ID> item, const Seque
   return false;
 }
 
+// A marker names its struct by id, because a merge frees the struct on its right; the slot saved
+// with it makes the repair below a load once the id still sits there.
+const Item* Doc::marker_item(const SequenceMarker& marker) const {
+  if (!marker.item.has_value()) {
+    return nullptr;
+  }
+  if (marker.slot != no_slot && struct_id(store_.at(marker.slot)) == *marker.item) {
+    return store_.item_at_slot(marker.slot);
+  }
+  const std::optional<Slot> found = store_.locate(*marker.item);
+  marker.slot = found.value_or(no_slot);
+  return found.has_value() ? store_.item_at_slot(*found) : nullptr;
+}
+
 std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::uint32_t index) const {
   if (box.start == no_slot || index == 0) {
     return std::nullopt;
@@ -162,8 +176,7 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
   if (nearest != nullptr) {
     start = nearest->index;
     if (nearest->item.has_value()) {
-      const std::optional<Slot> found = store_.locate(*nearest->item);
-      const Item* item = found.has_value() ? store_.item_at_slot(*found) : nullptr;
+      const Item* item = marker_item(*nearest);
       if (item == nullptr) {
         position = box.start;
         start = 0;
@@ -174,7 +187,7 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
         if (shift != 0 && visible(*item)) {
           start = start > shift ? start - shift : 0;
         }
-        position = *found;
+        position = nearest->slot;
       }
     }
     nearest->timestamp = ++marker_clock_;
@@ -207,26 +220,18 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
     }
   }
 
-  // Item.splitItem splits at a merge boundary, so a marker can point at the right half of a split
-  // pair; walking to the left half keeps the position stable across the transaction.
-  while (position != no_slot) {
-    const Item* item = store_.item_at_slot(position);
-    if (item == nullptr || item->left == no_slot) {
-      break;
-    }
-    const Item* previous = store_.item_at_slot(item->left);
-    if (previous == nullptr || previous->id.client != item->id.client ||
-        std::uint64_t{previous->id.clock} + content_length(previous->content) != item->id.clock) {
-      break;
-    }
-    position = item->left;
-    if (visible(*previous)) {
-      start -= content_length(previous->content);
-    }
-  }
+  // AbstractType.findMarker then walks left over the split halves of the same client. That walk only
+  // keeps a marker on the left half of a split pair, and every struct of a locally edited list is
+  // such a half: it would drag every marker back to the head of the run, which both loses the walk it
+  // just did and makes the next search start from the head again. A marker id is re-located with its
+  // shift below, so the position it names needs no such normalisation.
 
-  const std::uint32_t moved = index > start ? index - start : start - index;
-  if (nearest != nullptr && std::uint64_t{moved} * max_search_markers < box.length) {
+  // Yjs moves the nearest marker only when it landed within a 1/80th of the list of where the marker
+  // already was (AbstractType.findMarker); comparing against the requested index would move it on
+  // every search and keep a single marker alive.
+  const std::uint32_t stored = nearest != nullptr ? nearest->index : 0;
+  const std::uint32_t moved = stored > start ? stored - start : start - stored;
+  if (nearest != nullptr && moved < box.length / max_search_markers) {
     overwrite_marker(*nearest, id_of(store_, position), start);
     return MarkerPosition{position, start};
   }
@@ -238,37 +243,44 @@ void Doc::update_marker_changes(const Container& box, std::uint32_t index, std::
   for (std::size_t slot = box.markers.size(); slot > 0; --slot) {
     SequenceMarker& marker = box.markers[slot - 1];
     if (delta > 0) {
-      std::optional<ID> node = marker.item;
-      while (node.has_value()) {
-        const Item* item = store_.item_at(*node);
-        if (item == nullptr) {
-          node = std::nullopt;
+      Slot cursor = no_slot;
+      if (marker.item.has_value()) {
+        const Item* first = marker_item(marker);
+        cursor = first == nullptr ? no_slot : marker.slot;
+      }
+      while (cursor != no_slot) {
+        const Item* item = store_.item_at_slot(cursor);
+        if (item == nullptr || visible(*item) || item->left == no_slot) {
+          if (item == nullptr || item->left == no_slot) {
+            cursor = no_slot;
+          }
           break;
         }
-        if (visible(*item)) {
-          break;
-        }
-        if (item->left == no_slot) {
-          node = std::nullopt;
-          break;
-        }
-        const Item* landed = store_.item_at_slot(item->left);
+        cursor = item->left;
+        const Item* landed = store_.item_at_slot(cursor);
         if (landed == nullptr) {
-          node = std::nullopt;
+          cursor = no_slot;
           break;
         }
-        node = landed->id;
         if (visible(*landed)) {
           // A marker that a remote change left behind can sit before the items it walked over.
           const std::uint32_t length = content_length(landed->content);
           marker.index = marker.index > length ? marker.index - length : 0;
         }
       }
-      if (!node.has_value() || marker_taken(box, node, &marker)) {
+      const Item* landed = cursor == no_slot ? nullptr : store_.item_at_slot(cursor);
+      if (landed == nullptr) {
         box.markers.erase(box.markers.begin() + static_cast<std::ptrdiff_t>(slot - 1));
         continue;
       }
-      marker.item = node;
+      // A marker that stayed on its item cannot newly collide with another one; only a move asks
+      // whether the item it landed on is already marked (Yjs checks an item flag instead).
+      if (landed->id != marker.item && marker_taken(box, landed->id, &marker)) {
+        box.markers.erase(box.markers.begin() + static_cast<std::ptrdiff_t>(slot - 1));
+        continue;
+      }
+      marker.item = landed->id;
+      marker.slot = cursor;
     }
     if (index < marker.index || (delta > 0 && index == marker.index)) {
       const std::int64_t shifted = std::int64_t{marker.index} + delta;

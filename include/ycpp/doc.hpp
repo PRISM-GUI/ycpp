@@ -177,6 +177,9 @@ private:
     std::optional<ID> item;
     std::uint32_t index = 0;
     std::uint64_t timestamp = 0;
+    // Where `item` was last found. A marker keeps the id because a merge frees the struct it names's
+    // neighbour, but the slot makes the per-change repair a load instead of a store search.
+    mutable Slot slot = no_slot;
   };
 
   // Where a search landed: the item that starts the position, and the index that item starts at.
@@ -193,6 +196,9 @@ private:
     std::string_view name;
     Slot start = no_slot;
     KeyIndex keys;
+    // Live keys, i.e. Yjs type._map: the entries whose current item is not deleted. Kept as items
+    // come and go so reading a map's size is a load, not a walk over every key it ever held.
+    std::uint32_t key_count = 0;
     // Clock units the list holds: Yjs type._length, kept up to date as items come and go.
     std::uint32_t length = 0;
     // Positions already walked to, so typing does not re-walk from the head every keystroke.
@@ -308,6 +314,7 @@ private:
   std::optional<ID> insert_type(Container& box, std::size_t index, std::uint32_t type_ref);
   const Container* find_sequence(std::optional<ID> parent, std::string_view name) const;
   std::optional<MarkerPosition> find_marker(const Container& box, std::uint32_t index) const;
+  const Item* marker_item(const SequenceMarker& marker) const;
   void mark_position(const Container& box, std::optional<ID> item, std::uint32_t index) const;
   void overwrite_marker(SequenceMarker& marker, std::optional<ID> item, std::uint32_t index) const;
   bool marker_taken(const Container& box, std::optional<ID> item, const SequenceMarker* skip) const;
@@ -462,6 +469,11 @@ private:
   // Which container holds a root name or a type item's children: reaching a nested type by id is a
   // probe, not a scan over every type in the document.
   IndexTable container_table_;
+  // The container the last lookup named. Name views are interned, so a repeated lookup of the same
+  // container (every map write, every key deletion) matches on the pointer and skips the hashing.
+  mutable const Container* last_container_ = nullptr;
+  mutable std::optional<ID> last_container_parent_;
+  mutable std::string_view last_container_name_;
   std::pmr::vector<Struct> pending_structs_;
   std::pmr::vector<ID> pending_missing_;
   // A full state's delete set is a function of the store, and a sync stream asks for one encoding

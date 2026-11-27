@@ -50,27 +50,27 @@ ArrayRef Doc::array(std::string_view root_name) {
     return ArrayRef{};
   }
   container_root(root_name);
-  return ArrayRef{this, std::nullopt, root_name};
+  return ArrayRef{lifetime_, std::nullopt, root_name};
 }
 
 bool ArrayRef::same_as(const ArrayRef& other) const {
-  return doc_ == other.doc_ && parent_ == other.parent_ && name_ == other.name_;
+  return doc() == other.doc() && parent_ == other.parent_ && name_ == other.name_;
 }
 
 std::size_t ArrayRef::length() const {
-  return doc_ == nullptr ? 0 : doc_->sequence_length(parent_, name_);
+  return doc() == nullptr ? 0 : doc()->sequence_length(parent_, name_);
 }
 
 std::optional<Any> ArrayRef::get(std::size_t index) const {
-  return doc_ == nullptr ? std::nullopt : doc_->sequence_get(parent_, name_, index);
+  return doc() == nullptr ? std::nullopt : doc()->sequence_get(parent_, name_, index);
 }
 
 std::vector<Any> ArrayRef::slice(std::ptrdiff_t start, std::ptrdiff_t end) const {
-  return doc_ == nullptr ? std::vector<Any>{} : doc_->sequence_slice(parent_, name_, start, end);
+  return doc() == nullptr ? std::vector<Any>{} : doc()->sequence_slice(parent_, name_, start, end);
 }
 
 bool ArrayRef::insert(std::size_t index, std::span<const Any> values) {
-  return doc_ != nullptr && doc_->sequence_insert(parent_, name_, index, values);
+  return doc() != nullptr && doc()->sequence_insert(parent_, name_, index, values);
 }
 
 bool ArrayRef::push_back(const Any& value) {
@@ -82,7 +82,7 @@ bool ArrayRef::push_front(const Any& value) {
 }
 
 bool ArrayRef::erase(std::size_t index, std::size_t length) {
-  return doc_ != nullptr && doc_->sequence_erase(parent_, name_, index, length);
+  return doc() != nullptr && doc()->sequence_erase(parent_, name_, index, length);
 }
 
 std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint32_t type_ref) {
@@ -124,20 +124,20 @@ std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint3
 }
 
 MapRef ArrayRef::insert_map(std::size_t index) {
-  const std::optional<ID> id = doc_ == nullptr
+  const std::optional<ID> id = doc() == nullptr
                                    ? std::nullopt
-                                   : doc_->insert_type(doc_->sequence_container(parent_, name_), index,
+                                   : doc()->insert_type(doc()->sequence_container(parent_, name_), index,
                                                        map_ref);
-  return id.has_value() ? MapRef{doc_, *id, {}} : MapRef{};
+  return id.has_value() ? MapRef{lifetime_, *id, {}} : MapRef{};
 }
 
 #if YCPP_FEATURE_TEXT
 TextRef ArrayRef::insert_text(std::size_t index) {
-  const std::optional<ID> id = doc_ == nullptr
+  const std::optional<ID> id = doc() == nullptr
                                    ? std::nullopt
-                                   : doc_->insert_type(doc_->sequence_container(parent_, name_), index,
+                                   : doc()->insert_type(doc()->sequence_container(parent_, name_), index,
                                                        text_ref);
-  return id.has_value() ? TextRef{doc_, *id, {}} : TextRef{};
+  return id.has_value() ? TextRef{lifetime_, *id, {}} : TextRef{};
 }
 #else
 TextRef ArrayRef::insert_text(std::size_t) {
@@ -146,18 +146,18 @@ TextRef ArrayRef::insert_text(std::size_t) {
 #endif
 
 ArrayRef ArrayRef::insert_array(std::size_t index) {
-  const std::optional<ID> id = doc_ == nullptr
+  const std::optional<ID> id = doc() == nullptr
                                    ? std::nullopt
-                                   : doc_->insert_type(doc_->sequence_container(parent_, name_), index,
+                                   : doc()->insert_type(doc()->sequence_container(parent_, name_), index,
                                                        array_ref);
-  return id.has_value() ? ArrayRef{doc_, *id, {}} : ArrayRef{};
+  return id.has_value() ? ArrayRef{lifetime_, *id, {}} : ArrayRef{};
 }
 
 Connection ArrayRef::observe(ArrayObserver observer, void* context) {
-  if (doc_ == nullptr) {
+  if (doc() == nullptr) {
     return Connection{};
   }
-  return Connection{doc_->lifetime_, doc_->add_array_observer(parent_, name_, observer, context)};
+  return Connection{doc()->lifetime_, doc()->add_array_observer(parent_, name_, observer, context)};
 }
 
 // YEvent.changes for a YArray: a deleted item this transaction removed counts as a delete, an item
@@ -237,22 +237,22 @@ std::string ArrayRef::to_json() const {
 }
 
 MapRef ArrayRef::child_map(std::size_t index) const {
-  if (doc_ == nullptr) {
+  if (doc() == nullptr) {
     return MapRef{};
   }
-  const auto element = doc_->sequence_element(parent_, name_, index);
+  const auto element = doc()->sequence_element(parent_, name_, index);
   const Item* item = element.has_value() ? nested_type(element->item, map_ref) : nullptr;
-  return item == nullptr ? MapRef{} : MapRef{doc_, item->id, {}};
+  return item == nullptr ? MapRef{} : MapRef{lifetime_, item->id, {}};
 }
 
 #if YCPP_FEATURE_TEXT
 TextRef ArrayRef::child_text(std::size_t index) const {
-  if (doc_ == nullptr) {
+  if (doc() == nullptr) {
     return TextRef{};
   }
-  const auto element = doc_->sequence_element(parent_, name_, index);
+  const auto element = doc()->sequence_element(parent_, name_, index);
   const Item* item = element.has_value() ? nested_type(element->item, text_ref) : nullptr;
-  return item == nullptr ? TextRef{} : TextRef{doc_, item->id, {}};
+  return item == nullptr ? TextRef{} : TextRef{lifetime_, item->id, {}};
 }
 #else
 TextRef ArrayRef::child_text(std::size_t) const {
@@ -261,12 +261,12 @@ TextRef ArrayRef::child_text(std::size_t) const {
 #endif
 
 ArrayRef ArrayRef::child_array(std::size_t index) const {
-  if (doc_ == nullptr) {
+  if (doc() == nullptr) {
     return ArrayRef{};
   }
-  const auto element = doc_->sequence_element(parent_, name_, index);
+  const auto element = doc()->sequence_element(parent_, name_, index);
   const Item* item = element.has_value() ? nested_type(element->item, array_ref) : nullptr;
-  return item == nullptr ? ArrayRef{} : ArrayRef{doc_, item->id, {}};
+  return item == nullptr ? ArrayRef{} : ArrayRef{lifetime_, item->id, {}};
 }
 
 void Doc::dispatch_array_changes(const TransactionState& state) {

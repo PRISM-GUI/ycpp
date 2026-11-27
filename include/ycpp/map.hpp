@@ -18,15 +18,16 @@ namespace ycpp {
 class ArrayRef;
 class TextRef;
 
-// A map shared type: a root map (Doc::map) or a nested one (MapRef::map). Handles are cheap to
-// copy and stay valid as long as the Doc does.
+// A map shared type: a root map (Doc::map) or a nested one (MapRef::map). A handle reaches its
+// document through the document's lifetime block, so it follows a moved Doc and goes inert (every
+// call a no-op) once the Doc is gone.
 // A handle to a map; it does not outlive its Doc (a Connection does, and is safe).
 class MapRef {
 public:
   MapRef() = default;
 
-  bool connected() const { return doc_ != nullptr; }
-  bool same_as(const MapRef& other) const { return doc_ == other.doc_ && parent_ == other.parent_; }
+  bool connected() const { return doc() != nullptr; }
+  bool same_as(const MapRef& other) const { return doc() == other.doc() && parent_ == other.parent_; }
 
   std::size_t size() const;
   bool contains(std::string_view key) const;
@@ -67,11 +68,14 @@ public:
 private:
   friend class Doc;
   friend class ArrayRef;
-  MapRef(Doc* doc, std::optional<ID> parent, std::string_view name)
-      : doc_(doc), parent_(parent), name_(name, doc->memory()) {}
+  MapRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent, std::string_view name)
+      : lifetime_(std::move(lifetime)), parent_(parent),
+        name_(name, lifetime_->doc->memory()) {}
   const Item* value_item(std::string_view key) const;
 
-  Doc* doc_ = nullptr;
+  Doc* doc() const { return lifetime_ != nullptr ? lifetime_->doc : nullptr; }
+
+  std::shared_ptr<DocLifetime> lifetime_;
   std::optional<ID> parent_;
   std::pmr::string name_;
 };

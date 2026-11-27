@@ -20,12 +20,13 @@ class TextRef;
 
 // A cheap handle on an array: a root one (Doc::array) or a nested one (MapRef::array). Every write
 // goes through the document's own sequence helpers, so values are validated and each call is its own
-// transaction.
+// transaction. It reaches its document through the document's lifetime block, so it follows a moved
+// Doc and goes inert once the Doc is gone.
 class ArrayRef {
 public:
   ArrayRef() = default;
 
-  bool connected() const { return doc_ != nullptr; }
+  bool connected() const { return doc() != nullptr; }
   bool same_as(const ArrayRef& other) const;
 
   std::size_t length() const;
@@ -64,10 +65,13 @@ private:
   friend class Doc;
   friend class MapRef;
 
-  ArrayRef(Doc* doc, std::optional<ID> parent, std::string_view name)
-      : doc_(doc), parent_(parent), name_(name, doc->memory()) {}
+  ArrayRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent, std::string_view name)
+      : lifetime_(std::move(lifetime)), parent_(parent),
+        name_(name, lifetime_->doc->memory()) {}
 
-  Doc* doc_ = nullptr;
+  Doc* doc() const { return lifetime_ != nullptr ? lifetime_->doc : nullptr; }
+
+  std::shared_ptr<DocLifetime> lifetime_;
   std::optional<ID> parent_;
   std::pmr::string name_;
 };

@@ -17,12 +17,13 @@ namespace ycpp {
 
 // Rich text: a sequence of characters and embeds carrying formatting attributes, shared like the
 // rest of the document. Positions are UTF-16 code units, the units Yjs itself counts in.
-// A handle to a text; it does not outlive its Doc (a Connection does, and is safe).
+// A handle to a text. It reaches its document through the document's lifetime block: it follows a
+// moved Doc, and a handle whose Doc is gone is inert.
 class TextRef {
 public:
   TextRef() = default;
 
-  bool connected() const { return doc_ != nullptr; }
+  bool connected() const { return doc() != nullptr; }
 
   // UTF-16 code units a reader sees.
   std::size_t length() const;
@@ -60,7 +61,8 @@ private:
   friend class ArrayRef;
   friend class MapRef;
 
-  TextRef(Doc* doc, std::optional<ID> parent, std::string_view name);
+  TextRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent,
+          std::string_view name);
 
   // A position in the text: Yjs ItemTextListPosition. Items are arena slots: a split appends the
   // right half, so a slot never moves.
@@ -98,7 +100,9 @@ private:
   static std::vector<Any> delta(Doc& doc, const Doc::Container& box, const StateVector& before,
                                 const DeleteSet& deletes);
 
-  Doc* doc_ = nullptr;
+  Doc* doc() const { return lifetime_ != nullptr ? lifetime_->doc : nullptr; }
+
+  std::shared_ptr<DocLifetime> lifetime_;
   std::optional<ID> parent_;
   std::pmr::string name_;
 };

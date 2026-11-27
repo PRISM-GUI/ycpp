@@ -175,7 +175,7 @@ Doc::Container& Doc::container_item(ID parent) {
 
 void Doc::add_container(std::optional<ID> parent, std::string_view name) {
   containers_.push_back(std::make_unique<Container>(Container{
-      parent, keys_.intern(name), no_slot, KeyIndex(memory_), 0,
+      parent, keys_.intern(name), no_slot, KeyIndex(memory_), 0, 0,
       std::pmr::vector<SequenceMarker>(memory_)}));
   // The table holds container indices, so it survives containers_ moving; a rehash asks each
   // container for its own key again.
@@ -196,23 +196,30 @@ std::uint64_t container_hash(std::optional<ID> parent, std::string_view name) {
 }
 
 Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) {
-  const std::optional<std::size_t> index =
-      container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
-        const Container& box = *containers_[candidate];
-        return parent.has_value() ? box.parent == parent
-                                  : (!box.parent.has_value() && box.name == name);
-      });
-  return index.has_value() ? containers_[*index].get() : nullptr;
+  return const_cast<Container*>(std::as_const(*this).find_container(parent, name));
 }
 
 const Doc::Container* Doc::find_container(std::optional<ID> parent, std::string_view name) const {
+  if (last_container_ != nullptr && last_container_parent_ == parent &&
+      last_container_name_.data() == name.data() && last_container_name_.size() == name.size()) {
+    return last_container_;
+  }
   const std::optional<std::size_t> index =
       container_table_.find(container_hash(parent, name), [&](std::size_t candidate) {
         const Container& box = *containers_[candidate];
         return parent.has_value() ? box.parent == parent
                                   : (!box.parent.has_value() && box.name == name);
       });
-  return index.has_value() ? containers_[*index].get() : nullptr;
+  if (!index.has_value()) {
+    return nullptr;
+  }
+  // Remembered as the container states itself, not as the caller spelled it: the next lookup of the
+  // same container holds its interned name and matches on the pointer.
+  const Container& box = *containers_[*index];
+  last_container_ = &box;
+  last_container_parent_ = box.parent;
+  last_container_name_ = box.name;
+  return last_container_;
 }
 
 const Doc::Container* Doc::find_root(std::string_view name) const {
@@ -485,6 +492,13 @@ Slot Doc::integrate(Item item) {
       right_node->left = slot;
     }
   } else if (is_key_value) {
+    // Every live key value counts one key and every deletion of a live one takes it back: a
+    // replacement installs its value before deleting the one it replaces, so the two cancel and the
+    // count follows the value the key index names. A tombstone value arrives already deleted and is
+    // never counted.
+    if (!already_deleted) {
+      ++box->key_count;
+    }
     set_key(*box, sub, inserted);
     if (inserted_left.has_value()) {
       const Item* loser = store_.item_at_slot(*inserted_left);
@@ -548,6 +562,7 @@ void Doc::clear_container(ID parent) {
   if (Container* box = find_container(parent, {})) {
     box->start = no_slot;
     box->keys.clear();
+    box->key_count = 0;
   }
 }
 
@@ -607,6 +622,12 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
       adjust_length(*item, -static_cast<std::int64_t>(content_length(item->content)));
     }
     if (item->parent_sub.has_value()) {
+      // A live key value takes the key with it. Yjs deletes a value whole, so a deleted range that
+      // starts inside one cannot happen; the guard keeps a split value from underflowing the count.
+      if (Container* box = find_container(item_parent_id(*item), item_root_key(*item));
+          box != nullptr && box->key_count > 0) {
+        --box->key_count;
+      }
       note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
     } else {
       note_list_change(item_parent_id(*item), item_root_key(*item));
@@ -764,16 +785,22 @@ bool Doc::merge_content(Content& left, Content& right) {
 }
 
 void Doc::reserve_content(Content& target, std::uint64_t added) {
+  // A run merges one element at a time, so an exact fit would reallocate and copy the whole run on
+  // every append (O(n^2) for n appends). Grow like a JS array instead: half again as much.
+  const auto grow = [&added](std::size_t size, std::size_t capacity) {
+    const std::size_t needed = size + static_cast<std::size_t>(added);
+    return needed > capacity ? std::max(needed, capacity + capacity / 2) : capacity;
+  };
   if (auto* string = std::get_if<ContentString>(&target)) {
-    string->text.reserve(string->text.size() + added);
+    string->text.reserve(grow(string->text.size(), string->text.capacity()));
     return;
   }
   if (auto* json = std::get_if<ContentJson>(&target)) {
-    json->values.reserve(json->values.size() + added);
+    json->values.reserve(grow(json->values.size(), json->values.capacity()));
     return;
   }
   if (auto* any = std::get_if<ContentAny>(&target)) {
-    any->values.reserve(any->values.size() + added);
+    any->values.reserve(grow(any->values.size(), any->values.capacity()));
   }
 }
 

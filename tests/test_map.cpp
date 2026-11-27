@@ -677,3 +677,51 @@ TEST_CASE("nested lookups reject a value or a nested type of another kind") {
   CHECK_FALSE(root.child_array("missing").connected());
   CHECK_FALSE(MapRef{}.child_text("label").connected());
 }
+
+TEST_CASE("a map's size counts the keys it currently holds, not the keys it ever held") {
+  Doc doc(1);
+  MapRef root = doc.map("root");
+  CHECK_EQ(root.size(), 0u);
+
+  REQUIRE(root.set("a", Any{1}).has_value());
+  REQUIRE(root.set("b", Any{2}).has_value());
+  CHECK_EQ(root.size(), 2u);
+
+  REQUIRE(root.set("a", Any{3}).has_value());
+  CHECK_EQ(root.size(), 2u);
+
+  CHECK(root.erase("a"));
+  CHECK_EQ(root.size(), 1u);
+  CHECK_FALSE(root.erase("a"));
+  CHECK_EQ(root.size(), 1u);
+
+  REQUIRE(root.set("a", Any{4}).has_value());
+  CHECK_EQ(root.size(), 2u);
+
+  REQUIRE(root.set("nested", Any{5}).has_value());
+  CHECK_EQ(root.size(), 3u);
+  CHECK(root.erase("nested"));
+  CHECK_EQ(root.size(), 2u);
+
+  // A peer that never saw these writes rebuilds the same live count from the state itself.
+  Doc replica(2);
+  (void)replica.text("unused");
+  REQUIRE(replica.apply_update(doc.encode_state_as_update()).has_value());
+  CHECK_EQ(replica.map("root").size(), 2u);
+  CHECK_EQ(replica.to_json("root"),
+           R"({"a":4,"b":2})");
+
+  // A deletion that arrives on its own takes the key back, and a second copy of it changes nothing.
+  const std::vector<byte> state = doc.encode_state_as_update();
+  Doc reader(3);
+  (void)reader.text("unused");
+  REQUIRE(reader.apply_update(state).has_value());
+  REQUIRE(reader.apply_update(state).has_value());
+  CHECK_EQ(reader.map("root").size(), 2u);
+
+  Doc cleared(4);
+  (void)cleared.text("unused");
+  REQUIRE(cleared.apply_update(state).has_value());
+  cleared.map("root").clear();
+  CHECK_EQ(cleared.map("root").size(), 0u);
+}
