@@ -1,26 +1,35 @@
-benchmarks_sources = files('map_bench.cpp', 'ycpp_engine.cpp')
+# Each benchmark is one executable over the shared engines, heap tracker and link flags.
+shared_sources = files('heap_tracker.cpp')
+map_sources = files('map_bench.cpp', 'ycpp_engine.cpp')
+text_sources = files('text_bench.cpp', 'text_ycpp_engine.cpp')
+
 benchmarks_deps = [ycpp_dep]
 benchmarks_args = ['-DBENCH_YRS=0']
 
 if get_option('bench_yrs').enabled()
   yffi_dep = dependency('yffi', fallback: ['yffi', 'yffi_dep'])
-  benchmarks_sources += files('yrs_engine.cpp')
+  map_sources += files('yrs_engine.cpp')
+  text_sources += files('text_yrs_engine.cpp')
   benchmarks_deps += yffi_dep
   benchmarks_args = ['-DBENCH_YRS=1']
 endif
 
-executable(
-  'map_bench',
-  benchmarks_sources,
-  dependencies: benchmarks_deps,
-  cpp_args: benchmarks_args,
-  # One heap tracker for both engines: libyrs.a calls malloc, and so does the C library.
-  link_args: [
-    '-Wl,--wrap=malloc',
-    '-Wl,--wrap=calloc',
-    '-Wl,--wrap=realloc',
-    '-Wl,--wrap=free',
-    '-Wl,--wrap=aligned_alloc',
-    '-Wl,--wrap=posix_memalign',
-  ],
-)
+# One heap tracker for both engines: libyrs.a calls malloc, and so does the C library.
+benchmarks_link_args = [
+  '-Wl,--wrap=malloc',
+  '-Wl,--wrap=calloc',
+  '-Wl,--wrap=realloc',
+  '-Wl,--wrap=free',
+  '-Wl,--wrap=aligned_alloc',
+  '-Wl,--wrap=posix_memalign',
+]
+
+foreach bench : [['map_bench', map_sources], ['text_bench', text_sources]]
+  executable(
+    bench[0],
+    shared_sources + bench[1],
+    dependencies: benchmarks_deps,
+    cpp_args: benchmarks_args,
+    link_args: benchmarks_link_args,
+  )
+endforeach

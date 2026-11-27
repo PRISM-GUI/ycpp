@@ -1,15 +1,65 @@
 // yjs/src/utils/encoding.js applyUpdate: whatever a peer sends must leave the receiver usable.
+// The read side of text is probed too: a hostile update can build any sequence the text core has to
+// survive, and a local edit after it must land on a valid position.
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
+#include "ycpp/text.hpp"
 
-extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-  const std::span<const ycpp::byte> update(reinterpret_cast<const ycpp::byte*>(data), size);
+namespace {
+
+using ycpp::byte;
+using ycpp::TextRef;
+
+std::string_view printable(std::span<const byte> data, std::string& scratch, std::size_t offset,
+                           std::size_t length) {
+  scratch.clear();
+  for (std::size_t index = 0; index < length; ++index) {
+    scratch.push_back(static_cast<char>('a' + data[(offset + index) % data.size()] % 26));
+  }
+  return scratch;
+}
+
+// Roots are not enumerable yet, so the same few names an application would use are probed; the
+// local edits build a text of their own whatever the update contained.
+constexpr std::string_view roots[] = {"root", "t", "text", "a", "b"};
+
+void probe_text(ycpp::Doc& doc, std::span<const byte> data) {
+  for (const std::string_view name : roots) {
+    TextRef text = doc.text(name);
+    (void)text.length();
+    (void)text.to_string();
+    (void)text.to_delta();
+  }
+
+  std::string scratch;
+  TextRef text = doc.text("root");
+  const std::size_t length = text.length();
+  const std::size_t index = data.empty() ? 0 : data[0] % (length + 1);
+  const std::size_t room = length - index;
+
+  // Clamped positions on purpose: the point is that no sequence element is trusted.
+  (void)text.insert(index, printable(data, scratch, 1, 1 + data.size() % 8));
+  const std::size_t erased = room == 0 ? 0 : data.size() % (room + 1);
+  text.erase(index, erased);
+  (void)text.format(index, erased, ycpp::AnyMap{});
+  (void)text.insert_embed(index, ycpp::Any{static_cast<std::int64_t>(data.size())});
+  (void)text.cleanup_formatting();
+  (void)text.to_string();
+  (void)text.to_delta();
+}
+
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size) {
+  const std::span<const byte> update(reinterpret_cast<const byte*>(raw), size);
 
   ycpp::Doc doc(1, true);
   if (!doc.apply_update(update).has_value()) {
@@ -32,5 +82,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   (void)map.size();
   (void)map.set("probe", ycpp::Any{1});
   (void)map.to_json();
+
+  probe_text(doc, update);
+
+  // A document fed its own encoding must still agree with itself after the probes.
+  ycpp::Doc copy(2, true);
+  copy.apply_update(doc.encode_state_as_update());
+  if (copy.to_json("root") != doc.to_json("root")) {
+    __builtin_trap();
+  }
   return 0;
 }
