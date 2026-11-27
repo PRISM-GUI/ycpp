@@ -2,9 +2,14 @@ py = import('python').find_installation(pure: false)
 
 nanobind_dep = dependency('nanobind', fallback: ['nanobind', 'nanobind_dep'])
 
+# windows.h defines min/max macros, which break std::max(...) in nanobind's sources (compiled into
+# this target); the free-threaded build includes windows.h where the GIL build does not.
+python_args = host_machine.system() == 'windows' ? ['-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN'] : []
+
 py.extension_module(
   '_ycpp',
   'src/_ycpp.cpp',
+  cpp_args: python_args,
   dependencies: [ycpp_dep, nanobind_dep],
   install: true,
   subdir: 'ycpp',
