@@ -396,7 +396,7 @@ void Doc::integrate(Item item) {
       box->has_formatting = true;
     }
     note_text_change(box->parent, box->name);
-    if (!local_transaction()) {
+    if (applying_remote()) {
       // AbstractType._callObserver: a remote change clears the markers it may have invalidated.
       box->markers.clear();
       if (box->has_formatting) {
@@ -597,7 +597,7 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
       note_key_change(item_parent_id(*item), item_root_key(*item), *item->parent_sub);
     } else {
       note_text_change(item_parent_id(*item), item_root_key(*item));
-      if (!local_transaction()) {
+      if (applying_remote()) {
         if (Container* box = find_container(item_parent_id(*item), item_root_key(*item))) {
           box->markers.clear();
           if (box->has_formatting) {

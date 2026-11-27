@@ -16,6 +16,7 @@
 #include "ycpp/content.hpp"
 #include "ycpp/item.hpp"
 #include "ycpp/store.hpp"
+#include "ycpp/utf8.hpp"
 
 namespace ycpp {
 
@@ -348,6 +349,16 @@ void Doc::erase_into(Container& box, std::uint32_t index, std::uint32_t length) 
 
 bool Doc::sequence_insert(std::optional<ID> parent, std::string_view name, std::size_t index,
                          std::span<const Any> values) {
+  // A root name is written to the wire, and every value has to survive a reload: both go through the
+  // same check a map write does, so no local write can poison a document.
+  if (!parent.has_value() && !utf8::is_valid(name)) {
+    return false;
+  }
+  for (const Any& value : values) {
+    if (any_writable(value, max_any_depth).has_value()) {
+      return false;
+    }
+  }
   Container& box = sequence_container(parent, name);
   if (index > box.length) {
     return false;

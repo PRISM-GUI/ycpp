@@ -288,3 +288,64 @@ TEST_CASE("a map refuses keys and values a peer could not read back") {
   CHECK_FALSE(doc.map("\xff").connected());
   CHECK_FALSE(doc.text("\xff").connected());
 }
+
+TEST_CASE("a disconnected text handle answers instead of crashing") {
+  Doc doc(10);
+  // Doc::text refuses an ill-formed root name, and every method must survive that empty handle.
+  ycpp::TextRef text = doc.text("\xff");
+  REQUIRE_FALSE(text.connected());
+  CHECK_EQ(text.length(), 0u);
+  CHECK(text.to_string().empty());
+  CHECK(text.to_delta().empty());
+  CHECK_EQ(text.cleanup_formatting(), 0u);
+  CHECK_EQ(text.insert(0, "abc"), std::unexpected(Error::unsupported));
+  CHECK_EQ(text.insert_embed(0, Any{1}), std::unexpected(Error::unsupported));
+  text.erase(0, 1);
+  CHECK_EQ(text.format(0, 1, ycpp::AnyMap{}), std::unexpected(Error::unsupported));
+  const std::vector<Any> delta{Any{ycpp::AnyMap{}}};
+  CHECK_EQ(text.apply_delta(delta), std::unexpected(Error::unsupported));
+  CHECK_FALSE(text.observe(nullptr).connected());
+}
+
+TEST_CASE("a text position past the clock space is clamped, not wrapped") {
+  Doc doc(11);
+  ycpp::TextRef text = doc.text("root");
+  REQUIRE(text.insert(0, "abc").has_value());
+  // 2^32 + 1 used to land at 1; Yjs clamps such a position to the end of the text.
+  const std::size_t past = std::size_t{1} << 32 | 1;
+  CHECK(text.insert(past, "d").has_value());
+  CHECK_EQ(text.to_string(), "abcd");
+  text.erase(past, 1);
+  CHECK_EQ(text.to_string(), "abcd");
+}
+
+TEST_CASE("a delta with one bad operation writes nothing") {
+  Doc doc(12);
+  ycpp::TextRef text = doc.text("root");
+  REQUIRE(text.insert(0, "abc").has_value());
+  std::pmr::vector<std::pair<std::pmr::string, Any>> fields;
+  fields.emplace_back("insert", Any{std::string_view("xy")});
+  std::pmr::vector<std::pair<std::pmr::string, Any>> bad;
+  bad.emplace_back("retain", Any{std::int64_t{-3}});
+  std::vector<Any> delta{Any{AnyMap{std::move(fields)}}, Any{AnyMap{std::move(bad)}}};
+  CHECK_EQ(text.apply_delta(delta), std::unexpected(Error::malformed));
+  // Half a delta would leave a state the caller never asked for.
+  CHECK_EQ(text.to_string(), "abc");
+}
+
+TEST_CASE("transact defaults to a null origin, as Yjs does") {
+  struct Watch {
+    Doc* doc = nullptr;
+    ycpp::AnyKind seen = ycpp::AnyKind::undefined;
+  };
+  Doc doc(13);
+  Watch watch{&doc};
+  doc.on_update([](void* context, std::span<const byte>) {
+    auto* state = static_cast<Watch*>(context);
+    state->seen = state->doc->origin().kind();
+  }, &watch);
+  ycpp::Doc::TransactionGuard guard = doc.transact();
+  REQUIRE(doc.map("root").set("a", Any{1}).has_value());
+  guard.commit();
+  CHECK_EQ(watch.seen, ycpp::AnyKind::null);
+}

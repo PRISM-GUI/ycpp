@@ -857,3 +857,54 @@ TEST_CASE("a map child is the map a key already holds") {
   CHECK_FALSE(map.child("scalar").has_value());
   CHECK_FALSE(child->child("inner").has_value());
 }
+
+TEST_CASE("a remote update inside a local transaction still clears the markers") {
+  Doc doc(72);
+  ycpp::MapRef map = doc.map("root");
+  (void)map;
+  // Ten local writes build search markers on the list.
+  for (std::size_t index = 0; index < 10; ++index) {
+    const Any value{static_cast<std::int64_t>(index)};
+    REQUIRE(doc.sequence_insert(std::nullopt, "list", index, std::span<const Any>(&value, 1)));
+    (void)doc.sequence_get(std::nullopt, "list", index);
+  }
+  const std::vector<byte> base = doc.encode_state_as_update();
+
+  Doc peer(73);
+  REQUIRE(peer.apply_update(base).has_value());
+  const Any before{Any{std::int64_t{99}}};
+  REQUIRE(peer.sequence_insert(std::nullopt, "list", 0, std::span<const Any>(&before, 1)));
+  const std::vector<byte> remote = peer.encode_state_as_update(doc.state_vector());
+
+  {
+    // The update arrives while a user transaction is open, which used to make it look local.
+    ycpp::Doc::TransactionGuard guard = doc.transact();
+    REQUIRE(doc.apply_update(remote).has_value());
+  }
+
+  const Any tail{Any{std::int64_t{5}}};
+  REQUIRE(doc.sequence_insert(std::nullopt, "list", 5, std::span<const Any>(&tail, 1)));
+  const std::vector<Any> mine = doc.sequence_slice(std::nullopt, "list", 0, 12);
+
+  Doc fresh(74);
+  REQUIRE(fresh.apply_update(base).has_value());
+  REQUIRE(fresh.apply_update(remote).has_value());
+  REQUIRE(fresh.sequence_insert(std::nullopt, "list", 5, std::span<const Any>(&tail, 1)));
+  CHECK_EQ(doc.sequence_length(std::nullopt, "list"), 12u);
+  CHECK(mine == fresh.sequence_slice(std::nullopt, "list", 0, 12));
+}
+
+TEST_CASE("a write after a transaction guard outlived its dispatch still lands") {
+  Doc doc(75);
+  Doc::TransactionGuard outer = doc.transact();
+  {
+    // A nested guard and a write open and close a transaction while the outer one is still open.
+    Doc::TransactionGuard inner = doc.transact();
+    REQUIRE(doc.map("root").set("a", Any{1}).has_value());
+    inner.commit();
+  }
+  outer.commit();
+  // The transaction stack must never be empty while a guard is alive.
+  REQUIRE(doc.map("root").set("b", Any{2}).has_value());
+  CHECK_EQ(doc.to_json("root"), R"({"a":1,"b":2})");
+}

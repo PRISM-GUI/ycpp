@@ -128,6 +128,11 @@ MapRef MapRef::map(std::string_view key) {
   if (doc_ == nullptr) {
     return MapRef{};
   }
+  // A nested map's key is a parentSub a peer will read back, so it goes through the same check as
+  // any other write: an ill-formed one gets no handle and creates nothing.
+  if (!utf8::is_valid(key)) {
+    return MapRef{};
+  }
   const Item* current = value_item(key);
   if (current != nullptr && !current->deleted) {
     if (content_kind(current->content) != ContentKind::type) {

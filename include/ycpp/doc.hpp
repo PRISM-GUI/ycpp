@@ -131,7 +131,7 @@ public:
     std::weak_ptr<DocLifetime> lifetime_;
   };
 
-  TransactionGuard transact(const Any& origin = Any{});
+  TransactionGuard transact(const Any& origin = Any{std::nullptr_t{}});
 
   // What Yjs calls transaction.origin, while an observer callback runs; undefined otherwise.
   const Any& origin() const;
@@ -334,6 +334,9 @@ private:
   DeleteSet& current_deletes();
   std::pmr::vector<KeyChange>& current_keys();
   bool local_transaction() const;
+  // True while apply_update is integrating a peer's structs, whatever transaction nesting the
+  // caller happens to be in: markers are a cache, and a remote struct may invalidate them.
+  bool applying_remote() const { return applying_remote_; }
   bool observer_registered(std::uint64_t id) const;
   void note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key);
   void dispatch_map_changes(const TransactionState& state);
@@ -410,6 +413,8 @@ private:
   // Yjs globalSearchMarkerTimestamp: markers are recycled newest-last, so an old one is overwritten
   // first.
   mutable std::uint64_t marker_clock_ = 0;
+  // Set while apply_update integrates a peer's structs (see applying_remote()).
+  bool applying_remote_ = false;
 };
 
 }

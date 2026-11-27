@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <string_view>
 #include <utility>
 
@@ -16,6 +17,13 @@
 namespace ycpp {
 
 namespace {
+
+// A position is a clock offset, and a caller's size_t can be past what any document can hold. Yjs
+// clamps such a position to the end of the text; clamping here does the same in one place.
+std::uint32_t clamp_position(std::size_t value) {
+  constexpr std::size_t ceiling = std::numeric_limits<std::uint32_t>::max();
+  return static_cast<std::uint32_t>(value < ceiling ? value : ceiling);
+}
 
 // Attribute keys and values are written as strings and Anys, so both have to survive a reload.
 std::optional<Error> attributes_check(const AnyMap& attributes) {
@@ -392,6 +400,9 @@ void TextRef::rewrite(Doc::Container& container, Pos& pos, std::uint32_t length,
     forward(pos);
   }
   if (remaining > 0) {
+    // YText.formatText pads a format that reaches past the end with newlines, as Quill expects one.
+    // simplify: a retain of 0x7fffffff therefore asks for 2 GiB at once; an allocation failure aborts
+    // the process by design, so no cap here.
     std::pmr::string padding(remaining, '\n', doc_->memory_);
     const std::optional<ID> id = emit(container, pos.left, pos.right,
                                       Content{ContentString{std::move(padding), remaining}});
@@ -512,12 +523,18 @@ void TextRef::remove(Doc::Container& container, Pos& pos, std::uint32_t length) 
 }
 
 std::size_t TextRef::length() const {
+  if (doc_ == nullptr) {
+    return 0;
+  }
   const Doc::Container* found = parent_.has_value() ? doc_->find_container(parent_, {})
                                                     : doc_->find_root(name_);
   return found == nullptr ? 0 : found->length;
 }
 
 std::string TextRef::to_string() const {
+  if (doc_ == nullptr) {
+    return {};
+  }
   const Doc::Container* found = parent_.has_value() ? doc_->find_container(parent_, {})
                                                     : doc_->find_root(name_);
   std::string text;
@@ -540,6 +557,9 @@ std::string TextRef::to_string() const {
 
 std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view text,
                                            const AnyMap& attributes) {
+  if (doc_ == nullptr) {
+    return std::unexpected(Error::unsupported);
+  }
   if (const auto problem = attributes_check(attributes)) {
     return std::unexpected(*problem);
   }
@@ -551,7 +571,7 @@ std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view t
   }
   doc_->begin_local();
   Doc::Container& container = box();
-  Pos pos = position(container, static_cast<std::uint32_t>(index), attributes.entries.empty());
+  Pos pos = position(container, clamp_position(index), attributes.entries.empty());
   ContentString value{std::pmr::string(text, doc_->memory_), utf8::utf16_length(text).value_or(0)};
   AnyMap filled = attributes;
   if (attributes.entries.empty()) {
@@ -566,6 +586,9 @@ std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view t
 
 std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& embed,
                                                 const AnyMap& attributes) {
+  if (doc_ == nullptr) {
+    return std::unexpected(Error::unsupported);
+  }
   if (const auto problem = any_writable(embed, max_any_depth)) {
     return std::unexpected(*problem);
   }
@@ -574,25 +597,28 @@ std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& e
   }
   doc_->begin_local();
   Doc::Container& container = box();
-  Pos pos = position(container, static_cast<std::uint32_t>(index), attributes.entries.empty());
+  Pos pos = position(container, clamp_position(index), attributes.entries.empty());
   write(container, pos, Content{ContentEmbed{embed}}, attributes);
   doc_->finish_local();
   return {};
 }
 
 void TextRef::erase(std::size_t index, std::size_t length) {
-  if (length == 0) {
+  if (doc_ == nullptr || length == 0) {
     return;
   }
   doc_->begin_local();
   Doc::Container& container = box();
-  Pos pos = position(container, static_cast<std::uint32_t>(index), true);
-  remove(container, pos, static_cast<std::uint32_t>(length));
+  Pos pos = position(container, clamp_position(index), true);
+  remove(container, pos, clamp_position(length));
   doc_->finish_local();
 }
 
 std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length,
                                           const AnyMap& attributes) {
+  if (doc_ == nullptr) {
+    return std::unexpected(Error::unsupported);
+  }
   if (const auto problem = attributes_check(attributes)) {
     return std::unexpected(*problem);
   }
@@ -601,18 +627,37 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
   }
   doc_->begin_local();
   Doc::Container& container = box();
-  Pos pos = position(container, static_cast<std::uint32_t>(index), false);
+  Pos pos = position(container, clamp_position(index), false);
   if (pos.right.has_value()) {
-    rewrite(container, pos, static_cast<std::uint32_t>(length), attributes);
+    rewrite(container, pos, clamp_position(length), attributes);
   }
   doc_->finish_local();
   return {};
 }
 
 std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool sanitize) {
+  if (doc_ == nullptr) {
+    return std::unexpected(Error::unsupported);
+  }
   if (const auto problem = any_writable(Any{AnyArray{std::pmr::vector<Any>(delta.begin(), delta.end())}},
                                         max_any_depth)) {
     return std::unexpected(*problem);
+  }
+  // The whole delta is checked before anything is written: half a Quill delta would leave the text
+  // in a state the caller never asked for.
+  const auto count_ok = [](const Any* value) {
+    return value == nullptr ||
+           (value->kind() == AnyKind::integer && value->as_integer() >= 0 &&
+            value->as_integer() <= std::int64_t{0x7fffffff});
+  };
+  for (const Any& operation : delta) {
+    if (operation.kind() != AnyKind::map) {
+      continue;
+    }
+    const AnyMap& fields = operation.as_map();
+    if (!count_ok(attr_get(fields, "retain")) || !count_ok(attr_get(fields, "delete"))) {
+      return std::unexpected(Error::malformed);
+    }
   }
   doc_->begin_local();
   Doc::Container& container = box();
@@ -672,6 +717,9 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
 }
 
 std::size_t TextRef::cleanup_formatting() {
+  if (doc_ == nullptr) {
+    return 0;
+  }
   doc_->begin_local();
   const std::size_t cleanups = formatting_pass();
   doc_->finish_local();
@@ -800,6 +848,9 @@ Any op_with(std::string_view kind, const Any& value, const AnyMap& attributes,
 
 std::vector<Any> TextRef::to_delta() const {
   std::vector<Any> ops;
+  if (doc_ == nullptr) {
+    return ops;
+  }
   const Doc::Container* found = parent_.has_value() ? doc_->find_container(parent_, {})
                                                     : doc_->find_root(name_);
   if (found == nullptr) {

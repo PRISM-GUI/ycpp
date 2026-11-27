@@ -222,9 +222,15 @@ void Doc::notify(std::span<const byte> update) {
   // Dispatch over a snapshot: a handler may add or remove listeners, and the vector must not move
   // under the loop. A listener removed before its turn is skipped, as Yjs's array copy does.
   const std::pmr::vector<Observer> snapshot(observers_.begin(), observers_.end(), memory_);
+  // Holding the control block keeps it alive if a handler destroys the document, so the check below
+  // is safe; without it the loop would keep calling into freed state.
+  const std::shared_ptr<DocLifetime> lifetime = lifetime_;
   for (const Observer& observer : snapshot) {
     if (observer.handler != nullptr && observer_registered(observer.id)) {
       observer.handler(observer.context, update);
+      if (lifetime->doc == nullptr) {
+        return;
+      }
     }
   }
 }
@@ -246,6 +252,10 @@ struct StreamedApply {
 
 std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   begin_local(false);
+  // A peer's structs invalidate the markers they land in front of, even when this apply runs
+  // inside a user transaction (which would otherwise make the whole transaction look local).
+  const bool was_applying = applying_remote_;
+  applying_remote_ = true;
   StreamedApply streamed{this, false};
   auto deletes = stream_update(
       update, memory_,
@@ -268,6 +278,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
       &streamed);
   if (!deletes) {
     // stream_update validated the bytes before handing over any struct, so nothing was applied.
+    applying_remote_ = was_applying;
     cancel_local();
     return std::unexpected(deletes.error());
   }
@@ -294,9 +305,11 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
     changed = true;
   }
   if (!changed) {
+    applying_remote_ = was_applying;
     cancel_local();
     return {};
   }
+  applying_remote_ = was_applying;
   finish_local();
   return {};
 }
@@ -483,11 +496,16 @@ std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
 std::string Doc::to_json(std::string_view root) const { return container_json(std::nullopt, root); }
 
 void Doc::begin_local(bool local) {
-  // Yjs transact nesting: a write inside an open transaction joins it.
-  ++local_depth_;
-  if (local_depth_ > 1) {
+  // Yjs transact nesting: a write inside an open transaction joins it. A transaction whose state was
+  // already drained (a guard kept past a dispatch) must not be joined: without one, every write would
+  // reach for transactions_.back() on an empty vector.
+  if (transactions_.empty()) {
+    local_depth_ = 0;
+  } else if (local_depth_ > 0) {
+    ++local_depth_;
     return;
   }
+  ++local_depth_;
   StatePointer state = take_state();
   for (const StructStore::ClientStructs& block : store_.clients) {
     (void)state->before.set(block.client, store_.state_of(block.client));
