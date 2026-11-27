@@ -179,6 +179,24 @@ std::expected<std::pmr::string, Error> Decoder::read_var_string() {
   return std::pmr::string(*text, memory_);
 }
 
+std::expected<Decoder::CountedString, Error> Decoder::read_var_string_counted() {
+  const auto length = read_var_uint();
+  if (!length) {
+    return std::unexpected(length.error());
+  }
+  const auto bytes = take(*length);
+  if (!bytes) {
+    return std::unexpected(bytes.error());
+  }
+  const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+  // utf16_length rejects ill-formed bytes, so this one pass validates and counts the text together.
+  const std::optional<std::uint32_t> units = utf8::utf16_length(text);
+  if (!units.has_value()) {
+    return std::unexpected(Error::malformed);
+  }
+  return CountedString{std::pmr::string(text, memory_), *units};
+}
+
 std::expected<std::pmr::vector<byte>, Error> Decoder::read_var_uint8_array() {
   const auto length = read_var_uint();
   if (!length) {

@@ -58,6 +58,13 @@ public:
   std::expected<std::uint64_t, Error> read_var_uint();
   std::expected<std::int64_t, Error> read_var_int();
   std::expected<std::pmr::string, Error> read_var_string();
+  // The same string with its UTF-16 length: utf16_length validates and counts in one pass, so a text
+  // struct is not walked twice (once to check, once to count) before it is copied into the content.
+  struct CountedString {
+    std::pmr::string text;
+    std::uint32_t utf16_length = 0;
+  };
+  std::expected<CountedString, Error> read_var_string_counted();
   // The same bytes without the copy: a key is interned into the document's pool anyway, so only
   // the validation has to happen here.
   std::expected<std::string_view, Error> read_var_string_view();

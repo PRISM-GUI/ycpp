@@ -21,6 +21,7 @@ Decoded next(std::string_view text, std::size_t index);
 bool is_valid(std::string_view text);
 
 // UTF-16 code units, the unit Yjs counts string lengths in; nothing when the bytes are ill-formed.
+// Validating and counting is a single pass, so a caller that needs both asks only for this.
 std::optional<std::uint32_t> utf16_length(std::string_view text);
 
 }

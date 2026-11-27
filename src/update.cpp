@@ -93,15 +93,11 @@ std::expected<Content, Error> read_content(Decoder& decoder, std::uint8_t kind) 
       return Content{ContentBinary{std::move(*bytes)}};
     }
     case 4: {
-      auto text = decoder.read_var_string();
+      auto text = decoder.read_var_string_counted();
       if (!text) {
         return std::unexpected(text.error());
       }
-      const auto length = utf8::utf16_length(*text);
-      if (!length) {
-        return std::unexpected(Error::malformed);
-      }
-      return Content{ContentString{std::move(*text), *length}};
+      return Content{ContentString{std::move(text->text), text->utf16_length}};
     }
     case 5: {
       auto text = decoder.read_var_string();

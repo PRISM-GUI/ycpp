@@ -464,13 +464,15 @@ std::expected<void, Error> TextRef::insert_text(std::size_t index, std::string_v
       return std::unexpected(*problem);
     }
   }
-  if (!utf8::is_valid(text)) {
+  // One pass for the paste: utf16_length rejects ill-formed bytes while it counts the units.
+  const std::optional<std::uint32_t> units = utf8::utf16_length(text);
+  if (!units.has_value()) {
     return std::unexpected(Error::malformed);
   }
   if (text.empty()) {
     return {};
   }
-  ContentString value{std::pmr::string(text, doc()->memory_), utf8::utf16_length(text).value_or(0)};
+  ContentString value{std::pmr::string(text, doc()->memory_), *units};
   return insert_content(index, Content{std::move(value)}, attributes);
 }
 
