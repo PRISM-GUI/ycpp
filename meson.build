@@ -5,7 +5,8 @@ project(
   license: 'MIT',
   meson_version: '>=1.5',
   default_options: [
-    'cpp_std=c++23',
+    # MSVC (in the Meson versions wheels use) only knows c++latest; gcc and clang take c++23.
+    'cpp_std=c++23,c++latest',
     'warning_level=3',
     'default_library=static',
   ],
