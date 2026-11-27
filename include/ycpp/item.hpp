@@ -33,10 +33,10 @@ struct Item {
   Parent parent;
   std::optional<std::string_view> parent_sub;
   Content content;
-  // Neighbours are ids, not refs: a split inserts into the middle of a client's array and would
-  // move every struct after it.
-  std::optional<ID> left;
-  std::optional<ID> right;
+  // Neighbours are slots, not pointers: the arena moves when it grows. A slot is 4 bytes where an
+  // id is 16, and a split costs one appended slot instead of shifting a client's structs.
+  Slot left = no_slot;
+  Slot right = no_slot;
   bool deleted = false;
 };
 
@@ -50,7 +50,7 @@ struct Skip {
   std::uint32_t len = 0;
 };
 
-using Struct = std::variant<Item, Gc, Skip>;
+using Struct = std::variant<std::monostate, Item, Gc, Skip>;
 
 // Every handle factory and child accessor goes through this one check: an item is a handle for a
 // nested type only when it holds exactly that type. A key or index holding a YText would otherwise
@@ -62,14 +62,5 @@ inline const Item* nested_type(const Item* item, std::uint32_t type_ref) {
   const ContentType* type = std::get_if<ContentType>(&item->content);
   return type != nullptr && type->type_ref == type_ref ? item : nullptr;
 }
-
-// Handle into a StructStore: which client's array, which index in it. Pointers cannot be used,
-// the arrays move when a client gains structs.
-struct ItemRef {
-  std::uint32_t client_index = 0;
-  std::uint32_t struct_index = 0;
-
-  bool operator==(const ItemRef&) const = default;
-};
 
 }

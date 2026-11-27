@@ -50,6 +50,13 @@ ID tail_id(ID start, std::uint32_t length) {
   return ID{start.client, static_cast<std::uint32_t>(start.clock + length - 1)};
 }
 
+// Wire-facing fields keep ids: a slot is a position in this document, an origin is a coordinate in
+// everyone's. The right origin of a new item is its right neighbour's id.
+std::optional<ID> id_of(const StructStore& store, Slot slot) {
+  const Item* item = slot == no_slot ? nullptr : store.item_at_slot(slot);
+  return item == nullptr ? std::nullopt : std::optional<ID>{item->id};
+}
+
 }
 
 std::optional<ID> TextRef::tail_of(std::optional<ID> left) const {
@@ -60,28 +67,30 @@ std::optional<ID> TextRef::tail_of(std::optional<ID> left) const {
   return node == nullptr ? std::nullopt : std::optional<ID>(tail_id(*left, content_length(node->content)));
 }
 
-std::optional<ID> TextRef::emit(Doc::Container& container, std::optional<ID> left,
-                                std::optional<ID> right, Content content) const {
+Slot TextRef::emit(Doc::Container& container, Slot left, std::optional<ID> right,
+                   Content content) const {
   Item item{};
   item.id = ID{doc_->client_id_, doc_->store_.state_of(doc_->client_id_)};
-  item.origin = tail_of(left);
+  if (left != no_slot) {
+    if (const Item* node = doc_->store_.item_at_slot(left)) {
+      item.origin = tail_id(node->id, content_length(node->content));
+    }
+  }
   item.right_origin = right;
   item.parent = container.parent.has_value() ? Parent{ParentItem{*container.parent}}
                                              : Parent{ParentKey{container.name}};
   item.content = std::move(content);
-  const ID id = item.id;
-  doc_->integrate(std::move(item));
-  return id;
+  return doc_->integrate(std::move(item));
 }
 
 void TextRef::forward(Pos& pos) const {
-  if (!pos.right.has_value()) {
+  if (pos.right == no_slot) {
     return;
   }
-  const ID id = *pos.right;
-  const Item* node = doc_->store_.item_at(id);
+  const Slot id = pos.right;
+  const Item* node = doc_->store_.item_at_slot(id);
   if (node == nullptr) {
-    pos.right.reset();
+    pos.right = no_slot;
     return;
   }
   if (is_format(node->content)) {
@@ -99,16 +108,15 @@ void TextRef::forward(Pos& pos) const {
     pos.index += content_length(node->content);
   }
   pos.left = id;
-  node = doc_->store_.item_at(id);
-  pos.right = node == nullptr ? std::nullopt : node->right;
+  pos.right = node->right;
 }
 
 void TextRef::advance(Pos& pos, std::uint32_t count) const {
-  while (pos.right.has_value() && count > 0) {
-    const ID id = *pos.right;
-    const Item* node = doc_->store_.item_at(id);
+  while (pos.right != no_slot && count > 0) {
+    const Slot id = pos.right;
+    const Item* node = doc_->store_.item_at_slot(id);
     if (node == nullptr) {
-      pos.right.reset();
+      pos.right = no_slot;
       return;
     }
     if (is_format(node->content)) {
@@ -122,28 +130,29 @@ void TextRef::advance(Pos& pos, std::uint32_t count) const {
       }
     } else if (!node->deleted) {
       const std::uint32_t length = content_length(node->content);
+      const ID item_id = node->id;
       // A position inside a struct gets its own item, as getItemCleanStart does.
       const std::uint32_t step = std::min(count, length);
       if (step < length) {
-        doc_->split_at(ID{id.client, static_cast<std::uint32_t>(id.clock + step)});
+        doc_->split_at(ID{item_id.client, static_cast<std::uint32_t>(item_id.clock + step)});
       }
       pos.index += step;
       count -= step;
     }
     pos.left = id;
-    node = doc_->store_.item_at(id);
-    pos.right = node == nullptr ? std::nullopt : node->right;
+    const Item* landed = doc_->store_.item_at_slot(id);
+    pos.right = landed == nullptr ? no_slot : landed->right;
   }
 }
 
 TextRef::Pos TextRef::position(Doc::Container& container, std::uint32_t index,
                                bool use_marker) const {
-  Pos pos{std::nullopt, container.start, 0, map_with(doc_->memory_)};
+  Pos pos{no_slot, container.start, 0, map_with(doc_->memory_)};
   if (use_marker) {
     const auto marker = doc_->find_marker(container, index);
     // A marker a remote change left behind can sit past the wanted index; walk from the head then.
-    if (marker.has_value() && marker->item.has_value() && marker->index <= index) {
-      if (const Item* node = doc_->store_.item_at(*marker->item)) {
+    if (marker.has_value() && marker->item != no_slot && marker->index <= index) {
+      if (const Item* node = doc_->store_.item_at_slot(marker->item)) {
         pos.left = node->left;
         pos.right = marker->item;
         pos.index = marker->index;
@@ -166,14 +175,14 @@ TextRef::Pos TextRef::position(Doc::Container& container, std::uint32_t index,
 // simplify: one left walk per marker seek; a text with thousands of format items wants the marker to
 // carry the attributes in force instead.
 void TextRef::attributes_before(Pos& pos) const {
-  if (!pos.right.has_value()) {
+  if (pos.right == no_slot) {
     return;
   }
   std::pmr::vector<std::string_view> decided(doc_->memory_);
-  const Item* node = doc_->store_.item_at(*pos.right);
-  std::optional<ID> cursor = node == nullptr ? std::nullopt : node->left;
-  while (cursor.has_value()) {
-    const Item* left = doc_->store_.item_at(*cursor);
+  const Item* node = doc_->store_.item_at_slot(pos.right);
+  Slot cursor = node == nullptr ? no_slot : node->left;
+  while (cursor != no_slot) {
+    const Item* left = doc_->store_.item_at_slot(cursor);
     if (left == nullptr) {
       break;
     }
@@ -209,16 +218,16 @@ void TextRef::style(Doc::Container& container, Pos& pos, const AnyMap& attribute
                             : Any{nullptr};
     attr_set(negated, entry.first, current, doc_->memory_);
     ContentFormat format{std::pmr::string(entry.first, doc_->memory_), entry.second};
-    const std::optional<ID> id = emit(container, pos.left, pos.right,
-                                      Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
+    const Slot id = emit(container, pos.left, id_of(doc_->store_, pos.right),
+                         Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
     pos.right = id;
     forward(pos);
   }
 }
 
 void TextRef::restore(Doc::Container& container, Pos& pos, AnyMap& negated) const {
-  while (pos.right.has_value()) {
-    const Item* node = doc_->store_.item_at(*pos.right);
+  while (pos.right != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(pos.right);
     if (node == nullptr) {
       break;
     }
@@ -237,8 +246,8 @@ void TextRef::restore(Doc::Container& container, Pos& pos, AnyMap& negated) cons
     const std::pmr::string key(negated.entries[position].first, doc_->memory_);
     const Any value = negated.entries[position].second;
     ContentFormat format{key, value};
-    const std::optional<ID> id = emit(container, pos.left, pos.right,
-                                      Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
+    const Slot id = emit(container, pos.left, id_of(doc_->store_, pos.right),
+                         Content{Boxed<ContentFormat>(std::move(format), doc_->memory_)});
     pos.right = id;
     forward(pos);
   }
@@ -263,8 +272,8 @@ void TextRef::write(Doc::Container& container, Pos& pos, Content content,
     }
   }
   // minimizeAttributeChanges: step over items that already say what we are about to say.
-  while (pos.right.has_value()) {
-    const Item* node = doc_->store_.item_at(*pos.right);
+  while (pos.right != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(pos.right);
     if (node == nullptr) {
       break;
     }
@@ -285,7 +294,7 @@ void TextRef::write(Doc::Container& container, Pos& pos, Content content,
   style(container, pos, filled, negated);
   const std::uint32_t length = content_length(content);
   doc_->update_marker_changes(container, pos.index, length);
-  const std::optional<ID> id = emit(container, pos.left, pos.right, std::move(content));
+  const Slot id = emit(container, pos.left, id_of(doc_->store_, pos.right), std::move(content));
   pos.right = id;
   forward(pos);
   restore(container, pos, negated);
@@ -293,8 +302,8 @@ void TextRef::write(Doc::Container& container, Pos& pos, Content content,
 
 void TextRef::rewrite(Doc::Container& container, Pos& pos, std::uint32_t length,
                       const AnyMap& attributes) const {
-  while (pos.right.has_value()) {
-    const Item* node = doc_->store_.item_at(*pos.right);
+  while (pos.right != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(pos.right);
     if (node == nullptr) {
       break;
     }
@@ -314,8 +323,8 @@ void TextRef::rewrite(Doc::Container& container, Pos& pos, std::uint32_t length,
   AnyMap negated = map_with(doc_->memory_);
   style(container, pos, attributes, negated);
   std::uint32_t remaining = length;
-  while (pos.right.has_value()) {
-    const Item* node = doc_->store_.item_at(*pos.right);
+  while (pos.right != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(pos.right);
     if (node == nullptr) {
       break;
     }
@@ -324,7 +333,7 @@ void TextRef::rewrite(Doc::Container& container, Pos& pos, std::uint32_t length,
         break;
       }
     }
-    const ID id = *pos.right;
+    const ID id = node->id;
     if (!node->deleted) {
       if (is_format(node->content)) {
         const ContentFormat* format = as_format(node->content);
@@ -358,8 +367,8 @@ void TextRef::rewrite(Doc::Container& container, Pos& pos, std::uint32_t length,
     // simplify: a retain of 0x7fffffff therefore asks for 2 GiB at once; an allocation failure aborts
     // the process by design, so no cap here.
     std::pmr::string padding(remaining, '\n', doc_->memory_);
-    const std::optional<ID> id = emit(container, pos.left, pos.right,
-                                      Content{ContentString{std::move(padding), remaining}});
+    const Slot id = emit(container, pos.left, id_of(doc_->store_, pos.right),
+                         Content{ContentString{std::move(padding), remaining}});
     doc_->update_marker_changes(container, pos.index, remaining);
     pos.right = id;
     forward(pos);
@@ -373,14 +382,14 @@ void TextRef::remove(Doc::Container& container, Pos& pos, std::uint32_t length) 
   for (const auto& entry : pos.attributes.entries) {
     attr_set(start_attributes, entry.first, entry.second, doc_->memory_);
   }
-  const std::optional<ID> start = pos.right;
+  const Slot start = pos.right;
   std::uint32_t remaining = length;
-  while (remaining > 0 && pos.right.has_value()) {
-    const ID id = *pos.right;
-    const Item* node = doc_->store_.item_at(id);
+  while (remaining > 0 && pos.right != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(pos.right);
     if (node == nullptr) {
       break;
     }
+    const ID id = node->id;
     if (!node->deleted) {
       const ContentKind kind = content_kind(node->content);
       if (kind == ContentKind::type || kind == ContentKind::embed ||
@@ -396,7 +405,7 @@ void TextRef::remove(Doc::Container& container, Pos& pos, std::uint32_t length) 
     }
     forward(pos);
   }
-  if (start.has_value()) {
+  if (start != no_slot) {
     tidy(start, pos.right, start_attributes, pos.attributes);
   }
   doc_->update_marker_changes(container, pos.index,
@@ -422,9 +431,9 @@ std::string TextRef::to_string() const {
   if (found == nullptr) {
     return text;
   }
-  std::optional<ID> cursor = found->start;
-  while (cursor.has_value()) {
-    const Item* node = doc_->store_.item_at(*cursor);
+  Slot cursor = found->start;
+  while (cursor != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(cursor);
     if (node == nullptr) {
       break;
     }
@@ -519,7 +528,7 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
   doc_->begin_local();
   Doc::Container& container = box();
   Pos pos = position(container, clamp_position(index), false);
-  if (pos.right.has_value()) {
+  if (pos.right != no_slot) {
     rewrite(container, pos, clamp_position(length), attributes);
   }
   doc_->finish_local();
@@ -552,7 +561,7 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
   }
   doc_->begin_local();
   Doc::Container& container = box();
-  Pos pos{std::nullopt, container.start, 0, map_with(doc_->memory_)};
+  Pos pos{no_slot, container.start, 0, map_with(doc_->memory_)};
   const std::size_t last = delta.size();
   for (std::size_t index = 0; index < last; ++index) {
     if (delta[index].kind() != AnyKind::map) {
@@ -572,7 +581,7 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
     if (insert != nullptr) {
       if (insert->kind() == AnyKind::string) {
         std::string_view text = insert->as_string();
-        if (!sanitize && index + 1 == last && !pos.right.has_value() && !text.empty() &&
+        if (!sanitize && index + 1 == last && pos.right == no_slot && !text.empty() &&
             text.back() == '\n') {
           // Quill assumes the content ends with an empty paragraph; hide one newline of it.
           text.remove_suffix(1);
@@ -657,9 +666,9 @@ std::vector<Any> TextRef::to_delta() const {
       pending.clear();
     }
   };
-  std::optional<ID> cursor = found->start;
-  while (cursor.has_value()) {
-    const Item* item = doc_->store_.item_at(*cursor);
+  Slot cursor = found->start;
+  while (cursor != no_slot) {
+    const Item* item = doc_->store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
     }
@@ -737,9 +746,9 @@ std::vector<Any> TextRef::delta(Doc& doc, const Doc::Container& box, const State
       attr_set(current, format.key, format.value, memory);
     }
   };
-  std::optional<ID> cursor = box.start;
-  while (cursor.has_value()) {
-    const Item* item = doc.store_.item_at(*cursor);
+  Slot cursor = box.start;
+  while (cursor != no_slot) {
+    const Item* item = doc.store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
     }
@@ -902,9 +911,9 @@ void Doc::dispatch_text_changes(const TransactionState& state) {
 std::string Doc::text_value(std::optional<ID> parent, std::string_view name) const {
   std::string text;
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
-  std::optional<ID> cursor = box == nullptr ? std::nullopt : box->start;
-  while (cursor.has_value()) {
-    const Item* item = store_.item_at(*cursor);
+  Slot cursor = box == nullptr ? no_slot : box->start;
+  while (cursor != no_slot) {
+    const Item* item = store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
     }

@@ -62,18 +62,18 @@ private:
 
   TextRef(Doc* doc, std::optional<ID> parent, std::string_view name);
 
-  // A position in the text: Yjs ItemTextListPosition. Items are ids, because a split moves structs.
+  // A position in the text: Yjs ItemTextListPosition. Items are arena slots: a split appends the
+  // right half, so a slot never moves.
   struct Pos {
-    std::optional<ID> left;
-    std::optional<ID> right;
+    Slot left = no_slot;
+    Slot right = no_slot;
     std::uint32_t index = 0;
     AnyMap attributes;
   };
 
   Doc::Container& box() const;
   std::optional<ID> tail_of(std::optional<ID> left) const;
-  std::optional<ID> emit(Doc::Container& box, std::optional<ID> left, std::optional<ID> right,
-                         Content content) const;
+  Slot emit(Doc::Container& box, Slot left, std::optional<ID> right, Content content) const;
   void forward(Pos& pos) const;
   void advance(Pos& pos, std::uint32_t count) const;
   Pos position(Doc::Container& box, std::uint32_t index, bool use_marker) const;
@@ -88,12 +88,12 @@ private:
   void rewrite(Doc::Container& box, Pos& pos, std::uint32_t length,
                const AnyMap& attributes) const;
   void remove(Doc::Container& box, Pos& pos, std::uint32_t length) const;
-  std::size_t tidy(std::optional<ID> start, std::optional<ID> current,
-                   const AnyMap& start_attributes, AnyMap& current_attributes) const;
+  std::size_t tidy(Slot start, Slot current, const AnyMap& start_attributes,
+                   AnyMap& current_attributes) const;
   // The two Yjs cleanup passes without a transaction of their own, so Doc can run them inside the
   // one cleanupYTextAfterTransaction opens.
   std::size_t formatting_pass();
-  std::size_t contextless_pass(std::optional<ID> item);
+  std::size_t contextless_pass(Slot item);
 
   static std::vector<Any> delta(Doc& doc, const Doc::Container& box, const StateVector& before,
                                 const DeleteSet& deletes);

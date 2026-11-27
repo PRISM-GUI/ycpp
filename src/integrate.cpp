@@ -23,11 +23,8 @@ namespace {
 // Yjs asks `itemsBeforeOrigin.has(getItem(store, o.origin))`: the struct that *contains* the
 // origin clock, which is not always one that starts there once structs have merged.
 bool holds_covering(const StructStore& store, const IdSet& ids, ID clock) {
-  const std::optional<ItemRef> ref = store.locate(clock);
-  if (!ref.has_value()) {
-    return false;
-  }
-  return std::visit([&ids](const auto& node) { return ids.contains(node.id); }, store.at(*ref));
+  const std::optional<Slot> slot = store.locate(clock);
+  return slot.has_value() && ids.contains(struct_id(store.at(*slot)));
 }
 
 struct Utf16Cut {
@@ -77,8 +74,8 @@ std::pmr::vector<T> copy_tail(const std::pmr::vector<T>& values, std::size_t fro
 
 // Item.getMissing collects an item whose left or right neighbour is a GC struct.
 bool neighbour_gc(const StructStore& store, ID id) {
-  const std::optional<ItemRef> ref = store.locate(id);
-  return ref.has_value() && std::holds_alternative<Gc>(store.at(*ref));
+  const std::optional<Slot> slot = store.locate(id);
+  return slot.has_value() && std::holds_alternative<Gc>(store.at(*slot));
 }
 
 std::optional<ID> item_parent_id(const Item& item) {
@@ -178,7 +175,7 @@ Doc::Container& Doc::container_item(ID parent) {
 
 void Doc::add_container(std::optional<ID> parent, std::string_view name) {
   containers_.push_back(std::make_unique<Container>(Container{
-      parent, keys_.intern(name), std::nullopt, KeyIndex(memory_), 0,
+      parent, keys_.intern(name), no_slot, KeyIndex(memory_), 0,
       std::pmr::vector<SequenceMarker>(memory_)}));
   // The table holds container indices, so it survives containers_ moving; a rehash asks each
   // container for its own key again.
@@ -228,15 +225,15 @@ void Doc::set_key(Container& box, std::string_view key, ID id) {
 }
 
 // The leftmost item of the run holding `key`: Yjs's `parent._map.get(key)` then `while (o.left)`.
-std::optional<ID> Doc::key_head(const Container& box, std::string_view key) const {
+std::optional<Slot> Doc::key_head(const Container& box, std::string_view key) const {
   const ID* current = box.keys.find(key);
   if (current == nullptr) {
     return std::nullopt;
   }
-  std::optional<ID> head = *current;
+  std::optional<Slot> head = store_.locate(*current);
   while (head.has_value()) {
-    const Item* node = store_.item_at(*head);
-    if (node == nullptr || !node->left.has_value()) {
+    const Item* node = store_.item_at_slot(*head);
+    if (node == nullptr || node->left == no_slot) {
       break;
     }
     head = node->left;
@@ -267,13 +264,18 @@ std::optional<std::uint64_t> Doc::missing_client(const Item& item) const {
   return missing.has_value() ? std::optional<std::uint64_t>{missing->client} : std::nullopt;
 }
 
-std::optional<ID> Doc::split_at(ID id) {
-  Item* item = store_.item_containing(id);
+std::optional<Slot> Doc::split_at(ID id) {
+  const std::optional<Slot> found = store_.locate(id);
+  if (!found.has_value()) {
+    return std::nullopt;
+  }
+  const Slot slot = *found;
+  const Item* item = store_.item_at_slot(slot);
   if (item == nullptr) {
     return std::nullopt;
   }
   if (item->id == id) {
-    return item->id;
+    return slot;
   }
   const std::uint32_t length = content_length(item->content);
   const std::uint32_t diff = id.clock - item->id.clock;
@@ -284,50 +286,50 @@ std::optional<ID> Doc::split_at(ID id) {
   note_touched(ID{item->id.client, id.clock});
   const std::optional<ID> parent = item_parent_id(*item);
   const std::string_view name = item_root_key(*item);
-  const std::optional<ID> next = item->right;
+  const Slot next = item->right;
+  const bool is_key_value = item->parent_sub.has_value();
+  const std::string_view key = item->parent_sub.value_or(std::string_view{});
 
   Item right = *item;
   right.id = id;
   right.origin = ID{item->id.client, static_cast<std::uint32_t>(id.clock - 1)};
   right.content = content_suffix(item->content, diff, memory_);
-  right.left = item->id;
+  right.left = slot;
   right.right = next;
+  Content head_content = content_prefix(item->content, diff, memory_);
 
-  const ID left_id = item->id;
-  const bool is_key_value = item->parent_sub.has_value();
-  item->content = content_prefix(item->content, diff, memory_);
-  item->right = right.id;
-
-  if (next.has_value()) {
-    if (Item* neighbour = store_.item_at(*next)) {
-      neighbour->left = right.id;
+  const Slot right_slot = store_.insert(std::move(right));
+  Item* head = store_.item_at_slot(slot);
+  head->content = std::move(head_content);
+  head->right = right_slot;
+  if (next != no_slot) {
+    if (Item* neighbour = store_.item_at_slot(next)) {
+      neighbour->left = right_slot;
     }
   }
   if (is_key_value) {
     if (Container* box = find_container(parent, name)) {
-      if (const ID* current = box->keys.find(*item->parent_sub);
-          current != nullptr && *current == left_id) {
-        box->keys.assign(*item->parent_sub, right.id);
+      if (const ID* current = box->keys.find(key); current != nullptr && *current == head->id) {
+        box->keys.assign(key, id);
       }
     }
   }
-  store_.insert(std::move(right));
-  return id;
+  return right_slot;
 }
 
-std::optional<ID> Doc::clean_end(ID id) {
-  const Item* item = store_.item_containing(id);
-  if (item == nullptr) {
+std::optional<Slot> Doc::clean_end(ID id) {
+  const std::optional<Slot> found = store_.locate(id);
+  if (!found.has_value()) {
     return std::nullopt;
   }
-  const ID start = item->id;
   split_at(ID{id.client, static_cast<std::uint32_t>(id.clock + 1)});
-  return start;
+  return found;
 }
 
-void Doc::integrate_gc(Item item) {
-  store_.insert(Gc{item.id, content_length(item.content)});
+Slot Doc::integrate_gc(Item item) {
+  const Slot slot = store_.insert(Gc{item.id, content_length(item.content)});
   invalidate_deletes();
+  return slot;
 }
 
 // An item read off the wire points at its update's key pool, which dies with the update; a stored
@@ -347,9 +349,9 @@ void Doc::adopt_keys(Struct& value) {
   }
 }
 
-void Doc::integrate(Item item) {
-  std::optional<ID> left;
-  std::optional<ID> right;
+Slot Doc::integrate(Item item) {
+  std::optional<Slot> left;
+  std::optional<Slot> right;
   if (item.origin.has_value()) {
     left = clean_end(*item.origin);
   }
@@ -359,18 +361,16 @@ void Doc::integrate(Item item) {
 
   // Item.getMissing: a struct written without a parent block takes it from a neighbour, and a
   // neighbour that is gone (GC) takes the struct with it.
-  const Item* origin_item = left.has_value() ? store_.item_at(*left) : nullptr;
-  const Item* right_origin_item = right.has_value() ? store_.item_at(*right) : nullptr;
+  const Item* origin_item = left.has_value() ? store_.item_at_slot(*left) : nullptr;
+  const Item* right_origin_item = right.has_value() ? store_.item_at_slot(*right) : nullptr;
   if ((left.has_value() && origin_item == nullptr) ||
       (right.has_value() && right_origin_item == nullptr)) {
-    integrate_gc(std::move(item));
-    return;
+    return integrate_gc(std::move(item));
   }
   if (std::holds_alternative<std::monostate>(item.parent)) {
     const Item* neighbour = origin_item != nullptr ? origin_item : right_origin_item;
     if (neighbour == nullptr) {
-      integrate_gc(std::move(item));
-      return;
+      return integrate_gc(std::move(item));
     }
     item.parent = neighbour->parent;
     item.parent_sub = neighbour->parent_sub;
@@ -383,15 +383,13 @@ void Doc::integrate(Item item) {
     // Item.getMissing: a parent that was collected no longer holds a type, so its children are
     // garbage too.
     if (parent_item == nullptr || content_kind(parent_item->content) != ContentKind::type) {
-      integrate_gc(std::move(item));
-      return;
+      return integrate_gc(std::move(item));
     }
     box = &container_item(*parent_id);
   } else if (std::holds_alternative<ParentKey>(item.parent)) {
     box = &container_root(item_root_key(item));
   } else {
-    integrate_gc(std::move(item));
-    return;
+    return integrate_gc(std::move(item));
   }
 
   const bool is_key_value = item.parent_sub.has_value();
@@ -414,23 +412,23 @@ void Doc::integrate(Item item) {
   // Item.getMissing turns an item next to collected content into garbage as well.
   if ((item.origin.has_value() && neighbour_gc(store_, *item.origin)) ||
       (item.right_origin.has_value() && neighbour_gc(store_, *item.right_origin))) {
-    integrate_gc(std::move(item));
-    return;
+    return integrate_gc(std::move(item));
   }
-  const std::optional<ID> head =
-      is_key_value ? key_head(*box, *item.parent_sub) : std::optional<ID>(box->start);
+  const Slot head =
+      is_key_value ? key_head(*box, *item.parent_sub).value_or(no_slot) : box->start;
 
-  const Item* cursor_left = left.has_value() ? store_.item_at(*left) : nullptr;
-  const Item* cursor_right = right.has_value() ? store_.item_at(*right) : nullptr;
+  const Item* cursor_left = left.has_value() ? store_.item_at_slot(*left) : nullptr;
+  const Item* cursor_right = right.has_value() ? store_.item_at_slot(*right) : nullptr;
+  const Slot right_slot = right.value_or(no_slot);
   const bool misplaced =
-      (cursor_left == nullptr && (cursor_right == nullptr || cursor_right->left.has_value())) ||
-      (cursor_left != nullptr && cursor_left->right != right);
+      (cursor_left == nullptr && (cursor_right == nullptr || cursor_right->left != no_slot)) ||
+      (cursor_left != nullptr && cursor_left->right != right_slot);
   if (misplaced) {
-    std::optional<ID> cursor = cursor_left != nullptr ? cursor_left->right : head;
+    Slot cursor = cursor_left != nullptr ? cursor_left->right : head;
     IdSet before_origin(memory_);
     IdSet conflicting(memory_);
-    while (cursor.has_value() && cursor != right) {
-      const Item* other = store_.item_at(*cursor);
+    while (cursor != no_slot && cursor != right_slot) {
+      const Item* other = store_.item_at_slot(cursor);
       if (other == nullptr) {
         break;
       }
@@ -438,7 +436,7 @@ void Doc::integrate(Item item) {
       conflicting.add(other->id);
       if (item.origin == other->origin) {
         if (other->id.client < item.id.client) {
-          left = other->id;
+          left = cursor;
           conflicting.clear();
         } else if (item.right_origin == other->right_origin) {
           break;
@@ -446,7 +444,7 @@ void Doc::integrate(Item item) {
       } else if (other->origin.has_value() &&
                  holds_covering(store_, before_origin, *other->origin)) {
         if (!holds_covering(store_, conflicting, *other->origin)) {
-          left = other->id;
+          left = cursor;
           conflicting.clear();
         }
       } else {
@@ -456,39 +454,45 @@ void Doc::integrate(Item item) {
     }
   }
 
-  Item* left_node = left.has_value() ? store_.item_at(*left) : nullptr;
-  if (left_node != nullptr) {
-    item.right = left_node->right;
-    left_node->right = item.id;
-  } else {
-    item.right = head;
-    if (!is_key_value) {
-      box->start = item.id;
-    }
-  }
-  item.left = left;
-
-  if (item.right.has_value()) {
-    if (Item* right_node = store_.item_at(*item.right)) {
-      right_node->left = item.id;
-    }
-  } else if (is_key_value) {
-    set_key(*box, *item.parent_sub, item.id);
-    if (left.has_value()) {
-      const Item* loser = store_.item_at(*left);
-      const std::uint32_t loser_length = loser != nullptr ? content_length(loser->content) : 1;
-      delete_range(*left, loser_length);
-    }
-  }
+  const Item* left_node = left.has_value() ? store_.item_at_slot(*left) : nullptr;
+  const Slot next = left_node != nullptr ? left_node->right : head;
+  item.left = left.value_or(no_slot);
+  item.right = next;
 
   const Item* parent = parent_id.has_value() ? store_.item_at(*parent_id) : nullptr;
   const bool parent_deleted = parent != nullptr && parent->deleted;
-  const bool not_key_value = is_key_value && item.right.has_value();
+  const bool not_key_value = is_key_value && next != no_slot;
   const bool already_deleted = content_kind(item.content) == ContentKind::deleted;
   const bool counts = !is_key_value && !already_deleted && content_countable(item.content);
   const std::uint32_t length = content_length(item.content);
   const ID inserted = item.id;
-  store_.insert(std::move(item));
+  const std::string_view sub = item.parent_sub.value_or(std::string_view{});
+  const std::optional<Slot> inserted_left = left;
+  const Slot slot = store_.insert(std::move(item));
+
+  // The neighbours only learn the new slot once it exists, and the insert may have moved the arena,
+  // so every pointer is looked up again here.
+  if (inserted_left.has_value()) {
+    if (Item* head_node = store_.item_at_slot(*inserted_left)) {
+      head_node->right = slot;
+    }
+  } else if (!is_key_value) {
+    box->start = slot;
+  }
+
+  if (next != no_slot) {
+    if (Item* right_node = store_.item_at_slot(next)) {
+      right_node->left = slot;
+    }
+  } else if (is_key_value) {
+    set_key(*box, sub, inserted);
+    if (inserted_left.has_value()) {
+      const Item* loser = store_.item_at_slot(*inserted_left);
+      const std::uint32_t loser_length = loser != nullptr ? content_length(loser->content) : 1;
+      const ID loser_id = loser != nullptr ? loser->id : inserted;
+      delete_range(loser_id, loser_length);
+    }
+  }
 
   // Item.integrate: only a visible list item adds to its type's length.
   if (counts) {
@@ -499,6 +503,7 @@ void Doc::integrate(Item item) {
   if (parent_deleted || not_key_value || already_deleted) {
     delete_range(inserted, length);
   }
+  return slot;
 }
 
 void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
@@ -506,9 +511,9 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
   if (box == nullptr) {
     return;
   }
-  std::optional<ID> cursor = box->start;
-  while (cursor.has_value()) {
-    const Item* item = store_.item_at(*cursor);
+  Slot cursor = box->start;
+  while (cursor != no_slot) {
+    const Item* item = store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
     }
@@ -516,9 +521,9 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
     cursor = item->right;
   }
   for (const KeyIndex::Entry& entry : box->keys.entries()) {
-    std::optional<ID> value = entry.id;
-    while (value.has_value()) {
-      const Item* item = store_.item_at(*value);
+    Slot value = store_.slot_of(entry.id);
+    while (value != no_slot) {
+      const Item* item = store_.item_at_slot(value);
       if (item == nullptr) {
         break;
       }
@@ -541,7 +546,7 @@ void Doc::append_children(ID parent, std::pmr::vector<std::pair<ID, std::uint32_
 
 void Doc::clear_container(ID parent) {
   if (Container* box = find_container(parent, {})) {
-    box->start = std::nullopt;
+    box->start = no_slot;
     box->keys.clear();
   }
 }
@@ -566,15 +571,15 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
   std::uint64_t position = id.clock;
   const std::uint64_t end = std::uint64_t{id.clock} + len;
   while (position < end) {
-    std::optional<ItemRef> ref = store_.locate(ID{id.client, static_cast<std::uint32_t>(position)});
-    if (!ref.has_value()) {
+    std::optional<Slot> slot = store_.locate(ID{id.client, static_cast<std::uint32_t>(position)});
+    if (!slot.has_value()) {
       break;
     }
-    const ID start = std::visit([](const auto& node) { return node.id; }, store_.at(*ref));
-    const std::uint32_t length = struct_length(store_.at(*ref));
+    const ID start = struct_id(store_.at(*slot));
+    const std::uint32_t length = struct_length(store_.at(*slot));
     // readAndApplyDeleteSet splits only a live item at the range edge and steps over anything
     // already deleted or collected, so a range that starts inside a Gc still deletes what follows.
-    Item* live = std::get_if<Item>(&store_.at(*ref));
+    Item* live = store_.item_at_slot(*slot);
     if (live == nullptr || live->deleted) {
       position = std::uint64_t{start.clock} + length;
       continue;
@@ -588,7 +593,8 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
     if (position + length > end) {
       split_at(ID{id.client, static_cast<std::uint32_t>(end)});
     }
-    Item* item = std::get_if<Item>(&store_.at(*ref));
+    slot = store_.locate(ID{id.client, static_cast<std::uint32_t>(position)});
+    Item* item = slot.has_value() ? store_.item_at_slot(*slot) : nullptr;
     if (item == nullptr || item->deleted) {
       position = std::uint64_t{start.clock} + length;
       continue;
@@ -634,11 +640,11 @@ bool Doc::delete_range(ID id, std::uint32_t len) {
 }
 
 void Doc::gc_item(ID id, bool parent_gc) {
-  const std::optional<ItemRef> ref = store_.locate(id);
-  if (!ref.has_value()) {
+  const std::optional<Slot> slot = store_.locate(id);
+  if (!slot.has_value()) {
     return;
   }
-  Item* item = std::get_if<Item>(&store_.at(*ref));
+  Item* item = store_.item_at_slot(*slot);
   if (item == nullptr || !item->deleted) {
     return;
   }
@@ -647,9 +653,9 @@ void Doc::gc_item(ID id, bool parent_gc) {
     gc_children(item->id);
   }
   if (parent_gc) {
-    store_.at(*ref) = Gc{id, struct_length(store_.at(*ref))};
+    store_.at(*slot) = Gc{id, struct_length(store_.at(*slot))};
   } else {
-    item->content = Content{ContentDeleted{length}};
+    store_.item_at_slot(*slot)->content = Content{ContentDeleted{length}};
   }
   invalidate_deletes();
 }
@@ -662,20 +668,20 @@ void Doc::gc_children(ID parent) {
   while (!ids.empty()) {
     const ID id = ids.back();
     ids.pop_back();
-    const std::optional<ItemRef> ref = store_.locate(id);
-    if (!ref.has_value()) {
+    const std::optional<Slot> slot = store_.locate(id);
+    if (!slot.has_value()) {
       continue;
     }
-    Item* item = std::get_if<Item>(&store_.at(*ref));
+    Item* item = store_.item_at_slot(*slot);
     if (item == nullptr || !item->deleted) {
       continue;
     }
-    const std::uint32_t length = struct_length(store_.at(*ref));
+    const std::uint32_t length = struct_length(store_.at(*slot));
     if (content_kind(item->content) == ContentKind::type) {
       collect_children(item->id, ids);
       clear_container(item->id);
     }
-    store_.at(*ref) = Gc{id, length};
+    store_.at(*slot) = Gc{id, length};
   }
   clear_container(parent);
 }
@@ -686,12 +692,12 @@ void Doc::collect_garbage(const DeleteSet& deletes) {
       std::uint64_t position = range.clock;
       const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       while (position < end) {
-        const std::optional<ItemRef> ref = store_.locate(ID{entry.client, static_cast<std::uint32_t>(position)});
-        if (!ref.has_value()) {
+        const std::optional<Slot> slot = store_.locate(ID{entry.client, static_cast<std::uint32_t>(position)});
+        if (!slot.has_value()) {
           break;
         }
-        const ID start = std::visit([](const auto& node) { return node.id; }, store_.at(*ref));
-        const std::uint32_t length = struct_length(store_.at(*ref));
+        const ID start = struct_id(store_.at(*slot));
+        const std::uint32_t length = struct_length(store_.at(*slot));
         gc_item(start, false);
         position = std::uint64_t{start.clock} + length;
       }
@@ -773,17 +779,19 @@ void Doc::reserve_content(Content& target, std::uint64_t added) {
 
 // Every check Item.mergeWith makes before it touches either side. It reads the two structs as they
 // are, so a whole run can be checked before anything is merged.
-bool Doc::mergeable(const Struct& left, const Struct& right) const {
-  if (std::holds_alternative<Gc>(left) || std::holds_alternative<Skip>(left)) {
-    return std::holds_alternative<Gc>(right) == std::holds_alternative<Gc>(left) &&
-           std::holds_alternative<Skip>(right) == std::holds_alternative<Skip>(left);
+bool Doc::mergeable(Slot left, Slot right) const {
+  const Struct& head_side = store_.at(left);
+  const Struct& tail_side = store_.at(right);
+  if (std::holds_alternative<Gc>(head_side) || std::holds_alternative<Skip>(head_side)) {
+    return std::holds_alternative<Gc>(tail_side) == std::holds_alternative<Gc>(head_side) &&
+           std::holds_alternative<Skip>(tail_side) == std::holds_alternative<Skip>(head_side);
   }
-  const Item* head = std::get_if<Item>(&left);
-  const Item* tail = std::get_if<Item>(&right);
+  const Item* head = std::get_if<Item>(&head_side);
+  const Item* tail = std::get_if<Item>(&tail_side);
   if (head == nullptr || tail == nullptr || head->deleted != tail->deleted) {
     return false;
   }
-  if (head->id.client != tail->id.client || head->right != std::optional<ID>{tail->id}) {
+  if (head->id.client != tail->id.client || head->right != right) {
     return false;
   }
   if (std::uint64_t{head->id.clock} + content_length(head->content) != tail->id.clock) {
@@ -799,22 +807,24 @@ bool Doc::mergeable(const Struct& left, const Struct& right) const {
 
 // Item.mergeWith: the right-hand content joins the left one, and the left struct takes over its
 // links and its key.
-void Doc::merge_into(Struct& left, Struct& right) {
-  if (auto* gc_left = std::get_if<Gc>(&left)) {
-    gc_left->len += std::get<Gc>(right).len;
+void Doc::merge_into(Slot left, Slot right) {
+  Struct& left_side = store_.at(left);
+  Struct& right_side = store_.at(right);
+  if (auto* gc_left = std::get_if<Gc>(&left_side)) {
+    gc_left->len += std::get<Gc>(right_side).len;
     return;
   }
-  if (auto* skip_left = std::get_if<Skip>(&left)) {
-    skip_left->len += std::get<Skip>(right).len;
+  if (auto* skip_left = std::get_if<Skip>(&left_side)) {
+    skip_left->len += std::get<Skip>(right_side).len;
     return;
   }
-  Item* head = std::get_if<Item>(&left);
-  Item* tail = std::get_if<Item>(&right);
+  Item* head = std::get_if<Item>(&left_side);
+  Item* tail = std::get_if<Item>(&right_side);
   merge_content(head->content, tail->content);
   head->right = tail->right;
-  if (head->right.has_value()) {
-    if (Item* next = store_.item_at(*head->right)) {
-      next->left = head->id;
+  if (head->right != no_slot) {
+    if (Item* next = store_.item_at_slot(head->right)) {
+      next->left = left;
     }
   }
   if (tail->parent_sub.has_value()) {
@@ -828,8 +838,9 @@ void Doc::merge_into(Struct& left, Struct& right) {
 }
 
 std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t position) {
+  std::pmr::vector<Slot>& slots = block.structs.slots;
   std::size_t index = position;
-  while (index > 0 && mergeable(block.structs[index - 1], block.structs[index])) {
+  while (index > 0 && mergeable(slots[index - 1], slots[index])) {
     --index;
   }
   const std::size_t merged = position - index;
@@ -841,15 +852,19 @@ std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t
   // costs its square in memory; reserving the total once makes it one buffer of N.
   std::uint64_t added = 0;
   for (std::size_t at = index + 1; at <= position; ++at) {
-    added += struct_slots(block.structs[at]);
+    added += struct_slots(store_.at(slots[at]));
   }
-  if (Item* head = std::get_if<Item>(&block.structs[index]); head != nullptr) {
+  if (Item* head = std::get_if<Item>(&store_.at(slots[index]))) {
     reserve_content(head->content, added);
   }
   for (std::size_t at = index + 1; at <= position; ++at) {
-    merge_into(block.structs[index], block.structs[at]);
+    merge_into(slots[index], slots[at]);
   }
-  block.structs.erase(index + 1, position + 1);
+  for (std::size_t at = index + 1; at <= position; ++at) {
+    store_.release(slots[at]);
+  }
+  slots.erase(slots.begin() + static_cast<std::ptrdiff_t>(index + 1),
+              slots.begin() + static_cast<std::ptrdiff_t>(position + 1));
   return merged;
 }
 

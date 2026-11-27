@@ -279,6 +279,10 @@ void keep_last_client_block(StructStore& store) {
         blocks[order[position + 1]].client != blocks[order[position]].client;
     if (last_of_client) {
       kept.push_back(std::move(blocks[order[position]]));
+    } else {
+      for (const Slot slot : blocks[order[position]].structs.slots) {
+        store.release(slot);
+      }
     }
   }
   blocks = std::move(kept);
@@ -468,10 +472,9 @@ std::expected<DeleteSet, Error> read_update(std::span<const byte> data,
 void collect_struct(void* context, Struct& value, bool first_of_block) {
   StructStore& store = *static_cast<StructStore*>(context);
   if (first_of_block) {
-    store.clients.push_back(StructStore::ClientStructs{
-        struct_client(value), StructArray(store.clients.get_allocator().resource())});
+    store.begin_block(struct_client(value));
   }
-  store.clients.back().structs.push_back(std::move(value));
+  store.append(std::move(value));
 }
 
 }

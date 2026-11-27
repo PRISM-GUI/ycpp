@@ -667,9 +667,8 @@ TEST_CASE("encode_update writes higher client ids first") {
       built.content = Content{ContentDeleted{1}};
       return built;
     }();
-    StructArray structs;
-    structs.push_back(Struct{item});
-    update.store.clients.push_back(StructStore::ClientStructs{client, std::move(structs)});
+    update.store.begin_block(client);
+    update.store.append(Struct{item});
   }
 
   Encoder encoder;
@@ -975,16 +974,7 @@ TEST_CASE("decode_update keeps the last of many client blocks") {
   CHECK_EQ(gc->len, 7u);
 }
 
-TEST_CASE("the arena mirrors every client's structs") {
-  const auto id_of = [](const ycpp::Struct& value) {
-    if (const auto* item = std::get_if<ycpp::Item>(&value)) {
-      return item->id;
-    }
-    if (const auto* gc = std::get_if<ycpp::Gc>(&value)) {
-      return gc->id;
-    }
-    return std::get<ycpp::Skip>(value).id;
-  };
+TEST_CASE("slot links agree with every client's struct list") {
   // A mixed workload leaves splits, merges, deletes and collected structs behind.
   ycpp::Doc doc(77);
   ycpp::MapRef map = doc.map("root");
@@ -999,20 +989,29 @@ TEST_CASE("the arena mirrors every client's structs") {
 
   const auto update = ycpp::decode_update(doc.encode_state_as_update());
   REQUIRE(update.has_value());
-  ycpp::StructStore& store = const_cast<ycpp::StructStore&>(update->store);
-  store.rebuild_arena();
+  const ycpp::StructStore& store = update->store;
 
   for (const ycpp::StructStore::ClientStructs& block : store.clients) {
     const std::span<const ycpp::Slot> slots = store.slots_of(block.client);
     REQUIRE_EQ(slots.size(), block.structs.size());
     for (std::size_t index = 0; index < slots.size(); ++index) {
-      if (index > 0) {
-        CHECK_LT(slots[index - 1], slots[index]);
+      const ycpp::Struct& value = store.struct_at_slot(slots[index]);
+      CHECK_EQ(ycpp::struct_client(value), block.client);
+      CHECK_EQ(value.index(), block.structs[index].index());
+      CHECK_EQ(store.slot_of(ycpp::struct_id(value)), slots[index]);
+      const auto* item = std::get_if<ycpp::Item>(&value);
+      if (item == nullptr) {
+        continue;
       }
-      const ycpp::Struct& mirrored = store.struct_at_slot(slots[index]);
-      CHECK_EQ(ycpp::struct_clock(mirrored), ycpp::struct_clock(block.structs[index]));
-      CHECK_EQ(ycpp::struct_length(mirrored), ycpp::struct_length(block.structs[index]));
-      CHECK(store.slot_of(id_of(mirrored)) == slots[index]);
+      if (index > 0) {
+        const ycpp::Struct& previous = store.struct_at_slot(slots[index - 1]);
+        CHECK_EQ(ycpp::struct_clock(previous) + ycpp::struct_length(previous), item->id.clock);
+      }
+      if (item->right != ycpp::no_slot) {
+        const auto* next = store.item_at_slot(item->right);
+        REQUIRE(next != nullptr);
+        CHECK(next->left == slots[index]);
+      }
     }
   }
 }

@@ -37,6 +37,13 @@ bool visible(const Item& item) {
   return !item.deleted && content_countable(item.content);
 }
 
+// A marker remembers an id, not a slot: a merge frees the right-hand slot and the id still finds the
+// struct that absorbed it.
+std::optional<ID> id_of(const StructStore& store, Slot slot) {
+  const Item* item = slot == no_slot ? nullptr : store.item_at_slot(slot);
+  return item == nullptr ? std::nullopt : std::optional<ID>{item->id};
+}
+
 // Consecutive values share one ContentAny, as Yjs packs its jsonContent run; a binary value gets its
 // own ContentBinary because a Uint8Array is not a JSON value.
 std::pmr::vector<Content> pack(std::span<const Any> values, std::pmr::memory_resource* memory) {
@@ -137,7 +144,7 @@ bool Doc::marker_taken(const Container& box, std::optional<ID> item, const Seque
 }
 
 std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::uint32_t index) const {
-  if (!box.start.has_value() || index == 0) {
+  if (box.start == no_slot || index == 0) {
     return std::nullopt;
   }
   SequenceMarker* nearest = nullptr;
@@ -150,30 +157,32 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
       nearest_distance = distance;
     }
   }
-  std::optional<ID> position = box.start;
+  Slot position = box.start;
   std::uint32_t start = 0;
   if (nearest != nullptr) {
-    position = nearest->item;
     start = nearest->index;
-    if (position.has_value()) {
-      // A merge joins an item with its left neighbour, so a marker can end up pointing inside a
-      // struct that no longer starts at that clock; the walk below needs a struct start.
-      if (const Item* covering = store_.item_containing(*position)) {
-        const std::uint32_t shift = position->clock - covering->id.clock;
-        if (shift != 0) {
-          if (visible(*covering)) {
-            start = start > shift ? start - shift : 0;
-          }
-          position = covering->id;
+    if (nearest->item.has_value()) {
+      const std::optional<Slot> found = store_.locate(*nearest->item);
+      const Item* item = found.has_value() ? store_.item_at_slot(*found) : nullptr;
+      if (item == nullptr) {
+        position = box.start;
+        start = 0;
+      } else {
+        // A merge joins an item with its left neighbour, so a marker can point inside a struct that
+        // no longer starts at that clock; the walk below needs a struct start.
+        const std::uint32_t shift = nearest->item->clock - item->id.clock;
+        if (shift != 0 && visible(*item)) {
+          start = start > shift ? start - shift : 0;
         }
+        position = *found;
       }
     }
     nearest->timestamp = ++marker_clock_;
   }
 
-  while (position.has_value()) {
-    const Item* item = store_.item_at(*position);
-    if (item == nullptr || !item->right.has_value() || start >= index) {
+  while (position != no_slot) {
+    const Item* item = store_.item_at_slot(position);
+    if (item == nullptr || item->right == no_slot || start >= index) {
       break;
     }
     if (visible(*item)) {
@@ -186,13 +195,13 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
     position = item->right;
   }
 
-  while (position.has_value()) {
-    const Item* item = store_.item_at(*position);
-    if (item == nullptr || !item->left.has_value() || start <= index) {
+  while (position != no_slot) {
+    const Item* item = store_.item_at_slot(position);
+    if (item == nullptr || item->left == no_slot || start <= index) {
       break;
     }
     position = item->left;
-    const Item* previous = store_.item_at(*position);
+    const Item* previous = store_.item_at_slot(position);
     if (previous != nullptr && visible(*previous)) {
       start -= content_length(previous->content);
     }
@@ -200,12 +209,12 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
 
   // Item.splitItem splits at a merge boundary, so a marker can point at the right half of a split
   // pair; walking to the left half keeps the position stable across the transaction.
-  while (position.has_value()) {
-    const Item* item = store_.item_at(*position);
-    if (item == nullptr || !item->left.has_value()) {
+  while (position != no_slot) {
+    const Item* item = store_.item_at_slot(position);
+    if (item == nullptr || item->left == no_slot) {
       break;
     }
-    const Item* previous = store_.item_at(*item->left);
+    const Item* previous = store_.item_at_slot(item->left);
     if (previous == nullptr || previous->id.client != item->id.client ||
         std::uint64_t{previous->id.clock} + content_length(previous->content) != item->id.clock) {
       break;
@@ -218,10 +227,10 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
 
   const std::uint32_t moved = index > start ? index - start : start - index;
   if (nearest != nullptr && std::uint64_t{moved} * max_search_markers < box.length) {
-    overwrite_marker(*nearest, position, start);
+    overwrite_marker(*nearest, id_of(store_, position), start);
     return MarkerPosition{position, start};
   }
-  mark_position(box, position, start);
+  mark_position(box, id_of(store_, position), start);
   return MarkerPosition{position, start};
 }
 
@@ -239,14 +248,20 @@ void Doc::update_marker_changes(const Container& box, std::uint32_t index, std::
         if (visible(*item)) {
           break;
         }
-        node = item->left;
-        if (node.has_value()) {
-          const Item* landed = store_.item_at(*node);
-          if (landed != nullptr && visible(*landed)) {
-            // A marker that a remote change left behind can sit before the items it walked over.
-            const std::uint32_t length = content_length(landed->content);
-            marker.index = marker.index > length ? marker.index - length : 0;
-          }
+        if (item->left == no_slot) {
+          node = std::nullopt;
+          break;
+        }
+        const Item* landed = store_.item_at_slot(item->left);
+        if (landed == nullptr) {
+          node = std::nullopt;
+          break;
+        }
+        node = landed->id;
+        if (visible(*landed)) {
+          // A marker that a remote change left behind can sit before the items it walked over.
+          const std::uint32_t length = content_length(landed->content);
+          marker.index = marker.index > length ? marker.index - length : 0;
         }
       }
       if (!node.has_value() || marker_taken(box, node, &marker)) {
@@ -262,20 +277,24 @@ void Doc::update_marker_changes(const Container& box, std::uint32_t index, std::
   }
 }
 
-void Doc::insert_after(Container& box, std::optional<ID> reference, std::span<const Any> values) {
+void Doc::insert_after(Container& box, Slot reference, std::span<const Any> values) {
   if (values.empty()) {
     return;
   }
   // Item.write sends a struct's parent block only when both origins are absent, so the right
   // neighbour is read once, as typeListInsertGenericsAfter does.
-  std::optional<ID> right = box.start;
+  Slot right = box.start;
   std::uint32_t left_length = 0;
-  if (reference.has_value()) {
-    const Item* node = store_.item_at(*reference);
-    right = node == nullptr ? std::nullopt : node->right;
-    left_length = node == nullptr ? 0 : content_length(node->content);
+  std::optional<ID> left;
+  if (reference != no_slot) {
+    const Item* node = store_.item_at_slot(reference);
+    if (node != nullptr) {
+      right = node->right;
+      left = node->id;
+      left_length = content_length(node->content);
+    }
   }
-  std::optional<ID> left = reference;
+  const std::optional<ID> right_origin = id_of(store_, right);
   for (Content& chunk : pack(values, memory_)) {
     const std::uint32_t length = content_length(chunk);
     const ID id{client_id_, store_.state_of(client_id_)};
@@ -284,7 +303,7 @@ void Doc::insert_after(Container& box, std::optional<ID> reference, std::span<co
     if (left.has_value()) {
       item.origin = tail_id(*left, left_length);
     }
-    item.right_origin = right;
+    item.right_origin = right_origin;
     item.parent = box.parent.has_value() ? Parent{ParentItem{*box.parent}} : Parent{ParentKey{box.name}};
     item.content = std::move(chunk);
     integrate(std::move(item));
@@ -296,24 +315,23 @@ void Doc::insert_after(Container& box, std::optional<ID> reference, std::span<co
 void Doc::erase_into(Container& box, std::uint32_t index, std::uint32_t length) {
   const std::uint32_t start_index = index;
   const std::uint32_t start_length = length;
-  std::optional<ID> node = box.start;
+  Slot node = box.start;
   if (const std::optional<MarkerPosition> marker = find_marker(box, index)) {
     node = marker->item;
     index = index > marker->index ? index - marker->index : 0;
   }
 
-  while (node.has_value() && index > 0) {
-    const Item* item = store_.item_at(*node);
+  while (node != no_slot && index > 0) {
+    const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;
     }
-    std::optional<ID> next = item->right;
+    Slot next = item->right;
     if (visible(*item)) {
       const std::uint32_t item_length = content_length(item->content);
       if (index < item_length) {
         const ID right_id{item->id.client, static_cast<std::uint32_t>(item->id.clock + index)};
-        split_at(right_id);
-        next = right_id;
+        next = split_at(right_id).value_or(no_slot);
         index = 0;
       } else {
         index -= item_length;
@@ -322,8 +340,8 @@ void Doc::erase_into(Container& box, std::uint32_t index, std::uint32_t length) 
     node = next;
   }
 
-  while (length > 0 && node.has_value()) {
-    const Item* item = store_.item_at(*node);
+  while (length > 0 && node != no_slot) {
+    const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;
     }
@@ -331,15 +349,15 @@ void Doc::erase_into(Container& box, std::uint32_t index, std::uint32_t length) 
       node = item->right;
       continue;
     }
+    const ID item_id = item->id;
     const std::uint32_t item_length = content_length(item->content);
     const std::uint32_t take = std::min(length, item_length);
-    std::optional<ID> next = item->right;
+    Slot next = item->right;
     if (take < item_length) {
-      const ID right_id{item->id.client, static_cast<std::uint32_t>(item->id.clock + take)};
-      split_at(right_id);
-      next = right_id;
+      const ID right_id{item_id.client, static_cast<std::uint32_t>(item_id.clock + take)};
+      next = split_at(right_id).value_or(no_slot);
     }
-    delete_range(item->id, take);
+    delete_range(item_id, take);
     length -= take;
     node = next;
   }
@@ -366,13 +384,13 @@ bool Doc::sequence_insert(std::optional<ID> parent, std::string_view name, std::
   begin_local();
   if (index == 0) {
     update_marker_changes(box, 0, static_cast<std::int64_t>(values.size()));
-    insert_after(box, std::nullopt, values);
+    insert_after(box, no_slot, values);
     finish_local();
     return true;
   }
 
   const std::uint32_t start_index = static_cast<std::uint32_t>(index);
-  const std::optional<ID> node = sequence_position(box, start_index);
+  const Slot node = sequence_position(box, start_index);
   update_marker_changes(box, start_index, static_cast<std::int64_t>(values.size()));
   insert_after(box, node, values);
   finish_local();
@@ -381,21 +399,21 @@ bool Doc::sequence_insert(std::optional<ID> parent, std::string_view name, std::
 
 // The item an insert at index goes after: the walk typeListInsertGenerics does, splitting the item
 // the index falls inside so the new item starts on a boundary.
-std::optional<ID> Doc::sequence_position(Container& box, std::uint32_t index) {
+Slot Doc::sequence_position(Container& box, std::uint32_t index) {
   std::uint32_t remaining = index;
-  std::optional<ID> node = box.start;
+  Slot node = box.start;
   if (const std::optional<MarkerPosition> marker = find_marker(box, remaining)) {
     node = marker->item;
     remaining = remaining > marker->index ? remaining - marker->index : 0;
     if (remaining == 0) {
       // Item.prev: step to the previous item that is not deleted, so the walk below starts on
       // something a reader can see.
-      const Item* found = node.has_value() ? store_.item_at(*node) : nullptr;
-      node = found == nullptr ? std::nullopt : found->left;
-      while (node.has_value()) {
-        const Item* previous = store_.item_at(*node);
+      const Item* found = store_.item_at_slot(node);
+      node = found == nullptr ? no_slot : found->left;
+      while (node != no_slot) {
+        const Item* previous = store_.item_at_slot(node);
         if (previous == nullptr) {
-          node = std::nullopt;
+          node = no_slot;
           break;
         }
         if (!previous->deleted) {
@@ -409,8 +427,8 @@ std::optional<ID> Doc::sequence_position(Container& box, std::uint32_t index) {
     }
   }
 
-  while (node.has_value()) {
-    const Item* item = store_.item_at(*node);
+  while (node != no_slot) {
+    const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;
     }
@@ -452,13 +470,13 @@ std::optional<Doc::SequenceElement> Doc::sequence_element(std::optional<ID> pare
     return std::nullopt;
   }
   std::uint32_t remaining = static_cast<std::uint32_t>(index);
-  std::optional<ID> node = box->start;
+  Slot node = box->start;
   if (const std::optional<MarkerPosition> marker = find_marker(*box, remaining)) {
     node = marker->item;
     remaining = remaining > marker->index ? remaining - marker->index : 0;
   }
-  while (node.has_value()) {
-    const Item* item = store_.item_at(*node);
+  while (node != no_slot) {
+    const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       return std::nullopt;
     }
@@ -498,9 +516,9 @@ std::vector<Any> Doc::sequence_slice(std::optional<ID> parent, std::string_view 
   const std::ptrdiff_t to = end < 0 ? length + end : end;
   std::ptrdiff_t remaining = std::min(to, length) - from;
   std::vector<Any> result;
-  std::optional<ID> node = box->start;
-  while (node.has_value() && remaining > 0) {
-    const Item* item = store_.item_at(*node);
+  Slot node = box->start;
+  while (node != no_slot && remaining > 0) {
+    const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;
     }

@@ -85,14 +85,13 @@ Doc::Container& TextRef::box() const {
   return parent_.has_value() ? doc_->container_item(*parent_) : doc_->container_root(name_);
 }
 
-std::size_t TextRef::tidy(std::optional<ID> start,
-                          std::optional<ID> current, const AnyMap& start_attributes,
+std::size_t TextRef::tidy(Slot start, Slot current, const AnyMap& start_attributes,
                           AnyMap& current_attributes) const {
-  std::optional<ID> end = start;
+  Slot end = start;
   std::pmr::vector<std::pair<std::pmr::string, const ContentFormat*>> end_formats(
       doc_->memory_);
-  while (end.has_value()) {
-    const Item* node = doc_->store_.item_at(*end);
+  while (end != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(end);
     if (node == nullptr || countable(*node)) {
       break;
     }
@@ -114,16 +113,16 @@ std::size_t TextRef::tidy(std::optional<ID> start,
   }
   std::size_t cleanups = 0;
   bool reached_current = false;
-  std::optional<ID> cursor = start;
-  while (cursor != end && cursor.has_value()) {
+  for (Slot cursor = start; cursor != end && cursor != no_slot;) {
     if (current == cursor) {
       reached_current = true;
     }
-    const ID id = *cursor;
-    const Item* node = doc_->store_.item_at(id);
+    const Item* node = doc_->store_.item_at_slot(cursor);
     if (node == nullptr) {
       break;
     }
+    const Slot next = node->right;
+    const ID id = node->id;
     const ContentFormat* format = node->deleted ? nullptr : as_format(node->content);
     if (format != nullptr) {
       const Any* end_value = nullptr;
@@ -152,8 +151,7 @@ std::size_t TextRef::tidy(std::optional<ID> start,
         attr_set(current_attributes, format->key, format->value, doc_->memory_);
       }
     }
-    const Item* next = doc_->store_.item_at(id);
-    cursor = next == nullptr ? std::nullopt : next->right;
+    cursor = next;
   }
   return cleanups;
 }
@@ -161,15 +159,16 @@ std::size_t TextRef::tidy(std::optional<ID> start,
 std::size_t TextRef::formatting_pass() {
   Doc::Container& container = box();
   std::size_t cleanups = 0;
-  std::optional<ID> start = container.start;
-  std::optional<ID> end = container.start;
+  Slot start = container.start;
+  Slot end = container.start;
   AnyMap start_attributes = map_with(doc_->memory_);
   AnyMap current_attributes = map_with(doc_->memory_);
-  while (end.has_value()) {
-    const Item* node = doc_->store_.item_at(*end);
+  while (end != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(end);
     if (node == nullptr) {
       break;
     }
+    const Slot next = node->right;
     if (!node->deleted) {
       const ContentFormat* format = as_format(node->content);
       if (format != nullptr) {
@@ -187,8 +186,7 @@ std::size_t TextRef::formatting_pass() {
         start = end;
       }
     }
-    const Item* next = doc_->store_.item_at(*end);
-    end = next == nullptr ? std::nullopt : next->right;
+    end = next;
   }
   return cleanups;
 }
@@ -196,14 +194,14 @@ std::size_t TextRef::formatting_pass() {
 // cleanupContextlessFormattingGap: a format item next to deleted ones may repeat a key its neighbour
 // already sets, and the second one is redundant. The attributes of the position do not matter here,
 // which is why this pass is cheap.
-std::size_t TextRef::contextless_pass(std::optional<ID> item) {
-  std::optional<ID> cursor = item;
-  while (cursor.has_value()) {
-    const Item* node = doc_->store_.item_at(*cursor);
-    if (node == nullptr || !node->right.has_value()) {
+std::size_t TextRef::contextless_pass(Slot item) {
+  Slot cursor = item;
+  while (cursor != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(cursor);
+    if (node == nullptr || node->right == no_slot) {
       break;
     }
-    const Item* right = doc_->store_.item_at(*node->right);
+    const Item* right = doc_->store_.item_at_slot(node->right);
     if (right != nullptr && !right->deleted && content_countable(right->content)) {
       break;
     }
@@ -211,11 +209,13 @@ std::size_t TextRef::contextless_pass(std::optional<ID> item) {
   }
   std::pmr::vector<std::string_view> seen(doc_->memory_);
   std::size_t cleanups = 0;
-  while (cursor.has_value()) {
-    const Item* node = doc_->store_.item_at(*cursor);
+  while (cursor != no_slot) {
+    const Item* node = doc_->store_.item_at_slot(cursor);
     if (node == nullptr) {
       break;
     }
+    const Slot next = node->left;
+    const ID id = node->id;
     // Yjs stops at the first visible content item: the gap it started from is all it looks at.
     if (!node->deleted && content_countable(node->content)) {
       break;
@@ -231,14 +231,14 @@ std::size_t TextRef::contextless_pass(std::optional<ID> item) {
           }
         }
         if (known) {
-          doc_->delete_range(node->id, content_length(node->content));
+          doc_->delete_range(id, content_length(node->content));
           ++cleanups;
         } else {
           seen.push_back(format->key);
         }
       }
     }
-    cursor = node->left;
+    cursor = next;
   }
   return cleanups;
 }
@@ -290,12 +290,11 @@ void Doc::cleanup_text_after_transaction(const TransactionState& state) {
   }
   transactions_.push_back(std::move(inner));
   for (const ID& deleted : state.deleted) {
-    const std::optional<ItemRef> ref = store_.locate(deleted);
+    const std::optional<Slot> ref = store_.locate(deleted);
     if (!ref.has_value()) {
       continue;
     }
-    const Struct& value = store_.at(*ref);
-    const Item* item = std::get_if<Item>(&value);
+    const Item* item = store_.item_at_slot(*ref);
     if (item == nullptr) {
       continue;
     }
@@ -310,7 +309,7 @@ void Doc::cleanup_text_after_transaction(const TransactionState& state) {
       remember(box);
     } else {
       TextRef ref_text{this, box->parent, box->name};
-      ref_text.contextless_pass(item->id);
+      ref_text.contextless_pass(*ref);
     }
   }
   for (Container* box : full_cleanup) {

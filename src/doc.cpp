@@ -20,25 +20,13 @@ namespace ycpp {
 
 namespace {
 
-ID struct_id(const Struct& value) {
-  return std::visit([](const auto& node) -> ID { return node.id; }, value);
-}
-
-bool is_deleted_struct(const Struct& value) {
-  if (std::holds_alternative<Gc>(value)) {
-    return true;
-  }
-  const auto* item = std::get_if<Item>(&value);
-  return item != nullptr && item->deleted;
-}
-
 Item shifted_item(const Item& item, std::uint32_t offset, std::pmr::memory_resource* memory) {
   Item shifted = item;
   shifted.id.clock += offset;
   shifted.origin = ID{item.id.client, static_cast<std::uint32_t>(shifted.id.clock - 1)};
   shifted.content = content_suffix(item.content, offset, memory);
-  shifted.left.reset();
-  shifted.right.reset();
+  shifted.left = no_slot;
+  shifted.right = no_slot;
   return shifted;
 }
 
@@ -1178,9 +1166,10 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
       const bool deleted_now = state.deletes.contains(item->id);
       MapChange entry{std::pmr::string(change.key, memory_), MapAction::added, std::nullopt};
       if (added) {
-        const Item* previous = item->left.has_value() ? store_.item_at(*item->left) : nullptr;
+        const Item* previous =
+            item->left == no_slot ? nullptr : store_.item_at_slot(item->left);
         while (previous != nullptr && previous->id.clock >= state.before.get(previous->id.client)) {
-          previous = previous->left.has_value() ? store_.item_at(*previous->left) : nullptr;
+          previous = previous->left == no_slot ? nullptr : store_.item_at_slot(previous->left);
         }
         const bool replaced = previous != nullptr && state.deletes.contains(previous->id);
         if (deleted_now) {

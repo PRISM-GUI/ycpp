@@ -171,8 +171,8 @@ public:
   ArrayRef array(std::string_view root_name);
 
 private:
-  // A position already walked to: Yjs ArraySearchMarker. An item id rather than a pointer, because a
-  // split can move the struct it stands on.
+  // A position already walked to: Yjs ArraySearchMarker. An id rather than a slot, because a merge
+  // frees the slot on its right and the marker would then point at a released struct.
   struct SequenceMarker {
     std::optional<ID> item;
     std::uint32_t index = 0;
@@ -181,7 +181,7 @@ private:
 
   // Where a search landed: the item that starts the position, and the index that item starts at.
   struct MarkerPosition {
-    std::optional<ID> item;
+    Slot item = no_slot;
     std::uint32_t index = 0;
   };
 
@@ -191,7 +191,7 @@ private:
     std::optional<ID> parent;
     // A view into the document's key pool: a nested type's name is stored once, never per item.
     std::string_view name;
-    std::optional<ID> start;
+    Slot start = no_slot;
     KeyIndex keys;
     // Clock units the list holds: Yjs type._length, kept up to date as items come and go.
     std::uint32_t length = 0;
@@ -289,12 +289,12 @@ private:
   const Container* find_root(std::string_view name) const;
   void add_container(std::optional<ID> parent, std::string_view name);
   void set_key(Container& box, std::string_view key, ID id);
-  std::optional<ID> key_head(const Container& box, std::string_view key) const;
+  std::optional<Slot> key_head(const Container& box, std::string_view key) const;
 
   // The list machinery: Yjs typeList* plus the ArraySearchMarker bookkeeping in AbstractType.js.
   Container& sequence_container(std::optional<ID> parent, std::string_view name);
   // The item an insert at `index` goes after, splitting the item the index falls inside.
-  std::optional<ID> sequence_position(Container& box, std::uint32_t index);
+  Slot sequence_position(Container& box, std::uint32_t index);
   // The element a reader sees at `index`: the item holding it and the offset inside that item (a
   // ContentAny holds several elements, a nested type exactly one).
   struct SequenceElement {
@@ -310,10 +310,9 @@ private:
   std::optional<MarkerPosition> find_marker(const Container& box, std::uint32_t index) const;
   void mark_position(const Container& box, std::optional<ID> item, std::uint32_t index) const;
   void overwrite_marker(SequenceMarker& marker, std::optional<ID> item, std::uint32_t index) const;
-  bool marker_taken(const Container& box, std::optional<ID> item,
-                    const SequenceMarker* skip) const;
+  bool marker_taken(const Container& box, std::optional<ID> item, const SequenceMarker* skip) const;
   void update_marker_changes(const Container& box, std::uint32_t index, std::int64_t delta) const;
-  void insert_after(Container& box, std::optional<ID> reference, std::span<const Any> values);
+  void insert_after(Container& box, Slot reference, std::span<const Any> values);
   void erase_into(Container& box, std::uint32_t index, std::uint32_t length);
   void adjust_length(const Item& item, std::int64_t delta);
   std::optional<Any> content_element(const Content& content, std::uint32_t offset) const;
@@ -321,12 +320,12 @@ private:
   std::optional<std::uint64_t> missing_client(const Item& item) const;
   // The first clock the document is missing for one of the item's origins.
   std::optional<ID> missing_id(const Item& item) const;
-  std::optional<ID> split_at(ID id);
-  std::optional<ID> clean_end(ID id);
-  void integrate(Item item);
+  std::optional<Slot> split_at(ID id);
+  std::optional<Slot> clean_end(ID id);
+  Slot integrate(Item item);
   void adopt_keys(Item& item);
   void adopt_keys(Struct& value);
-  void integrate_gc(Item item);
+  Slot integrate_gc(Item item);
   bool delete_range(ID id, std::uint32_t len);
   const DeleteSet& deletes() const;
   void invalidate_deletes() const;
@@ -344,8 +343,8 @@ private:
   void merge_touched(const std::pmr::vector<ID>& touched);
   void note_touched(ID id);
   std::size_t merge_with_lefts(StructStore::ClientStructs& block, std::size_t position);
-  bool mergeable(const Struct& left, const Struct& right) const;
-  void merge_into(Struct& left, Struct& right);
+  bool mergeable(Slot left, Slot right) const;
+  void merge_into(Slot left, Slot right);
   bool merge_content(Content& left, Content& right);
   void reserve_content(Content& target, std::uint64_t added);
   Take take_struct(Struct& value);

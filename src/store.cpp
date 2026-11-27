@@ -2,6 +2,7 @@
 #include "ycpp/store.hpp"
 
 #include <algorithm>
+#include <new>
 #include <utility>
 
 namespace ycpp {
@@ -14,51 +15,28 @@ bool same_client(const StructStore::ClientStructs& entry, std::uint64_t client) 
 
 }
 
-// The arena is the store's future home: items linked by slot instead of by id, so a neighbour hop is
-// one indexed load. Step 1 only builds it alongside the id-keyed arrays; readers follow in step 2.
-void StructStore::rebuild_arena() {
-  arena.clear();
-  slot_index.clear();
-  for (ClientStructs& block : clients) {
-    if (block.structs.empty()) {
-      continue;
-    }
-    slot_index.push_back(ClientSlots{block.client, std::pmr::vector<Slot>(clients.get_allocator().resource())});
-    std::pmr::vector<Slot>& slots = slot_index.back().slots;
-    slots.reserve(block.structs.size());
-    for (const Struct& value : block.structs) {
-      slots.push_back(static_cast<Slot>(arena.size()));
-      arena.push_back(value);
-    }
-  }
+const Struct& StructList::iterator::operator*() const { return store_->struct_at_slot(*at_); }
+
+const Struct& StructList::operator[](std::size_t index) const {
+  return store_->struct_at_slot(slots[index]);
 }
 
 std::span<const Slot> StructStore::slots_of(std::uint64_t client) const {
-  const auto position = std::lower_bound(slot_index.begin(), slot_index.end(), client,
-                                        [](const ClientSlots& entry, std::uint64_t wanted) {
-                                          return entry.client < wanted;
-                                        });
-  if (position == slot_index.end() || position->client != client) {
-    return {};
-  }
-  return position->slots;
+  const ClientStructs* entry = find(client);
+  return entry == nullptr ? std::span<const Slot>{} : std::span<const Slot>{entry->structs.slots};
 }
 
 Slot StructStore::slot_of(ID id) const {
-  const auto ref = locate(id);
-  if (!ref) {
-    return no_slot;
-  }
-  const std::span<const Slot> slots = slots_of(id.client);
-  return ref->struct_index < slots.size() ? slots[ref->struct_index] : no_slot;
+  const std::optional<Slot> found = locate(id);
+  return found.value_or(no_slot);
 }
 
-Struct& StructStore::struct_at_slot(Slot slot) { return arena[slot]; }
-
-const Struct& StructStore::struct_at_slot(Slot slot) const { return arena[slot]; }
-
 Item* StructStore::item_at_slot(Slot slot) {
-  return slot < arena.size() ? std::get_if<Item>(&arena[slot]) : nullptr;
+  return slot < slot_count_ ? std::get_if<Item>(&at(slot)) : nullptr;
+}
+
+const Item* StructStore::item_at_slot(Slot slot) const {
+  return slot < slot_count_ ? std::get_if<Item>(&at(slot)) : nullptr;
 }
 
 std::uint32_t struct_length(const Struct& value) {
@@ -68,27 +46,37 @@ std::uint32_t struct_length(const Struct& value) {
   if (const auto* gc = std::get_if<Gc>(&value)) {
     return gc->len;
   }
-  return std::get<Skip>(value).len;
+  if (const auto* skip = std::get_if<Skip>(&value)) {
+    return skip->len;
+  }
+  return 0;
 }
 
 std::uint32_t struct_clock(const Struct& value) {
-  if (const auto* item = std::get_if<Item>(&value)) {
-    return item->id.clock;
-  }
-  if (const auto* gc = std::get_if<Gc>(&value)) {
-    return gc->id.clock;
-  }
-  return std::get<Skip>(value).id.clock;
+  return struct_id(value).clock;
 }
 
-std::uint64_t struct_client(const Struct& value) {
+std::uint64_t struct_client(const Struct& value) { return struct_id(value).client; }
+
+ID struct_id(const Struct& value) {
   if (const auto* item = std::get_if<Item>(&value)) {
-    return item->id.client;
+    return item->id;
   }
   if (const auto* gc = std::get_if<Gc>(&value)) {
-    return gc->id.client;
+    return gc->id;
   }
-  return std::get<Skip>(value).id.client;
+  if (const auto* skip = std::get_if<Skip>(&value)) {
+    return skip->id;
+  }
+  return ID{};
+}
+
+bool is_deleted_struct(const Struct& value) {
+  if (std::holds_alternative<Gc>(value)) {
+    return true;
+  }
+  const auto* item = std::get_if<Item>(&value);
+  return item != nullptr && item->deleted;
 }
 
 std::size_t struct_index_at(const StructStore::ClientStructs& block, std::uint32_t clock) {
@@ -106,7 +94,56 @@ std::size_t struct_index_at(const StructStore::ClientStructs& block, std::uint32
 }
 
 StructStore::StructStore(std::pmr::memory_resource* memory)
-    : clients(memory), arena(memory), slot_index(memory) {}
+    : clients(memory), chunks(memory), free_slots(memory), memory_(memory) {}
+
+StructStore::~StructStore() { free_chunks(); }
+
+void StructStore::free_chunks() {
+  for (Struct* chunk : chunks) {
+    for (std::size_t offset = 0; offset < chunk_size; ++offset) {
+      chunk[offset].~Struct();
+    }
+    memory_->deallocate(chunk, chunk_size * sizeof(Struct), alignof(Struct));
+  }
+  chunks.clear();
+}
+
+StructStore::StructStore(StructStore&& other) noexcept
+    : clients(std::move(other.clients)),
+      chunks(std::move(other.chunks)),
+      free_slots(std::move(other.free_slots)),
+      memory_(other.memory_),
+      slot_count_(other.slot_count_),
+      hint_client_(other.hint_client_),
+      hint_slot_(other.hint_slot_) {
+  other.chunks.clear();
+  other.slot_count_ = 0;
+  rebind();
+}
+
+StructStore& StructStore::operator=(StructStore&& other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+  free_chunks();
+  clients = std::move(other.clients);
+  chunks = std::move(other.chunks);
+  free_slots = std::move(other.free_slots);
+  memory_ = other.memory_;
+  slot_count_ = other.slot_count_;
+  hint_client_ = other.hint_client_;
+  hint_slot_ = other.hint_slot_;
+  other.chunks.clear();
+  other.slot_count_ = 0;
+  rebind();
+  return *this;
+}
+
+void StructStore::rebind() {
+  for (ClientStructs& block : clients) {
+    block.structs.store_ = this;
+  }
+}
 
 const StructStore::ClientStructs* StructStore::find(std::uint64_t client) const {
   const auto match = std::lower_bound(clients.begin(), clients.end(), client, same_client);
@@ -126,7 +163,7 @@ std::uint32_t StructStore::state_of(std::uint64_t client) const {
   return struct_clock(entry->structs.back()) + struct_length(entry->structs.back());
 }
 
-std::optional<ItemRef> StructStore::locate(ID id) const {
+std::optional<Slot> StructStore::locate(ID id) const {
   const ClientStructs* entry = nullptr;
   // Most lookups come from a walk that just resolved the struct before this one, or repeat the map
   // value it read a moment ago. With the cursor, the block lookup and the binary search both go away.
@@ -140,11 +177,10 @@ std::optional<ItemRef> StructStore::locate(ID id) const {
       const std::uint32_t start = struct_clock(value);
       return start <= clock && clock < start + struct_length(value);
     };
-    for (const std::size_t candidate : {hint_struct_, hint_struct_ + 1}) {
+    for (const std::size_t candidate : {hint_slot_, hint_slot_ + 1}) {
       if (fits(candidate)) {
-        hint_struct_ = candidate;
-        return ItemRef{static_cast<std::uint32_t>(hint_client_),
-                       static_cast<std::uint32_t>(candidate)};
+        hint_slot_ = candidate;
+        return entry->structs.slots[candidate];
       }
     }
   }
@@ -172,77 +208,92 @@ std::optional<ItemRef> StructStore::locate(ID id) const {
   if (id.clock >= struct_clock(entry->structs[match]) + struct_length(entry->structs[match])) {
     return std::nullopt;
   }
-  const auto client_index = static_cast<std::uint32_t>(entry - clients.data());
-  hint_client_ = client_index;
-  hint_struct_ = static_cast<std::uint32_t>(match);
-  return ItemRef{client_index, static_cast<std::uint32_t>(match)};
+  hint_client_ = static_cast<std::size_t>(entry - clients.data());
+  hint_slot_ = match;
+  return entry->structs.slots[match];
 }
 
-ItemRef StructStore::insert(Struct value) {
+Slot StructStore::allocate() {
+  if (!free_slots.empty()) {
+    const Slot slot = free_slots.back();
+    free_slots.pop_back();
+    return slot;
+  }
+  const Slot slot = static_cast<Slot>(slot_count_++);
+  if (slot % chunk_size == 0) {
+    auto* chunk =
+        static_cast<Struct*>(memory_->allocate(chunk_size * sizeof(Struct), alignof(Struct)));
+    for (std::size_t offset = 0; offset < chunk_size; ++offset) {
+      new (&chunk[offset]) Struct{};
+    }
+    chunks.push_back(chunk);
+  }
+  return slot;
+}
+
+void StructStore::release(Slot slot) {
+  at(slot) = Struct{};
+  free_slots.push_back(slot);
+}
+
+Slot StructStore::insert(Struct value) {
   const std::uint64_t client = struct_client(value);
-  const std::uint32_t clock = struct_clock(value);
   auto position = std::lower_bound(clients.begin(), clients.end(), client, same_client);
   if (position == clients.end() || position->client != client) {
-    position = clients.insert(position,
-                              ClientStructs{client, StructArray(clients.get_allocator().resource())});
+    position = clients.insert(
+        position, ClientStructs{client, StructList(this, clients.get_allocator().resource())});
   }
-  StructArray& structs = position->structs;
+  StructList& structs = position->structs;
+  const std::uint32_t clock = struct_clock(value);
   // A decoded block arrives in clock order, so appending is the common case; a split or a late
   // struct searches.
   std::size_t where = structs.size();
   if (where > 0 && struct_clock(structs[where - 1]) > clock) {
-    std::size_t low = 0;
-    while (low < where) {
-      const std::size_t middle = low + (where - low) / 2;
-      if (struct_clock(structs[middle]) <= clock) {
-        low = middle + 1;
-      } else {
-        where = middle;
-      }
-    }
-    where = low;
+    where = struct_index_at(*position, clock) + 1;
   }
-  structs.insert(where, std::move(value));
-  return ItemRef{static_cast<std::uint32_t>(position - clients.begin()),
-                 static_cast<std::uint32_t>(where)};
+  const Slot slot = allocate();
+  at(slot) = std::move(value);
+  structs.slots.insert(structs.slots.begin() + static_cast<std::ptrdiff_t>(where), slot);
+  return slot;
 }
 
-const Struct& StructStore::at(ItemRef ref) const {
-  return clients[ref.client_index].structs[ref.struct_index];
+void StructStore::begin_block(std::uint64_t client) {
+  clients.push_back(ClientStructs{client, StructList(this, clients.get_allocator().resource())});
 }
 
-Struct& StructStore::at(ItemRef ref) {
-  return clients[ref.client_index].structs[ref.struct_index];
+Slot StructStore::append(Struct value) {
+  const Slot slot = allocate();
+  at(slot) = std::move(value);
+  clients.back().structs.slots.push_back(slot);
+  return slot;
 }
 
 Item* StructStore::item_at(ID id) {
-  const auto ref = locate(id);
-  if (!ref) {
+  const auto slot = locate(id);
+  if (!slot) {
     return nullptr;
   }
-  Struct& value = at(*ref);
-  Item* item = std::get_if<Item>(&value);
+  Item* item = item_at_slot(*slot);
   return item != nullptr && item->id.clock == id.clock ? item : nullptr;
 }
 
 const Item* StructStore::item_at(ID id) const {
-  const auto ref = locate(id);
-  if (!ref) {
+  const auto slot = locate(id);
+  if (!slot) {
     return nullptr;
   }
-  const Struct& value = at(*ref);
-  const Item* item = std::get_if<Item>(&value);
+  const Item* item = item_at_slot(*slot);
   return item != nullptr && item->id.clock == id.clock ? item : nullptr;
 }
 
 Item* StructStore::item_containing(ID id) {
-  const auto ref = locate(id);
-  return ref == std::nullopt ? nullptr : std::get_if<Item>(&at(*ref));
+  const auto slot = locate(id);
+  return slot ? item_at_slot(*slot) : nullptr;
 }
 
 const Item* StructStore::item_containing(ID id) const {
-  const auto ref = locate(id);
-  return ref == std::nullopt ? nullptr : std::get_if<Item>(&at(*ref));
+  const auto slot = locate(id);
+  return slot ? item_at_slot(*slot) : nullptr;
 }
 
 }

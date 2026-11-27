@@ -90,7 +90,7 @@ std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint3
     return std::nullopt;
   }
   begin_local();
-  std::optional<ID> reference;
+  Slot reference = no_slot;
   if (index == 0) {
     update_marker_changes(box, 0, 1);
   } else {
@@ -101,22 +101,21 @@ std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint3
   // The type item's id is the key its children are looked up under, so it is known before the
   // integration that would otherwise assign it.
   const ID id{client_id_, store_.state_of(client_id_)};
-  std::uint32_t left_length = 0;
-  std::optional<ID> right = box.start;
-  if (reference.has_value()) {
-    const Item* node = store_.item_at(*reference);
-    right = node == nullptr ? std::nullopt : node->right;
-    left_length = node == nullptr ? 0 : content_length(node->content);
+  Slot right = box.start;
+  std::optional<ID> origin;
+  if (const Item* node = store_.item_at_slot(reference)) {
+    right = node->right;
+    origin = ID{node->id.client, static_cast<std::uint32_t>(node->id.clock +
+                                                            content_length(node->content) - 1)};
+  }
+  std::optional<ID> right_origin;
+  if (const Item* node = store_.item_at_slot(right)) {
+    right_origin = node->id;
   }
   Item item{};
   item.id = id;
-  if (reference.has_value()) {
-    item.origin = reference;
-    if (const Item* node = store_.item_at(*reference); node != nullptr) {
-      item.origin = ID{node->id.client, static_cast<std::uint32_t>(node->id.clock + left_length - 1)};
-    }
-  }
-  item.right_origin = right;
+  item.origin = origin;
+  item.right_origin = right_origin;
   item.parent = box.parent.has_value() ? Parent{ParentItem{*box.parent}} : Parent{ParentKey{box.name}};
   item.content = Content{ContentType{type_ref, std::pmr::string(memory_)}};
   integrate(std::move(item));
@@ -187,9 +186,9 @@ std::vector<Any> ArrayRef::delta(Doc& doc, const Doc::Container& box, const Stat
     delete_len = 0;
     retain = 0;
   };
-  std::optional<ID> cursor = box.start;
-  while (cursor.has_value()) {
-    const Item* item = doc.store_.item_at(*cursor);
+  Slot cursor = box.start;
+  while (cursor != no_slot) {
+    const Item* item = doc.store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
     }
@@ -299,9 +298,9 @@ void Doc::dispatch_array_changes(const TransactionState& state) {
 Any Doc::array_any(std::optional<ID> parent, std::string_view name, std::uint32_t depth) const {
   AnyArray items{std::pmr::vector<Any>(memory_)};
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
-  std::optional<ID> cursor = box == nullptr ? std::nullopt : box->start;
-  while (cursor.has_value()) {
-    const Item* item = store_.item_at(*cursor);
+  Slot cursor = box == nullptr ? no_slot : box->start;
+  while (cursor != no_slot) {
+    const Item* item = store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
     }
