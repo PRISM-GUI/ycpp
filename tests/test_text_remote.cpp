@@ -18,6 +18,7 @@
 #include "ycpp/any.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
+#include "ycpp/json.hpp"
 #include "ycpp/text.hpp"
 
 using namespace ycpp;
@@ -63,6 +64,38 @@ AnyMap bold() {
 
 }  // namespace
 
+TEST_CASE("a contextless formatting cleanup stops at the first visible item") {
+  // Shrunk from fixture session 1. Peer 900 opens a color=red run, a bold run and an italic run, then
+  // deletes one unit inside "ïve ", which splits that string item and leaves a gap. Walking left from
+  // the gap must stop at the first visible item; yjs deletes nothing, while a walk that runs on to the
+  // head of the list deletes the three items that open the earlier runs and erases their attributes
+  // from the delta.
+  Doc doc(900, false);
+  for (const std::string_view update :
+       {"0103840700060104726f6f7405636f6c6f7205227265642285840700117b22696d616765223a22612e"
+        "706e67227d8684070105636f6c6f72046e756c6c00",
+        "01038407038684070204626f6c64047472756585840703117b22696d616765223a22612e706e67227d"
+        "8684070404626f6c64046e756c6c00",
+        "0103840706c6840702840703066974616c69630474727565c5840706840703117b22666f726d756c61"
+        "223a22785e32227dc6840707840703066974616c6963046e756c6c00",
+        "010184070984840705076e61c3af76652000", "00018407010b01"}) {
+    REQUIRE(doc.apply_update(unhex(update)).has_value());
+  }
+
+  CHECK_EQ(text_of(doc), "nave ");
+  CHECK_EQ(hex_of(doc.encode_state_as_update()),
+           "010c840700060104726f6f7405636f6c6f7205227265642285840700117b22696d616765223a22612e"
+           "706e67227d8684070105636f6c6f72046e756c6c8684070204626f6c64047472756585840703117b22"
+           "696d616765223a22612e706e67227d8684070404626f6c64046e756c6cc6840702840703066974616c"
+           "69630474727565c5840706840703117b22666f726d756c61223a22785e32227dc68407078407030669"
+           "74616c6963046e756c6c84840705026e618484070a02c3af8484070b03766520018407010b01");
+  const std::vector<Any> ops = doc.text("root").to_delta();
+  CHECK_EQ(to_json(Any{AnyArray{std::pmr::vector<Any>(ops.begin(), ops.end())}}),
+           "[{\"insert\":{\"image\":\"a.png\"},\"attributes\":{\"color\":\"red\"}},{\"insert\":"
+           "{\"formula\":\"x^2\"},\"attributes\":{\"italic\":true}},{\"insert\":{\"image\":\"a.png\"},"
+           "\"attributes\":{\"bold\":true}},{\"insert\":\"nave \"}]");
+}
+
 TEST_CASE("a replayed session is not converged until the peers exchange") {
   // Two peers, one insert each, no sync during the session: the smallest session whose replay
   // differs from the converged `finals` the fixture records.
@@ -89,12 +122,12 @@ TEST_CASE("formatting inside a surrogate pair does not converge, in yjs either")
   // doc 901 formats [1, 3) and then [2, 3) of "a😀b": the second range starts between the
   // two UTF-16 units of the emoji, a position neither implementation defines. Yjs leaves peer 900
   // with "a😀b" and peer 901 with "a\ufffd\ufffdb", and their states stay different after a
-  // full exchange - ycpp reproduces all four values byte for byte, so this edge cannot explain a
-  // ycpp-vs-yjs text difference either. Committed fixture sessions 17 and 19 land on this same
-  // undefined edge, in the other direction.
+  // full exchange - ycpp reproduces all four values byte for byte. Fixture sessions 17 and 19 land on
+  // this same undefined edge: a peer that splits an item there keeps lone surrogates in memory, which
+  // no replay can reach, so gen_text_sessions.mjs records what a replay of the update log produces.
   Doc writer(900, false);
   Doc editor(901, false);
-  writer.text("root").insert(0, "a😀b");
+  REQUIRE(writer.text("root").insert(0, "a😀b").has_value());
   REQUIRE_EQ(writer.text("root").length(), 4u);
   REQUIRE(editor.apply_update(writer.encode_state_as_update()).has_value());
 

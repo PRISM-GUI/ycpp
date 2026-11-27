@@ -80,7 +80,7 @@ bool DeleteSet::client_before(const DeleteClient& entry, std::uint64_t client) {
   return entry.client < client;
 }
 
-DeleteSet::DeleteSet(std::pmr::memory_resource* memory) : clients_(memory) {}
+DeleteSet::DeleteSet(std::pmr::memory_resource* memory) : clients_(memory), client_order_(memory) {}
 
 void DeleteSet::add(std::uint64_t client, std::uint32_t clock, std::uint32_t len) {
   if (len == 0) {
@@ -118,6 +118,11 @@ void DeleteSet::merge(const DeleteSet& other) {
         std::pmr::vector<DeleteRange>(entry.ranges.begin(), entry.ranges.end(),
                                       clients_.get_allocator().resource())});
   }
+  for (const std::uint64_t client : other.client_order_) {
+    if (std::find(client_order_.begin(), client_order_.end(), client) == client_order_.end()) {
+      client_order_.push_back(client);
+    }
+  }
   canonicalize();
 }
 
@@ -152,7 +157,10 @@ std::size_t DeleteSet::range_count() const {
   return total;
 }
 
-void DeleteSet::clear() { clients_.clear(); }
+void DeleteSet::clear() {
+  clients_.clear();
+  client_order_.clear();
+}
 
 std::span<const DeleteRange> DeleteSet::ranges(std::uint64_t client) const {
   const auto position = std::lower_bound(clients_.begin(), clients_.end(), client, client_before);
@@ -170,12 +178,14 @@ std::pmr::vector<DeleteRange>& DeleteSet::ranges_for(std::uint64_t client) {
   const auto inserted = clients_.insert(
       position,
       DeleteClient{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
+  client_order_.push_back(client);
   return inserted->ranges;
 }
 
 std::pmr::vector<DeleteRange>& DeleteSet::append_client(std::uint64_t client) {
   clients_.push_back(
       DeleteClient{client, std::pmr::vector<DeleteRange>(clients_.get_allocator().resource())});
+  client_order_.push_back(client);
   return clients_.back().ranges;
 }
 

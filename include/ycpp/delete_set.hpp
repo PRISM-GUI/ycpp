@@ -43,6 +43,9 @@ public:
   std::size_t range_count() const;
   std::span<const DeleteClient> clients() const { return clients_; }
   std::span<const DeleteRange> ranges(std::uint64_t client) const;
+  // The clients in the order they were first added. Yjs keeps its delete set in a Map and walks it in
+  // that order, which the rich-text cleanup is sensitive to; `clients()` is sorted instead.
+  std::span<const std::uint64_t> client_order() const { return client_order_; }
 
   void encode(Encoder& encoder) const;
   static std::expected<DeleteSet, Error> decode(Decoder& decoder);
@@ -54,6 +57,7 @@ private:
   void canonicalize();
 
   std::pmr::vector<DeleteClient> clients_;
+  std::pmr::vector<std::uint64_t> client_order_;
 };
 
 }

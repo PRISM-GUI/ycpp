@@ -49,6 +49,31 @@ const attributes = [
 ]
 const embeds = [{ image: 'a.png' }, { video: 'b.mp4', width: 320 }, { formula: 'x^2' }]
 
+// The peers a replay of the recorded updates ends up with. Yjs keeps state that never travels in an
+// update (an item split inside a surrogate pair, for one), so a session's own peers can hold text a
+// replay cannot reach; `finals` therefore records this, and not the session's docs.
+const replay = (updates, gc, peers) => {
+  const docs = []
+  for (let index = 0; index < peers; index += 1) {
+    const doc = new Y.Doc()
+    doc.clientID = 900 + index
+    doc.gc = gc
+    // A peer that receives updates already has the text type; without this call the root stays a
+    // plain AbstractType and yjs never runs the formatting cleanup, which no client would miss.
+    doc.getText('root')
+    docs.push(doc)
+  }
+  for (const [index, update] of updates) {
+    Y.applyUpdate(docs[index], Buffer.from(update, 'hex'))
+  }
+  for (const doc of docs) {
+    for (const peer of docs) {
+      Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(peer)))
+    }
+  }
+  return docs
+}
+
 const runSession = (seed, peers, ops) => {
   const random = mulberry32(seed)
   const pick = values => values[Math.floor(random() * values.length)]
@@ -94,26 +119,30 @@ const runSession = (seed, peers, ops) => {
     }
   }
   recording = false
-  for (const doc of docs) {
-    for (const peer of docs) {
-      Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(peer)))
-    }
-  }
-  const text = docs[0].getText('root')
-  // Converged peers encode the same state, so it is recorded once; what differs is each peer's view
-  // while it replays, which is why every peer still gets its text and delta checked.
-  const finals = docs.map(doc => ({
+  const replayed = replay(updates, docs[0].gc, peers)
+  const text = replayed[0].getText('root')
+  // Everything below describes what a replay of the update log holds, not what the session's own peers
+  // hold: yjs keeps per-peer state that the log never carries (an item split inside a surrogate pair,
+  // for one), which no replay in any implementation can reach.
+  const finals = replayed.map(doc => ({
     text: hex(Buffer.from(doc.getText('root').toString(), 'utf8')),
     delta: jsonHex(doc.getText('root').toDelta())
   }))
+  // Item boundaries are local, so converged peers do not always encode the same bytes: a peer whose
+  // own edits split an item differently keeps that split in its encoding. The exceptions are recorded.
+  const states = replayed.map(doc => hex(Y.encodeStateAsUpdate(doc)))
+  const peer_states = Object.fromEntries(
+    states.map((value, index) => [index, value]).filter(([, value]) => value !== states[0])
+  )
   return {
     seed,
     gc: docs[0].gc,
     ops,
     updates,
     finals,
-    state: hex(Y.encodeStateAsUpdate(docs[0])),
-    state_vector: hex(Y.encodeStateVector(docs[0])),
+    peer_states,
+    state: states[0],
+    state_vector: hex(Y.encodeStateVector(replayed[0])),
     kind: 'text',
     text: hex(Buffer.from(text.toString(), 'utf8')),
     delta: jsonHex(text.toDelta())

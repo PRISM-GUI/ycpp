@@ -283,20 +283,22 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
     return std::unexpected(deletes.error());
   }
   bool changed = streamed.changed;
-  for (const DeleteClient& entry : deletes->clients()) {
-    const std::uint32_t state = store_.state_of(entry.client);
-    for (const DeleteRange& range : entry.ranges) {
+  // Yjs walks its delete set in the order the clients were added, and the rich-text cleanup depends
+  // on that order, so the wire order is replayed rather than the sorted one.
+  for (const std::uint64_t client : deletes->client_order()) {
+    const std::uint32_t state = store_.state_of(client);
+    for (const DeleteRange& range : deletes->ranges(client)) {
       const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       if (range.clock >= state) {
-        pending_deletes_.push_back(PendingDelete{entry.client, range.clock, range.len});
+        pending_deletes_.push_back(PendingDelete{client, range.clock, range.len});
         continue;
       }
       const auto known_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(end, state));
-      if (delete_range(ID{entry.client, range.clock}, known_end - range.clock)) {
+      if (delete_range(ID{client, range.clock}, known_end - range.clock)) {
         changed = true;
       }
       if (end > state) {
-        pending_deletes_.push_back(PendingDelete{entry.client, known_end,
+        pending_deletes_.push_back(PendingDelete{client, known_end,
                                                  static_cast<std::uint32_t>(end - known_end)});
       }
     }
@@ -530,6 +532,7 @@ Doc::StatePointer Doc::take_state() {
   state->changed_keys.clear();
   state->changed_texts.clear();
   state->deletes.clear();
+  state->deleted.clear();
   state->touched.clear();
   state->local = true;
   state->need_formatting_cleanup = false;
@@ -542,6 +545,7 @@ void Doc::recycle(StatePointer state) {
   state->changed_keys.clear();
   state->changed_texts.clear();
   state->deletes.clear();
+  state->deleted.clear();
   state->touched.clear();
   state_pool_.push_back(std::move(state));
 }

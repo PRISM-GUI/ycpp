@@ -590,6 +590,7 @@ bool Doc::delete_span(ID id, std::uint32_t len,                      std::pmr::v
     item->deleted = true;
     changed = true;
     current_deletes().add(id.client, item->id.clock, content_length(item->content));
+    current_state().deleted.push_back(item->id);
     if (content_countable(item->content)) {
       adjust_length(*item, -static_cast<std::int64_t>(content_length(item->content)));
     }

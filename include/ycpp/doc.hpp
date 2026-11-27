@@ -242,12 +242,15 @@ private:
   struct TransactionState {
     explicit TransactionState(std::pmr::memory_resource* memory, bool local = true)
         : before(memory), changed_keys(memory), changed_texts(memory), deletes(memory),
-          origin{}, local(local), touched(memory) {}
+          deleted(memory), origin{}, local(local), touched(memory) {}
 
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
     std::pmr::vector<TextChange> changed_texts;
     DeleteSet deletes;
+    // The structs `deletes` covers, in the order they were deleted. Yjs iterates its delete set in
+    // that order and the formatting cleanup is order sensitive, while DeleteSet sorts by client.
+    std::pmr::vector<ID> deleted;
     // Whatever the caller of transact() passed, handed back to observers through Doc::origin().
     Any origin;
     // A local transaction is one this document started; a remote one came from an update, and a

@@ -260,6 +260,8 @@ struct TextSession {
   // (peer that produced it, bytes) in the order Yjs produced them.
   std::vector<std::pair<std::size_t, std::vector<byte>>> updates;
   std::vector<byte> state;
+  // Peers whose converged encoding is not `state` because their own edits split an item differently.
+  std::vector<std::pair<std::size_t, std::vector<byte>>> peer_states;
   std::vector<byte> state_vector;
   struct View {
     std::string text;
@@ -268,9 +270,10 @@ struct TextSession {
   std::vector<View> finals;
 };
 
-std::vector<TextSession> load_text_sessions(std::size_t expected = 50) {
+std::vector<TextSession> load_text_sessions(std::string_view fixture = "text_sessions.json",
+                                            std::size_t expected = 50) {
   const std::string text =
-      read_text_file(std::string(TEST_FIXTURE_DIR) + "/text_sessions.json");
+      read_text_file(std::string(TEST_FIXTURE_DIR) + "/" + std::string(fixture));
   const auto parsed = parse_json(text);
   REQUIRE(parsed.has_value());
 
@@ -286,6 +289,11 @@ std::vector<TextSession> load_text_sessions(std::size_t expected = 50) {
                                    decode_hex(pair[1].as_string()));
     }
     session.state = decode_hex(field(entry, "state").as_string());
+    const auto states = field(entry, "peer_states").as_map();
+    for (const auto& peer_state : states.entries) {
+      session.peer_states.emplace_back(std::stoul(peer_state.first.c_str()),
+                                       decode_hex(peer_state.second.as_string()));
+    }
     session.state_vector = decode_hex(field(entry, "state_vector").as_string());
     for (const Any& view : field(entry, "finals").as_array().items) {
       session.finals.push_back(TextSession::View{text_of(field(view, "text").as_string()),
@@ -309,9 +317,18 @@ bool delta_matches(Doc& doc, const TextSession& session, std::size_t peer) {
   return delta_of(doc) == session.finals[peer].delta;
 }
 
-// The generator records `finals` after its final convergence exchange, so the replay must run the
-// same exchange before comparing; replaying only the in-session updates would compare two different
-// sync points (see tests/test_text_remote.cpp for the two-update proof).
+const std::vector<byte>& expected_state(const TextSession& session, std::size_t peer) {
+  for (const auto& peer_state : session.peer_states) {
+    if (peer_state.first == peer) {
+      return peer_state.second;
+    }
+  }
+  return session.state;
+}
+
+// `finals` and `state` are what yjs holds after a replay of the recorded updates plus the generator's
+// final exchange, so the replay must run the same exchange before comparing (see
+// tests/test_text_remote.cpp for the two-update proof).
 void converge(std::vector<Doc>& docs) {
   for (Doc& document : docs) {
     for (Doc& peer : docs) {
@@ -320,15 +337,24 @@ void converge(std::vector<Doc>& docs) {
   }
 }
 
+struct ReplayMatches {
+  std::size_t texts = 0;
+  std::size_t deltas = 0;
+  std::size_t states = 0;
+};
+
+std::size_t peer_count(const std::vector<TextSession>& sessions) {
+  std::size_t peers = 0;
+  for (const TextSession& session : sessions) {
+    peers += session.finals.size();
+  }
+  return peers;
+}
+
 // Replays every update in the order Yjs emitted it, then runs the generator's final exchange, so the
-// comparison happens at the same sync point as `finals`. Text and deltas must match; the encoded
-// states are reported by MESSAGE because they differ only by formatting-cleanup structs.
-TEST_CASE("text sessions replay in the recorded order") {
-  const std::vector<TextSession> sessions = load_text_sessions();
-  std::size_t text_matches = 0;
-  std::size_t skipped_peers = 0;
-  std::size_t delta_matches_count = 0;
-  std::size_t exact = 0;
+// comparison happens at the same sync point as `finals`. Texts, deltas and encoded states must match.
+ReplayMatches replay_in_recorded_order(const std::vector<TextSession>& sessions) {
+  ReplayMatches matches;
   for (const TextSession& session : sessions) {
     CAPTURE(session.seed);
     CAPTURE(session.gc);
@@ -341,39 +367,42 @@ TEST_CASE("text sessions replay in the recorded order") {
       REQUIRE(docs[update.first].apply_update(update.second).has_value());
     }
     converge(docs);
-    // Seeds 17 and 19 format a range that starts inside a UTF-16 surrogate pair; neither yjs nor
-    // ycpp defines that position, and the peer that keeps the emoji differs run to run
-    // (tests/test_text_remote.cpp pins the four-call case).
-    const bool surrogate_edge = session.seed == 17 || session.seed == 19;
-    if (surrogate_edge) {
-      MESSAGE("seed " << session.seed
-                      << " text not compared: a format range splits a surrogate pair");
-    }
     for (std::size_t peer = 0; peer < peers; ++peer) {
       const std::vector<byte> state = docs[peer].encode_state_as_update();
-      if (state == session.state) {
-        ++exact;
+      if (state == expected_state(session, peer)) {
+        ++matches.states;
       }
       if (delta_matches(docs[peer], session, peer)) {
-        ++delta_matches_count;
-      }
-      if (surrogate_edge) {
-        ++skipped_peers;
-        continue;
+        ++matches.deltas;
       }
       CHECK_EQ(docs[peer].text("root").to_string(), session.finals[peer].text);
-      ++text_matches;
+      ++matches.texts;
     }
   }
-  const std::size_t total = sessions.size() * sessions.front().finals.size();
-  MESSAGE(text_matches << " of " << total - skipped_peers << " peer texts match yjs at the same sync point");
-  MESSAGE(delta_matches_count << " of " << total << " peer deltas match yjs chunk for chunk");
-  MESSAGE(exact << " of " << total
-                << " peer states reproduce yjs byte for byte (the rest differ only in the "
-                   "formatting structs left by the post-transaction cleanup)");
-  CHECK_EQ(text_matches, total - skipped_peers);
-  // The encoded states are reported, not asserted: every peer state differs from yjs only in the
-  // number of formatting structs left by the post-transaction cleanup (see python/NEEDS.md).
+  return matches;
+}
+
+void check_replay_matches(const std::vector<TextSession>& sessions) {
+  const ReplayMatches matches = replay_in_recorded_order(sessions);
+  const std::size_t total = peer_count(sessions);
+  MESSAGE(matches.texts << " of " << total << " peer texts match yjs at the same sync point");
+  MESSAGE(matches.deltas << " of " << total << " peer deltas match yjs chunk for chunk");
+  MESSAGE(matches.states << " of " << total << " peer states reproduce yjs byte for byte");
+  CHECK_EQ(matches.texts, total);
+  CHECK_EQ(matches.deltas, total);
+  CHECK_EQ(matches.states, total);
+}
+
+TEST_CASE("text sessions replay in the recorded order") {
+  check_replay_matches(load_text_sessions());
+}
+
+// Three peers and 150 operations, plus a five-peer set where a merge has more room to land elsewhere.
+// Regenerate the five-peer file with:
+//   node tests/differential/gen_text_sessions.mjs --peers 5 --ops 150 --seeds 12 --seed-from 100
+//     --out tests/fixtures/text_sessions_5peer.json
+TEST_CASE("five-peer text sessions replay in the recorded order") {
+  check_replay_matches(load_text_sessions("text_sessions_5peer.json", 12));
 }
 
 // Same known gaps as the recorded-order replay: the encoded states differ by formatting-cleanup

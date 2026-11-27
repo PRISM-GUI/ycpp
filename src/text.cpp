@@ -788,7 +788,11 @@ std::size_t TextRef::contextless_pass(std::optional<ID> item) {
     if (node == nullptr) {
       break;
     }
-    if (!node->deleted && !content_countable(node->content)) {
+    // Yjs stops at the first visible content item: the gap it started from is all it looks at.
+    if (!node->deleted && content_countable(node->content)) {
+      break;
+    }
+    if (!node->deleted) {
       const ContentFormat* format = as_format(node->content);
       if (format != nullptr) {
         bool known = false;
@@ -1081,23 +1085,25 @@ bool TextRef::same_as(const TextRef& other) const {
 // own update; that is why this opens one instead of folding the work into the caller's transaction.
 void Doc::cleanup_text_after_transaction(const TransactionState& state) {
   std::pmr::vector<Container*> full_cleanup(memory_);
-  const auto remember = [&](Container* box) {
-    for (const Container* seen : full_cleanup) {
-      if (seen == box) {
-        return;
-      }
-    }
-    full_cleanup.push_back(box);
+  const auto remembered = [&](const Container* box) {
+    return std::find(full_cleanup.begin(), full_cleanup.end(), box) != full_cleanup.end();
   };
-  const auto container_of = [&](const Item& item) {
+  const auto remember = [&](Container* box) {
+    if (!remembered(box)) {
+      full_cleanup.push_back(box);
+    }
+  };
+  const auto container_of = [this](const Item& item) {
     return find_container(item_parent_id(item), item_root_key(item));
   };
-  const auto touched = [&](Container* box) {
+  const auto touched = [](Container* box) {
     return box != nullptr && box->has_formatting;
   };
 
   // A format item this transaction added means the attributes around it changed, and only a full pass
   // can tell which of them are now redundant.
+  // simplify: walks the store by client, where Yjs walks the containers it touched in insertion order,
+  // so a transaction that formats two texts may run the two full passes in the other order.
   for (const StructStore::ClientStructs& block : store_.clients) {
     const std::uint32_t from = state.before.get(block.client);
     const std::uint32_t after = store_.state_of(block.client);
@@ -1123,42 +1129,28 @@ void Doc::cleanup_text_after_transaction(const TransactionState& state) {
     (void)inner->before.set(block.client, store_.state_of(block.client));
   }
   transactions_.push_back(std::move(inner));
-  for (const DeleteClient& client : state.deletes.clients()) {
-    for (const DeleteRange& range : client.ranges) {
-      const std::uint64_t end = std::uint64_t{range.clock} + range.len;
-      std::uint64_t position = range.clock;
-      while (position < end) {
-        const std::optional<ItemRef> ref = store_.locate(ID{client.client, static_cast<std::uint32_t>(position)});
-        if (!ref.has_value()) {
-          break;
-        }
-        const Struct& value = store_.at(*ref);
-        const Item* item = std::get_if<Item>(&value);
-        const std::uint32_t clock = struct_clock(value);
-        const std::uint32_t length = struct_length(value);
-        if (item != nullptr) {
-          Container* box = container_of(*item);
-          if (touched(box) && !std::holds_alternative<Gc>(value)) {
-            bool done = false;
-            for (const Container* seen : full_cleanup) {
-              if (seen == box) {
-                done = true;
-                break;
-              }
-            }
-            if (!done) {
-              const ContentFormat* format = as_format(item->content);
-              if (format != nullptr) {
-                remember(box);
-              } else {
-                TextRef ref_text{this, box->parent, box->name};
-                ref_text.contextless_pass(item->id);
-              }
-            }
-          }
-        }
-        position = std::uint64_t{clock} + length;
-      }
+  for (const ID& deleted : state.deleted) {
+    const std::optional<ItemRef> ref = store_.locate(deleted);
+    if (!ref.has_value()) {
+      continue;
+    }
+    const Struct& value = store_.at(*ref);
+    const Item* item = std::get_if<Item>(&value);
+    if (item == nullptr) {
+      continue;
+    }
+    Container* box = container_of(*item);
+    if (!touched(box)) {
+      continue;
+    }
+    if (remembered(box)) {
+      continue;
+    }
+    if (content_kind(item->content) == ContentKind::format) {
+      remember(box);
+    } else {
+      TextRef ref_text{this, box->parent, box->name};
+      ref_text.contextless_pass(item->id);
     }
   }
   for (Container* box : full_cleanup) {
