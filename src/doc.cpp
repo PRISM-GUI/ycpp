@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,12 +46,18 @@ DeleteSet delete_set_from_store(const StructStore& store, std::pmr::memory_resou
   DeleteSet set(memory);
   for (const StructStore::ClientStructs& block : store.clients) {
     std::optional<DeleteRange> run;
+    // Appending each run and canonicalizing once is what decoding does; `add` would re-sort the
+    // client list for every run, and a store can hold a run per cluster of deleted items.
+    const auto flush = [&set, &run](std::uint64_t client) {
+      if (!run) {
+        return;
+      }
+      set.append_client(client).push_back(*run);
+      run.reset();
+    };
     for (const Struct& value : block.structs) {
       if (!is_deleted_struct(value)) {
-        if (run) {
-          set.add(block.client, run->clock, run->len);
-          run.reset();
-        }
+        flush(block.client);
         continue;
       }
       const ID id = struct_id(value);
@@ -58,16 +65,13 @@ DeleteSet delete_set_from_store(const StructStore& store, std::pmr::memory_resou
       if (run && std::uint64_t{run->clock} + run->len == id.clock) {
         run->len += len;
       } else {
-        if (run) {
-          set.add(block.client, run->clock, run->len);
-        }
+        flush(block.client);
         run = DeleteRange{id.clock, len};
       }
     }
-    if (run) {
-      set.add(block.client, run->clock, run->len);
-    }
+    flush(block.client);
   }
+  set.canonicalize();
   return set;
 }
 
@@ -94,8 +98,7 @@ Doc::Doc(Doc&& other) noexcept
       keys_(std::move(other.keys_)),
       container_table_(std::move(other.container_table_)),
       pending_structs_(std::move(other.pending_structs_)),
-      pending_checked_(other.pending_checked_),
-      integrated_(other.integrated_),
+      pending_missing_(std::move(other.pending_missing_)),
       deletes_cache_(std::move(other.deletes_cache_)),
       deletes_valid_(other.deletes_valid_),
       pending_deletes_(std::move(other.pending_deletes_)),
@@ -118,31 +121,10 @@ Doc::Doc(Doc&& other) noexcept
 
 Doc& Doc::operator=(Doc&& other) noexcept {
   if (this != &other) {
-    lifetime_->doc = nullptr;
-    lifetime_ = std::move(other.lifetime_);
-    client_id_ = other.client_id_;
-    gc_ = other.gc_;
-    memory_ = other.memory_;
-    store_ = std::move(other.store_);
-    containers_ = std::move(other.containers_);
-    keys_ = std::move(other.keys_);
-    container_table_ = std::move(other.container_table_);
-    pending_structs_ = std::move(other.pending_structs_);
-    pending_checked_ = other.pending_checked_;
-    integrated_ = other.integrated_;
-    deletes_cache_ = std::move(other.deletes_cache_);
-    deletes_valid_ = other.deletes_valid_;
-    pending_deletes_ = std::move(other.pending_deletes_);
-    transactions_ = std::move(other.transactions_);
-    state_pool_ = std::move(other.state_pool_);
-    dispatching_ = other.dispatching_;
-    map_observers_ = std::move(other.map_observers_);
-    text_observers_ = std::move(other.text_observers_);
-    observers_ = std::move(other.observers_);
-    last_observer_ = other.last_observer_;
-    marker_clock_ = other.marker_clock_;
-    lifetime_->doc = this;
-    other.lifetime_ = std::make_shared<DocLifetime>(DocLifetime{nullptr});
+    // Reusing the move constructor keeps one instantiation of every member move assignment out of
+    // the image instead of a second hand-written copy of the same list.
+    this->~Doc();
+    ::new (static_cast<void*>(this)) Doc(std::move(other));
   }
   return *this;
 }
@@ -176,8 +158,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       keys_(memory),
       container_table_(memory),
       pending_structs_(memory),
-      pending_checked_(0),
-      integrated_(0),
+      pending_missing_(memory),
       deletes_cache_(memory),
       pending_deletes_(memory),
       transactions_(memory),
@@ -253,6 +234,7 @@ namespace {
 struct StreamedApply {
   Doc* doc;
   std::pmr::vector<Struct> incoming;
+  std::pmr::vector<ID> waits;
   bool changed = false;
 };
 
@@ -268,16 +250,19 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   // inside a user transaction (which would otherwise make the whole transaction look local).
   const bool was_applying = applying_remote_;
   applying_remote_ = true;
-  StreamedApply streamed{this, std::pmr::vector<Struct>(memory_), false};
+  StreamedApply streamed{this, std::pmr::vector<Struct>(memory_), std::pmr::vector<ID>(memory_),
+                        false};
   auto deletes = stream_update(
       update, memory_,
       // The structs are integrated as they are read: a full state never sits in a second store.
       +[](void* raw, Struct& value, bool) {
         auto* state = static_cast<StreamedApply*>(raw);
+        // Taken before the struct is classified: a need this same update satisfies is already gone
+        // by the time the stream ends, and the gate would never open for it.
+        const ID wait = state->doc->waiting_id(value);
         switch (state->doc->take_struct(value)) {
           case Take::integrated:
             state->changed = true;
-            ++state->doc->integrated_;
             break;
           case Take::known:
             break;
@@ -285,6 +270,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
             // The struct still points into the update's key pool, which dies with it.
             state->doc->adopt_keys(value);
             state->incoming.push_back(std::move(value));
+            state->waits.push_back(wait);
             break;
         }
       },
@@ -298,12 +284,13 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   bool changed = streamed.changed;
   // Yjs walks its delete set in the order the clients were added, and the rich-text cleanup depends
   // on that order, so the wire order is replayed rather than the sorted one.
+  std::pmr::vector<std::pair<std::uint64_t, DeleteRange>> waiting(memory_);
   for (const std::uint64_t client : deletes->client_order()) {
     const std::uint32_t state = store_.state_of(client);
     for (const DeleteRange& range : deletes->ranges(client)) {
       const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       if (range.clock >= state) {
-        pending_deletes_.add(client, range.clock, range.len);
+        waiting.emplace_back(client, range);
         continue;
       }
       const auto known_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(end, state));
@@ -311,9 +298,15 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
         changed = true;
       }
       if (end > state) {
-        pending_deletes_.add(client, known_end, static_cast<std::uint32_t>(end - known_end));
+        waiting.emplace_back(client, DeleteRange{known_end, static_cast<std::uint32_t>(end - known_end)});
       }
     }
+  }
+  for (const auto& [client, range] : waiting) {
+    pending_deletes_.append_client(client).push_back(range);
+  }
+  if (!waiting.empty()) {
+    pending_deletes_.canonicalize();
   }
   if (!streamed.incoming.empty()) {
     // Yjs merges the leftovers of an update into its pending update and re-applies that merged
@@ -321,6 +314,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
     // is integrated; integrating every copy would split items at origins only the duplicates
     // mention. The merged form also decides which boundaries a re-sent state keeps. An update that
     // arrives with nothing new to wait for leaves the pending list, and its order, alone.
+    note_missing(streamed.waits);
     pending_structs_ =
         merge_pending_runs(std::move(pending_structs_), std::move(streamed.incoming), memory_);
   }
@@ -406,12 +400,65 @@ bool Doc::apply_pending() {
   // Yjs retries its pending update only once a clock it waits for has arrived. Retrying an update
   // that still cannot land walks the whole pending list for nothing, and a chain of cross-client
   // structs turns that into a quadratic number of steps for one apply.
-  const bool arrived = pending_checked_ != integrated_;
-  const bool resolved = arrived && resolve_pending_structs();
+  const bool resolved = pending_ready() && resolve_pending_structs();
   return apply_pending_deletes() || resolved;
 }
 
-void Doc::refresh_missing() { pending_checked_ = integrated_; }
+bool Doc::pending_ready() const {
+  // Yjs keeps, per pending run, the clock it waits for and retries once one of those clocks has
+  // arrived. Comparing against those ids rather than "anything integrated" is what keeps a stream of
+  // unrelated updates from rescanning the pending set.
+  for (const ID& wait : pending_missing_) {
+    if (std::uint64_t{store_.state_of(wait.client)} > wait.clock) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void Doc::refresh_missing() {
+  pending_missing_.clear();
+  pending_missing_.reserve(pending_structs_.size());
+  for (const Struct& value : pending_structs_) {
+    pending_missing_.push_back(waiting_id(value));
+  }
+  prune_missing();
+}
+
+void Doc::note_missing(std::span<const ID> waits) {
+  pending_missing_.insert(pending_missing_.end(), waits.begin(), waits.end());
+  prune_missing();
+}
+
+void Doc::prune_missing() {
+  std::sort(pending_missing_.begin(), pending_missing_.end(), [](const ID& lhs, const ID& rhs) {
+    return lhs.client != rhs.client ? lhs.client < rhs.client : lhs.clock < rhs.clock;
+  });
+  // The first entry of a client carries the lowest clock: the gate opens as soon as any of its
+  // waiting structs could land.
+  std::size_t kept = 0;
+  for (std::size_t read = 0; read < pending_missing_.size(); ++read) {
+    if (kept != 0 && pending_missing_[kept - 1].client == pending_missing_[read].client) {
+      continue;
+    }
+    if (kept != read) {
+      pending_missing_[kept] = pending_missing_[read];
+    }
+    ++kept;
+  }
+  pending_missing_.resize(kept);
+}
+
+ID Doc::waiting_id(const Struct& value) const {
+  if (const auto* item = std::get_if<Item>(&value); item != nullptr) {
+    if (const std::optional<ID> missing = missing_id(*item); missing.has_value()) {
+      return *missing;
+    }
+  }
+  // The struct waits for an earlier clock of its own client, not for an origin.
+  const std::uint64_t client = struct_client(value);
+  return ID{client, store_.state_of(client)};
+}
 
 std::optional<std::size_t> Doc::blocking_struct(ID missing) const {
   // The pending structs are sorted by client and clock and never overlap, so the struct holding a
@@ -453,7 +500,6 @@ bool Doc::resolve_pending_structs() {
       const Take take = take_struct(pending_structs_[index]);
       if (take != Take::pending) {
         if (take == Take::integrated) {
-          ++integrated_;
           integrated = true;
         }
         marks[index] = Mark::done;
@@ -503,23 +549,25 @@ bool Doc::apply_pending_deletes() {
   }
   bool progress = false;
   DeleteSet remaining(memory_);
-  for (const std::uint64_t client : pending_deletes_.client_order()) {
-    const std::uint32_t state = store_.state_of(client);
-    for (const DeleteRange& range : pending_deletes_.ranges(client)) {
+  for (const DeleteClient& entry : pending_deletes_.clients()) {
+    const std::uint32_t state = store_.state_of(entry.client);
+    for (const DeleteRange& range : entry.ranges) {
       const std::uint64_t end = std::uint64_t{range.clock} + range.len;
       if (range.clock >= state) {
-        remaining.add(client, range.clock, range.len);
+        remaining.append_client(entry.client).push_back(range);
         continue;
       }
       const auto known_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(end, state));
-      if (delete_range(ID{client, range.clock}, known_end - range.clock)) {
+      if (delete_range(ID{entry.client, range.clock}, known_end - range.clock)) {
         progress = true;
       }
       if (end > state) {
-        remaining.add(client, known_end, static_cast<std::uint32_t>(end - known_end));
+        remaining.append_client(entry.client).push_back(
+            DeleteRange{known_end, static_cast<std::uint32_t>(end - known_end)});
       }
     }
   }
+  remaining.canonicalize();
   pending_deletes_ = std::move(remaining);
   return progress;
 }
@@ -622,20 +670,29 @@ std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
     return std::uint64_t{struct_clock(value)} + struct_length(value);
   };
   // The index tie-break keeps the two lists in the order they arrived, which is what the stable
-  // sorts above bought; sorting indices keeps the comparison out of the struct variant.
+  // sorts above bought; sorting indices keeps the comparison out of the struct variant. The client
+  // is compared whole: Yjs allows client ids up to 2^53, and folding one into a packed key would
+  // sort two different clients as the same run.
   const auto by_clock = [memory](std::pmr::vector<Struct> values) {
-    std::pmr::vector<std::pair<std::uint64_t, std::size_t>> order(memory);
+    std::pmr::vector<std::size_t> order(memory);
     order.reserve(values.size());
     for (std::size_t index = 0; index < values.size(); ++index) {
-      const std::uint64_t key = std::uint64_t{struct_client(values[index])} << 32 |
-                                struct_clock(values[index]);
-      order.emplace_back(key, index);
+      order.push_back(index);
     }
-    std::sort(order.begin(), order.end());
+    std::sort(order.begin(), order.end(), [&values](std::size_t left, std::size_t right) {
+      const std::uint64_t left_client = struct_client(values[left]);
+      const std::uint64_t right_client = struct_client(values[right]);
+      if (left_client != right_client) {
+        return left_client < right_client;
+      }
+      const std::uint32_t left_clock = struct_clock(values[left]);
+      const std::uint32_t right_clock = struct_clock(values[right]);
+      return left_clock != right_clock ? left_clock < right_clock : left < right;
+    });
     std::pmr::vector<Struct> sorted(memory);
     sorted.reserve(order.size());
-    for (const auto& entry : order) {
-      sorted.push_back(std::move(values[entry.second]));
+    for (const std::size_t index : order) {
+      sorted.push_back(std::move(values[index]));
     }
     return sorted;
   };

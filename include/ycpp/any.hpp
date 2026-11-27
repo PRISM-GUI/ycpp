@@ -53,6 +53,12 @@ enum class AnyKind {
 class Any {
 public:
   Any() = default;
+  Any(const Any&) = default;
+  Any(Any&&) = default;
+  // Assigning by destroy-and-move-construct reuses the constructors the image already needs instead
+  // of instantiating std::variant's copy and move assignment visitors.
+  Any& operator=(const Any& other);
+  Any& operator=(Any&& other) noexcept;
   Any(std::nullptr_t);
   Any(bool value);
   Any(std::int64_t value);

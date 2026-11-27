@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <new>
 #include <string>
 
 #include "dragonbox/dragonbox_to_chars.h"
@@ -150,6 +151,37 @@ void append_hex(std::string& out, std::uint32_t value, std::size_t digits) {
   }
 }
 
+// std::to_string would pull newlib's stdio machinery into the image for a handful of digits.
+void append_unsigned(std::string& out, std::uint64_t value) {
+  std::array<char, 20> digits{};
+  std::size_t count = 0;
+  do {
+    digits[count++] = static_cast<char>('0' + value % 10);
+    value /= 10;
+  } while (value != 0);
+  while (count > 0) {
+    --count;
+    out += digits[count];
+  }
+}
+
+void append_integer(std::string& out, std::int64_t value) {
+  const bool negative = value < 0;
+  if (negative) {
+    out += '-';
+  }
+  // Negating in unsigned arithmetic keeps INT64_MIN representable.
+  const std::uint64_t magnitude =
+      negative ? 0 - static_cast<std::uint64_t>(value) : static_cast<std::uint64_t>(value);
+  append_unsigned(out, magnitude);
+}
+
+std::string integer_text(std::int64_t value) {
+  std::string result;
+  append_integer(result, value);
+  return result;
+}
+
 std::string quoted(std::string_view text) {
   std::string result = "\"";
   std::size_t index = 0;
@@ -248,7 +280,8 @@ std::string ecmascript_number(std::string_view scientific) {
     result += 'e';
     const int written_exponent = n - 1;
     result += written_exponent >= 0 ? '+' : '-';
-    result += std::to_string(written_exponent >= 0 ? written_exponent : -written_exponent);
+    append_unsigned(result, static_cast<std::uint64_t>(written_exponent >= 0 ? written_exponent
+                                                                            : -written_exponent));
   }
   return result;
 }
@@ -284,9 +317,9 @@ std::string binary_to_json(std::span<const byte> bytes) {
     }
     first = false;
     result += '"';
-    result += std::to_string(index);
+    append_unsigned(result, index);
     result += "\":";
-    result += std::to_string(bytes[index]);
+    append_unsigned(result, bytes[index]);
   }
   result += '}';
   return result;
@@ -352,6 +385,22 @@ Any::Any(Binary value) : value_(std::move(value)) {}
 Any::Any(AnyArray value) : value_(std::move(value)) {}
 
 Any::Any(AnyMap value) : value_(std::move(value)) {}
+
+Any& Any::operator=(const Any& other) {
+  if (this != &other) {
+    this->~Any();
+    ::new (static_cast<void*>(this)) Any(other);
+  }
+  return *this;
+}
+
+Any& Any::operator=(Any&& other) noexcept {
+  if (this != &other) {
+    this->~Any();
+    ::new (static_cast<void*>(this)) Any(std::move(other));
+  }
+  return *this;
+}
 
 AnyKind Any::kind() const {
   static constexpr AnyKind kinds[] = {
@@ -456,11 +505,11 @@ std::string to_json(const Any& value) {
     case AnyKind::boolean:
       return value.as_bool() ? "true" : "false";
     case AnyKind::integer:
-      return std::to_string(value.as_integer());
+      return integer_text(value.as_integer());
     case AnyKind::real:
       return number_to_json(value.as_real());
     case AnyKind::big_int:
-      return std::to_string(value.as_big_int());
+      return integer_text(value.as_big_int());
     case AnyKind::string:
       return quoted(value.as_string());
     case AnyKind::binary:

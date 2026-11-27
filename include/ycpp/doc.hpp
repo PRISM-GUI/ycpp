@@ -330,10 +330,19 @@ private:
   bool resolve_pending_structs();
   // The pending struct whose clocks cover `missing`, or nullopt when it is not in the pending list.
   std::optional<std::size_t> blocking_struct(ID missing) const;
-  // The clocks the pending structs still wait for, one per client: the clock before the first struct
-  // that cannot land. Yjs only retries its pending update once one of them is below the client's
-  // state, and a retry that cannot land must not walk the list again.
+  // The ids the pending structs wait on, as Yjs keeps them in pendingStructs.missing: ycpp retries
+  // its pending list only once one of those clocks has arrived, because a retry that cannot land
+  // must not walk the list again.
   void refresh_missing();
+  // The waits a struct that could not land had when it arrived, taken before this apply moved any
+  // state, so a need the same update satisfied is retried right away.
+  void note_missing(std::span<const ID> waits);
+  // Sorted by client, keeping the lowest recorded clock per client.
+  void prune_missing();
+  bool pending_ready() const;
+  // The id a struct cannot land without: a missing origin or parent's id, or the clock of its own
+  // client when it landed ahead of the structs before it.
+  ID waiting_id(const Struct& value) const;
   bool apply_pending_deletes();
   void notify(std::span<const byte> update);
   void remove_observer(std::uint64_t id);
@@ -401,11 +410,7 @@ private:
   // probe, not a scan over every type in the document.
   IndexTable container_table_;
   std::pmr::vector<Struct> pending_structs_;
-  // What `integrated_` was when the pending structs were last looked at. Yjs retries its pending
-  // update once a clock it waits for has arrived; a struct landing anywhere is the cheap proof that
-  // something moved, and unlike a map of missing clocks it costs nothing to keep.
-  std::uint64_t pending_checked_ = 0;
-  std::uint64_t integrated_ = 0;
+  std::pmr::vector<ID> pending_missing_;
   // A full state's delete set is a function of the store, and a sync stream asks for one encoding
   // per update: derive it once and rebuild only when a range of clocks changes its deletedness.
   mutable DeleteSet deletes_cache_;

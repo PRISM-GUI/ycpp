@@ -51,11 +51,15 @@ public:
   void encode(Encoder& encoder) const;
   static std::expected<DeleteSet, Error> decode(Decoder& decoder);
 
+  // The bulk path: a range is pushed straight into its client's list, and `canonicalize` sorts and
+  // merges once at the end. `add` keeps the set ordered after every call, which costs a move per
+  // range already there and turns loading N ranges into O(N^2).
+  std::pmr::vector<DeleteRange>& append_client(std::uint64_t client);
+  void canonicalize();
+
 private:
   static bool client_before(const DeleteClient& entry, std::uint64_t client);
   std::pmr::vector<DeleteRange>& ranges_for(std::uint64_t client);
-  std::pmr::vector<DeleteRange>& append_client(std::uint64_t client);
-  void canonicalize();
   // `client_order_` keeps each client once, in the order it was first added.
   void canonicalize_order();
 

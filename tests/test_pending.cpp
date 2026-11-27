@@ -3,6 +3,7 @@
 // bytes Yjs encodes after applying the same sequence, which is where the pending-struct,
 // pending-delete and Skip paths are exercised.
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -12,6 +13,7 @@
 #include <doctest.h>
 
 #include "ycpp/any.hpp"
+#include "ycpp/array.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/map.hpp"
 #include "ycpp/encoding.hpp"
@@ -174,6 +176,109 @@ TEST_CASE("a pending struct from a third client keeps yjs's bytes") {
            "0668656c6c6f20c6be050bbe050104626f6c64046e756c6cc4be0505be05060974686520717569636bc4be0515"
            "be05060b2062726f776e20666f7820280104726f6f74026b30017d9d01c4be0515be0516015a01bc050188be0521"
            "017d0801be050200012101");
+}
+
+// tests/differential/gen_pending_big_client.mjs: the sessions of pending.json with client ids 1,
+// 2^32 + 1 and 2^32 + 2. Yjs allows clients up to 2^53, and a sort key that packs the client into
+// 32 bits folds the last two onto clients 1 and 2, so the pending runs merge in the wrong order.
+TEST_CASE("pending structs from clients past 2^32 keep yjs's bytes") {
+  const std::string text =
+      read_text_file(std::string(TEST_FIXTURE_DIR) + "/pending_big_client.json");
+  const auto parsed = parse_json(text);
+  REQUIRE(parsed.has_value());
+  std::vector<std::uint64_t> clients;
+  for (const Any& client : field(*parsed, "clients").as_array().items) {
+    clients.push_back(static_cast<std::uint64_t>(client.as_integer()));
+  }
+  REQUIRE_EQ(clients.size(), 3u);
+  for (const Any& entry : field(*parsed, "sessions").as_array().items) {
+    CAPTURE(static_cast<std::uint64_t>(field(entry, "seed").as_integer()));
+    std::vector<Doc> docs;
+    for (const std::uint64_t client : clients) {
+      docs.emplace_back(client, false);
+    }
+    for (const Any& delivery : field(entry, "sequence").as_array().items) {
+      const auto& pair = delivery.as_array().items;
+      REQUIRE_EQ(pair.size(), 2u);
+      const std::size_t peer = static_cast<std::size_t>(pair[0].as_integer());
+      REQUIRE(docs[peer].apply_update(decode_hex(pair[1].as_string())).has_value());
+    }
+    std::size_t peer = 0;
+    for (const Any& final_state : field(entry, "finals").as_array().items) {
+      CAPTURE(peer);
+      CHECK_EQ(encode_hex(docs[peer].encode_state_as_update()),
+               std::string(final_state.as_string()));
+      ++peer;
+    }
+  }
+}
+
+// A large pending set blocked on one client, then a stream of updates from another: the retry gate
+// reads the (client, clock) the pending runs wait for, so unrelated integrations do not walk them.
+// A global "anything integrated" flag rescans the whole set 20 000 times (quadratic).
+TEST_CASE("unrelated updates do not rescan a large pending set") {
+  constexpr std::int64_t pending_count = 20000;
+  std::vector<byte> tail;
+  {
+    // A map keeps one struct per key: adjacent map items never merge, so the pending set stays large
+    // instead of collapsing into one long content run.
+    Doc source(100, false);
+    {
+      const Doc::TransactionGuard guard = source.transact();
+      MapRef blocked = source.map("blocked");
+      for (std::int64_t index = 0; index < pending_count; ++index) {
+        REQUIRE(blocked.set("k" + std::to_string(index), Any{index}).has_value());
+      }
+    }
+    StateVector after_root;
+    after_root.set(100, 1);
+    tail = source.encode_state_as_update(after_root);
+  }
+  Doc doc(1, false);
+  REQUIRE(doc.apply_update(tail).has_value());
+
+  std::vector<std::vector<byte>> stream;
+  Doc writer(200, false);
+  writer.on_update(
+      [](void* context, std::span<const byte> update) {
+        static_cast<std::vector<std::vector<byte>>*>(context)->emplace_back(update.begin(),
+                                                                           update.end());
+      },
+      &stream);
+  MapRef root = writer.map("root");
+  for (std::int64_t index = 0; index < pending_count; ++index) {
+    REQUIRE(root.set("k" + std::to_string(index), Any{index}).has_value());
+  }
+  const auto started = std::chrono::steady_clock::now();
+  for (const std::vector<byte>& update : stream) {
+    REQUIRE(doc.apply_update(update).has_value());
+  }
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  MESSAGE(stream.size() << " unrelated updates applied in " << seconds << " s");
+  CHECK_LT(seconds, 1.0);
+}
+
+// One update carrying 50 000 pending delete ranges over 50 000 clients: a sorted insert per range
+// costs O(N^2) moves, while appending the ranges and building the set once is a single sort.
+TEST_CASE("a large pending delete set stays linear") {
+  constexpr std::uint64_t clients = 50000;
+  Encoder encoder;
+  encoder.write_var_uint(0);
+  encoder.write_var_uint(clients);
+  for (std::uint64_t index = 0; index < clients; ++index) {
+    encoder.write_var_uint(1000 + clients - index);
+    encoder.write_var_uint(1);
+    encoder.write_var_uint(0);
+    encoder.write_var_uint(1);
+  }
+  Doc doc(1, false);
+  const auto started = std::chrono::steady_clock::now();
+  REQUIRE(doc.apply_update(encoder.bytes()).has_value());
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  MESSAGE(clients << " pending delete ranges applied in " << seconds << " s");
+  CHECK_LT(seconds, 1.0);
 }
 
 // Minimised fuzzer input (6 bytes): a delete set for the document's own client, for clocks it has
