@@ -83,8 +83,8 @@ class YjsOracle:
     def sync(self, doc: int, source: int, delta: bool) -> None:
         self._call(cmd="sync", doc=doc, **{"from": source}, delta=delta)
 
-    def text(self, doc: int) -> dict:
-        response = self._call(cmd="text", doc=doc)
+    def text(self, doc: int, root: str = "text") -> dict:
+        response = self._call(cmd="text", doc=doc, root=root)
         return {
             "text": bytes.fromhex(response["text"]).decode(),
             "delta": json.loads(response["delta"]),

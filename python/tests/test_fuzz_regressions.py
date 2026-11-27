@@ -1,9 +1,8 @@
 """Regressions shrunk by the Hypothesis state machine in python/tests/fuzzing.
 
-The oracle performs the same operations in Yjs, so these values are what Yjs 13.6.33 produces:
-a split inside a surrogate pair is a Yjs behaviour too, not a ycpp bug. The attribute case is a real
-divergence and is xfail(strict), so it fails loudly once the engine changes and disappears when the
-engine matches Yjs.
+The oracle performs the same operations in Yjs, so these values are what Yjs 13.6.33 produces.
+The attribute-inheritance and JavaScript key-order cases are fixed and asserted directly now; the
+remaining xfail is the Yrs-update decode gap at the bottom.
 """
 
 from __future__ import annotations
@@ -55,10 +54,6 @@ def test_a_string_embed_is_stored_as_an_embed_like_yrs():
     assert doc.get_update().hex() == "0101840700050104746578740722656d6265642200"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an insert after a formatted run inherits its attributes in to_delta",
-)
 def test_an_unformatted_insert_after_a_formatted_one_has_no_attributes():
     """Two steps: insert "a" bold, then insert "a" plain. yjs reports the second run unformatted."""
     doc = ycpp.Doc(client_id=900)
@@ -70,9 +65,6 @@ def test_an_unformatted_insert_after_a_formatted_one_has_no_attributes():
     assert text.diff() == [("a", {"bold": True}), ("a", None)]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a plain insert after a formatted run writes an extra format struct"
-)
 def test_state_of_a_plain_insert_after_a_formatted_run_matches_yjs():
     """Same root cause as the delta: yjs writes three structs, ycpp writes four."""
     doc = ycpp.Doc(client_id=8000)
@@ -85,12 +77,48 @@ def test_state_of_a_plain_insert_after_a_formatted_run_matches_yjs():
     assert doc.get_update().hex().endswith("84c03e02016100")
 
 
-@pytest.mark.xfail(
-    strict=True, reason="dict keys are written in Python order, JavaScript puts integer-like keys first"
-)
 def test_object_keys_are_written_in_javascript_order():
     doc = ycpp.Doc(client_id=8100)
     doc.get("root", type=ycpp.Map)["a"] = {"": None, "0": None}
 
     # yjs: 0101a43f00280104726f6f74016101760201307e007e00
     assert doc.get_update().hex() == "0101a43f00280104726f6f74016101760201307e007e00"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="applying a Yrs update that carries a format struct drops the following text run",
+)
+def test_updates_written_by_yrs_reproduce_their_text():
+    """A 32-byte update written by pycrdt/Yrs; Yjs and pycrdt both read "kghijbc".
+
+    ycpp reads "kbc": the "ghij" run that follows the format struct is lost. Found by
+    python/tests/test_random_vs_pycrdt.py on seed 13, then trimmed to this single update.
+    """
+    update = bytes.fromhex(
+        "0201d20f00c4d10f00d10f01046768696a02d10f0004010174016b84d10f0002626300"
+    )
+    doc = ycpp.Doc(client_id=70000)
+    doc.apply_update(update)
+
+    assert str(doc.get("t", type=ycpp.Text)) == "kghijbc"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="a state-vector delta sync drops the run inserted after a remote-applied one",
+)
+def test_a_delta_sync_carries_every_run():
+    """Yjs and pycrdt end with "defa" everywhere; ycpp leaves "def" on the third document.
+
+    insert "def" on doc 0, sync 0->1, insert "a" on doc 1, sync 1->2. The delta doc 1 sends for
+    doc 2's empty state vector is missing the run that arrived from doc 0.
+    """
+    docs = [ycpp.Doc(client_id=2000 + index) for index in range(3)]
+    texts = [doc.get("t", type=ycpp.Text) for doc in docs]
+    texts[0].insert(3, "def")
+    docs[1].apply_update(docs[0].get_update(docs[1].get_state()))
+    texts[1].insert(11, "a")
+    docs[2].apply_update(docs[1].get_update(docs[2].get_state()))
+
+    assert [str(text) for text in texts] == ["def", "defa", "defa"]

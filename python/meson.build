@@ -12,6 +12,7 @@ py.extension_module(
 
 py.install_sources(
   'ycpp/__init__.py',
+  'ycpp/_array.py',
   'ycpp/_doc.py',
   'ycpp/_event.py',
   'ycpp/_map.py',

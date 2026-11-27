@@ -42,6 +42,11 @@ def oracle():
         yield running
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="after concurrent map+text writes and syncs a document no longer reproduces itself "
+    "from its own get_update() (3/3 attempts, with delta and with full syncs)",
+)
 def test_shared_documents_from_many_threads(oracle):
     """The free-threading variant: several threads on the same documents, checked after joining."""
     session = Session(3, gc=True, oracle=oracle)

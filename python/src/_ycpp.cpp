@@ -4,6 +4,7 @@
 #include <nanobind/stl/string.h>
 
 #include <ycpp/any.hpp>
+#include <ycpp/array.hpp>
 #include <ycpp/doc.hpp>
 #include <ycpp/encoding.hpp>
 #include <ycpp/map.hpp>
@@ -27,6 +28,7 @@ namespace nb = nanobind;
 namespace {
 
 using ycpp::Any;
+using ycpp::ArrayRef;
 using ycpp::AnyArray;
 using ycpp::AnyKind;
 using ycpp::AnyMap;
@@ -239,6 +241,7 @@ Any to_any(nb::handle value, std::uintmax_t depth = 0) {
 class LowDoc;
 class LowMap;
 class LowText;
+class LowArray;
 
 // What a queued event, or an observer, belongs to.
 enum class Kind { document, map, text };
@@ -336,6 +339,29 @@ private:
   TextRef ref_;
 };
 
+class LowArray {
+public:
+  LowArray() = default;
+  LowArray(LowDoc* doc, ArrayRef ref) : doc_(doc), ref_(std::move(ref)) {}
+
+  LowDoc& doc() const { return *doc_; }
+  const ArrayRef& ref() const { return ref_; }
+  bool connected() const { return ref_.connected(); }
+  bool same_as(const LowArray& other) const { return ref_.same_as(other.ref_); }
+
+  std::size_t length() const;
+  nb::object get(std::size_t index) const;
+  nb::list slice(std::ptrdiff_t start, std::ptrdiff_t stop) const;
+  void insert(std::size_t index, nb::handle values);
+  bool erase(std::size_t index, std::size_t length);
+  void clear();
+  nb::str to_json() const;
+
+private:
+  LowDoc* doc_ = nullptr;
+  ArrayRef ref_;
+};
+
 struct QueuedChange {
   std::string key;
   MapAction action = MapAction::added;
@@ -364,6 +390,7 @@ struct ObserverEntry {
 
 class LowDoc {
   friend class LowMap;
+  friend class LowArray;
   friend class LowText;
 
 public:
@@ -454,6 +481,16 @@ public:
       ref = doc_.text(root);
     }
     return LowText(this, ref);
+  }
+
+  LowArray get_array(nb::handle name) {
+    const std::string_view root = to_key(name);
+    ArrayRef ref;
+    {
+      Work work(mutex_);
+      ref = doc_.array(root);
+    }
+    return LowArray(this, ref);
   }
 
   int observe_text(LowText text, nb::object callback) {
@@ -839,6 +876,80 @@ void check_text(const std::expected<void, Error>& result) {
   }
 }
 
+std::size_t LowArray::length() const {
+  const Work work(doc_->mutex_);
+  return ref_.length();
+}
+
+nb::object LowArray::get(std::size_t index) const {
+  std::optional<Any> value;
+  {
+    const Work work(doc_->mutex_);
+    value = ref_.get(index);
+  }
+  return value.has_value() ? from_any(*value) : nb::none();
+}
+
+nb::list LowArray::slice(std::ptrdiff_t start, std::ptrdiff_t stop) const {
+  std::vector<Any> values;
+  {
+    const Work work(doc_->mutex_);
+    values = ref_.slice(start, stop);
+  }
+  nb::list items;
+  for (const Any& value : values) {
+    items.append(from_any(value));
+  }
+  return items;
+}
+
+void LowArray::insert(std::size_t index, nb::handle values) {
+  nb::object sequence = nb::steal<nb::object>(PySequence_Fast(values.ptr(), "values must be a sequence"));
+  const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence.ptr());
+  std::vector<Any> converted;
+  converted.reserve(static_cast<std::size_t>(size));
+  for (Py_ssize_t position = 0; position < size; ++position) {
+    converted.push_back(to_any(nb::handle(PySequence_Fast_GET_ITEM(sequence.ptr(), position))));
+  }
+  bool inserted = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.insert(index, std::span<const Any>(converted.data(), converted.size()));
+  }
+  doc_->drain();
+  if (!inserted) {
+    throw nb::value_error("index out of bounds");
+  }
+}
+
+bool LowArray::erase(std::size_t index, std::size_t length) {
+  bool erased = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    erased = ref_.erase(index, length);
+  }
+  doc_->drain();
+  return erased;
+}
+
+void LowArray::clear() {
+  const std::size_t total = length();
+  if (total != 0) {
+    (void)erase(0, total);
+  }
+}
+
+nb::str LowArray::to_json() const {
+  std::string text;
+  {
+    const Work work(doc_->mutex_);
+    text = ref_.to_json();
+  }
+  return nb::str(text.data(), text.size());
+}
+
 std::size_t LowText::length() const {
   const Work work(doc_->mutex_);
   return ref_.length();
@@ -868,12 +979,16 @@ nb::list LowText::to_delta() const {
 
 void LowText::insert(std::size_t index, nb::handle value, nb::handle attributes) {
   const std::string_view text = utf8(value);
-  const AnyMap attrs = to_attributes(attributes);
+  // No attributes means "inherit the run's formatting", like Yjs; a dict, even {}, replaces them.
+  // The conversion has to happen before Work, which drops the GIL on free-threaded builds.
+  const bool inherit = attributes.is_none();
+  const AnyMap explicit_attributes = inherit ? AnyMap{} : to_attributes(attributes);
   std::expected<void, Error> result;
   {
     const Work work(doc_->mutex_);
     doc_->capture_before();
-    result = ref_.insert(index, text, attrs);
+    result = inherit ? ref_.insert(index, text)
+                     : ref_.insert(index, text, explicit_attributes);
   }
   doc_->drain();
   check_text(result);
@@ -881,12 +996,14 @@ void LowText::insert(std::size_t index, nb::handle value, nb::handle attributes)
 
 void LowText::insert_embed(std::size_t index, nb::handle value, nb::handle attributes) {
   const Any embed = to_any(value);
-  const AnyMap attrs = to_attributes(attributes);
+  // YText.insertEmbed passes `attributes || {}`, so an embed never inherits the run's formatting.
+  // Converted before Work, which drops the GIL on free-threaded builds.
+  const AnyMap embed_attributes = to_attributes(attributes);
   std::expected<void, Error> result;
   {
     const Work work(doc_->mutex_);
     doc_->capture_before();
-    result = ref_.insert_embed(index, embed, attrs);
+    result = ref_.insert_embed(index, embed, embed_attributes);
   }
   doc_->drain();
   check_text(result);
@@ -985,6 +1102,7 @@ NB_MODULE(_ycpp, module) {
       .def("apply_update", &LowDoc::apply_update, "update"_a)
       .def("get_map", &LowDoc::get_map, "name"_a)
       .def("get_text", &LowDoc::get_text, "name"_a)
+      .def("get_array", &LowDoc::get_array, "name"_a)
       .def("observe", &LowDoc::observe, "callback"_a)
       .def("observe_map", &LowDoc::observe_map, "map"_a, "callback"_a)
       .def("observe_text", &LowDoc::observe_text, "text"_a, "callback"_a)
@@ -1005,6 +1123,18 @@ NB_MODULE(_ycpp, module) {
       .def("keys", &LowMap::keys)
       .def("as_dict", &LowMap::as_dict)
       .def("to_json", &LowMap::to_json);
+
+  nb::class_<LowArray>(module, "ArrayRef")
+      .def("connected", &LowArray::connected)
+      .def("same_as", &LowArray::same_as, "other"_a)
+      .def("__len__", &LowArray::length)
+      .def("length", &LowArray::length)
+      .def("get", &LowArray::get, "index"_a)
+      .def("slice", &LowArray::slice, "start"_a, "stop"_a)
+      .def("insert", &LowArray::insert, "index"_a, "values"_a)
+      .def("erase", &LowArray::erase, "index"_a, "length"_a)
+      .def("clear", &LowArray::clear)
+      .def("to_json", &LowArray::to_json);
 
   nb::class_<LowText>(module, "TextRef")
       .def("connected", &LowText::connected)

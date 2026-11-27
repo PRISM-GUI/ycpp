@@ -14,6 +14,7 @@ from ._event import (
     arg_count,
     invoke,
 )
+from ._array import Array
 from ._map import Map
 from ._text import Text
 from ._transaction import Transaction
@@ -192,6 +193,13 @@ class Doc:
             self._roots[key] = root
         return root
 
+    def _array(self, key: str) -> Array:
+        array = self._roots.get(key)
+        if array is None:
+            array = Array(_doc=self, _integrated=self._doc.get_array(key))
+            self._roots[key] = array
+        return array
+
     def _text(self, key: str) -> Text:
         text = self._roots.get(key)
         if text is None:
@@ -204,10 +212,12 @@ class Doc:
             raise RuntimeError("Key must be of type string")
         if isinstance(value, Text):
             value._integrate(self, self._doc.get_text(key))
+        elif isinstance(value, Array):
+            value._integrate(self, self._doc.get_array(key))
         elif isinstance(value, Map):
             value._integrate(self, self._doc.get_map(key))
         else:
-            raise TypeError("ycpp supports Map and Text root types only")
+            raise TypeError("ycpp supports Map, Text and Array root types only")
         self._roots[key] = value
 
     def __getitem__(self, key):
@@ -224,8 +234,10 @@ class Doc:
     def get(self, key: str, *, type: type = Map):
         if type is Text:
             return self._text(key)
+        if type is Array:
+            return self._array(key)
         if type is not Map:
-            raise TypeError("ycpp supports Map and Text root types only")
+            raise TypeError("ycpp supports Map, Text and Array root types only")
         return self._root(key)
 
     def keys(self):

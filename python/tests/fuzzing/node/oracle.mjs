@@ -12,6 +12,8 @@ const emit = value => process.stdout.write(`@${JSON.stringify(value)}\n`)
 
 let docs = []
 
+const root = request => (request.root === undefined ? 'text' : request.root)
+
 const attributes = request => (request.attrs === null || request.attrs === undefined ? {} : request.attrs)
 
 const handlers = {
@@ -35,19 +37,19 @@ const handlers = {
     return { ok: true }
   },
   insert: request => {
-    docs[request.doc].getText('text').insert(request.index, request.value, attributes(request))
+    docs[request.doc].getText(root(request)).insert(request.index, request.value, attributes(request))
     return { ok: true }
   },
   delete: request => {
-    docs[request.doc].getText('text').delete(request.index, request.length)
+    docs[request.doc].getText(root(request)).delete(request.index, request.length)
     return { ok: true }
   },
   format: request => {
-    docs[request.doc].getText('text').format(request.index, request.length, attributes(request))
+    docs[request.doc].getText(root(request)).format(request.index, request.length, attributes(request))
     return { ok: true }
   },
   insert_embed: request => {
-    docs[request.doc].getText('text').insertEmbed(request.index, request.value, attributes(request))
+    docs[request.doc].getText(root(request)).insertEmbed(request.index, request.value, attributes(request))
     return { ok: true }
   },
   sync: request => {
@@ -58,7 +60,7 @@ const handlers = {
   },
   text: request => {
     const doc = docs[request.doc]
-    const text = doc.getText('text')
+    const text = doc.getText(root(request))
     return {
       text: hex(Buffer.from(text.toString(), 'utf8')),
       delta: JSON.stringify(text.toDelta()),

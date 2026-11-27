@@ -128,12 +128,17 @@ the difference is only entry ordering.
   `0101840700050104746578740722656d6265642200`). Yjs instead inserts it as
   text (`"embed"`, length 5, state `01018407000401047465787405656d62656400`),
   so treat string embeds as a pycrdt-compatible choice, not a Yjs one.
-- A plain `insert` immediately after a formatted run inherits the previous
-  attributes in `to_delta()` (`insert(0, "a", {"bold": True})` then
-  `insert(1, "a", {})` reports one bold `"aa"` run instead of two runs), and it
-  costs one extra format struct in the encoded state. Pinned as
-  `xfail(strict=True)` in `python/tests/test_fuzz_regressions.py` until the
-  engine takes an insert overload without attributes.
+- Attribute inheritance follows Yjs: `Text.insert(i, "x")` (no attributes)
+  inherits the formatting in force at the index, while passing a dict - even
+  `{}` - replaces it. `insert_embed` never inherits, because
+  `YText.insertEmbed` passes `attributes || {}`. pycrdt/Yrs inherits on the
+  embed path, so a formatted `insert_embed` reports different deltas there;
+  Yjs wins here.
+- Two engine gaps are pinned as `xfail(strict=True)` in
+  `python/tests/test_fuzz_regressions.py`: an update written by Yrs that
+  carries a format struct loses the text run that follows it, and a
+  state-vector delta sync drops the run inserted after a remote-applied one.
+  Both are ycpp-only (Yjs and pycrdt read the same input correctly).
 - Concurrent inserts at the same index interleave in a different order than Yrs
   (`"inline,k,inline"` vs `"inline,inline,k"` for the same set of inserts). Both
   are valid; the resulting strings differ.

@@ -169,7 +169,9 @@ def test_text_events():
         [{"retain": 2}, {"insert": "XY"}],
         [{"retain": 4, "attributes": {"b": True}}],
         [{"delete": 2}],
-        [{"retain": 1}, {"insert": {"n": 1.0}, "attributes": {"b": True}}],
+        # Yjs's insertEmbed passes `attributes || {}`, so an embed never inherits the run's
+        # attributes. pycrdt/Yrs inherits here; Yjs wins.
+        [{"retain": 1}, {"insert": {"n": 1.0}}],
     ]
     assert all(event.target is text for event in events)
     assert all(event.path == [] for event in events)
