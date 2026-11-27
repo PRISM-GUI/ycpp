@@ -242,6 +242,11 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+#if BENCH_YRS
+  const bool with_yrs = std::getenv("BENCH_NO_YRS") == nullptr;
+#else
+  [[maybe_unused]] constexpr bool with_yrs = false;
+#endif
   std::vector<Measurement> ycpp_results;
   std::vector<Measurement> yrs_results;
   ycpp_results.reserve(selected.size());
@@ -250,7 +255,9 @@ int main(int argc, char** argv) {
     const Workload& work = workloads[index];
     ycpp_results.push_back(measure(bench::make_ycpp_doc, work.run));
 #if BENCH_YRS
-    yrs_results.push_back(measure(bench::make_yrs_doc, work.run));
+    if (with_yrs) {
+      yrs_results.push_back(measure(bench::make_yrs_doc, work.run));
+    }
 #endif
   }
 
@@ -259,7 +266,9 @@ int main(int argc, char** argv) {
   for (std::size_t row = 0; row < selected.size(); ++row) {
     print_engine_row(workloads[selected[row]], "ycpp", ycpp_results[row]);
 #if BENCH_YRS
-    print_engine_row(workloads[selected[row]], "yrs", yrs_results[row]);
+    if (with_yrs) {
+      print_engine_row(workloads[selected[row]], "yrs", yrs_results[row]);
+    }
 #endif
   }
 
@@ -279,6 +288,9 @@ int main(int argc, char** argv) {
   }
 
 #if BENCH_YRS
+  if (!with_yrs) {
+    return 0;
+  }
   std::printf("\nCross-check: the final JSON of each workload and the bytes it produced.\n\n");
   std::printf("| workload | final json | encoded bytes |\n| --- | --- | --- |\n");
   std::size_t mismatches = 0;

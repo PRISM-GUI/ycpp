@@ -13,7 +13,7 @@ test = ["pytest", "hypothesis", "pycrdt"]
 parity = ["pycrdt"]
 
 [tool.meson-python.args]
-setup = ["-Dpython=enabled"]
+setup = ["-Dpython=enabled", "-Dsimd=sse4.2"]
 
 [tool.cibuildwheel]
 # CPython 3.10-3.14, plus the free-threaded 3.14t/3.15t builds. Identifiers for interpreters a runner

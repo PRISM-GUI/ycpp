@@ -43,3 +43,13 @@ if get_option('text').enabled()
     link_args: benchmarks_link_args,
   )
 endif
+
+# The UTF-8 kernels are checked against a plain C++ copy of the WHATWG decoder; with `simd=none` this
+# compares the portable code with itself, with a vector ISA it is the differential test.
+utf8_check = executable(
+  'utf8_check',
+  'utf8_check.cpp',
+  dependencies: [ycpp_dep],
+  install: false,
+)
+test('utf8_check', utf8_check, timeout: 300)
