@@ -196,7 +196,7 @@ TEST_CASE("a map observer that disconnects itself is not called again") {
   CHECK_EQ(map.size(), 2u);
 }
 
-TEST_CASE("an observer removed before its turn in the same dispatch is skipped") {
+TEST_CASE("an observer removed before its turn in the same dispatch is still called once") {
   Doc doc(103);
   std::size_t victim_calls = 0;
   Disconnector state;
@@ -206,13 +206,14 @@ TEST_CASE("an observer removed before its turn in the same dispatch is skipped")
 
   doc.map("root").set("a", Any{1});
   CHECK_EQ(state.calls, 1u);
-  // notify dispatches over a snapshot but re-checks registration, so the victim is skipped.
-  CHECK_EQ(victim_calls, 0u);
+  // notify dispatches over a copy of the listener array, as Yjs does, so a listener disconnected
+  // during the same dispatch still gets that one call; later transactions skip it.
+  CHECK_EQ(victim_calls, 1u);
   CHECK_FALSE(victim.connected());
 
   doc.map("root").set("b", Any{2});
   CHECK_EQ(state.calls, 2u);
-  CHECK_EQ(victim_calls, 0u);
+  CHECK_EQ(victim_calls, 1u);
   CHECK_EQ(doc.map("root").size(), 2u);
   (void)first;
 }

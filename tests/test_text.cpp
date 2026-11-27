@@ -333,6 +333,56 @@ TEST_CASE("a delta with one bad operation writes nothing") {
   CHECK_EQ(text.to_string(), "abc");
 }
 
+TEST_CASE("a document destroyed by its own map observer stops the dispatch") {
+  struct Killer {
+    std::unique_ptr<Doc>* slot = nullptr;
+    std::size_t calls = 0;
+  };
+  auto doc = std::make_unique<Doc>(78);
+  ycpp::MapRef map = doc->map("root");
+  Killer killer{&doc};
+  std::size_t after = 0;
+  const ycpp::Connection first = map.observe([](void* context, std::span<const ycpp::MapChange>) {
+    auto* state = static_cast<Killer*>(context);
+    ++state->calls;
+    state->slot->reset();
+  }, &killer);
+  const ycpp::Connection second = map.observe([](void* context, std::span<const ycpp::MapChange>) {
+    ++*static_cast<std::size_t*>(context);
+  }, &after);
+  REQUIRE(map.set("a", Any{1}).has_value());
+  CHECK_EQ(killer.calls, 1u);
+  // The second observer belongs to a document that no longer exists, so it is never reached.
+  CHECK_EQ(after, 0u);
+  (void)first;
+  (void)second;
+}
+
+TEST_CASE("a document destroyed by its own text observer stops the dispatch") {
+  struct Killer {
+    std::unique_ptr<Doc>* slot = nullptr;
+    std::size_t calls = 0;
+  };
+  auto doc = std::make_unique<Doc>(79);
+  ycpp::TextRef text = doc->text("root");
+  Killer killer{&doc};
+  std::size_t after = 0;
+  const ycpp::Connection first = text.observe([](void* context, std::span<const Any>) {
+    auto* state = static_cast<Killer*>(context);
+    ++state->calls;
+    state->slot->reset();
+  }, &killer);
+  const ycpp::Connection second = text.observe([](void* context, std::span<const Any>) {
+    ++*static_cast<std::size_t*>(context);
+  }, &after);
+  REQUIRE(text.insert(0, "x").has_value());
+  CHECK_EQ(killer.calls, 1u);
+  // The second text observer belongs to a document that no longer exists.
+  CHECK_EQ(after, 0u);
+  (void)first;
+  (void)second;
+}
+
 TEST_CASE("transact defaults to a null origin, as Yjs does") {
   struct Watch {
     Doc* doc = nullptr;

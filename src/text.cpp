@@ -197,7 +197,11 @@ TextRef::Pos TextRef::position(Doc::Container& container, std::uint32_t index,
         pos.left = node->left;
         pos.right = marker->item;
         pos.index = marker->index;
-        attributes_before(pos);
+        // A text that never held a format has no attribute to recover, and the walk below would
+        // cost a full scan to the head on every keystroke.
+        if (container.has_formatting) {
+          attributes_before(pos);
+        }
         advance(pos, index - marker->index);
         return pos;
       }

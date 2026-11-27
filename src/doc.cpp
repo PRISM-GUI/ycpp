@@ -226,7 +226,7 @@ void Doc::notify(std::span<const byte> update) {
   // is safe; without it the loop would keep calling into freed state.
   const std::shared_ptr<DocLifetime> lifetime = lifetime_;
   for (const Observer& observer : snapshot) {
-    if (observer.handler != nullptr && observer_registered(observer.id)) {
+    if (observer.handler != nullptr) {
       observer.handler(observer.context, update);
       if (lifetime->doc == nullptr) {
         return;
@@ -587,10 +587,15 @@ void Doc::finish_local() {
   if (local_depth_ != 0 || dispatching_) {
     return;
   }
+  const std::shared_ptr<DocLifetime> guard = lifetime_;
   while (!transactions_.empty()) {
     StatePointer state = std::move(transactions_.front());
     transactions_.erase(transactions_.begin());
     run_cleanup(*state);
+    if (guard->doc == nullptr) {
+      // The document was destroyed by one of its own observers; its state dies with it.
+      return;
+    }
     recycle(std::move(state));
   }
 }
@@ -634,10 +639,19 @@ void Doc::run_cleanup(TransactionState& state) {
   dispatching_ = true;
   // Observers ask origin() for what the caller of transact() passed.
   active_origin_ = &state.origin;
+  // A callback may destroy the document; the control block outlives it, so the checks below can ask
+  // whether `this` is still a document before touching it again.
+  const std::shared_ptr<DocLifetime> guard = lifetime_;
   // Observers see the transaction before cleanup throws content away, as Yjs fires them.
   dispatch_map_changes(state);
+  if (guard->doc == nullptr) {
+    return;
+  }
   if (!text_observers_.empty()) {
     dispatch_text_changes(state);
+  }
+  if (guard->doc == nullptr) {
+    return;
   }
   if (state.need_formatting_cleanup) {
     // Transaction.js runs this right after the observers, in a transaction of its own, and before
@@ -646,12 +660,18 @@ void Doc::run_cleanup(TransactionState& state) {
     cleanup_text_after_transaction(state);
     dispatching_ = true;
   }
+  if (guard->doc == nullptr) {
+    return;
+  }
   // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
   if (gc_) {
     collect_garbage(state.deletes);
   }
   merge_structs(state);
   notify(update);
+  if (guard->doc == nullptr) {
+    return;
+  }
   dispatching_ = false;
   active_origin_ = nullptr;
 }
@@ -664,15 +684,21 @@ void Doc::dispatch_text_changes(const TransactionState& state) {
       continue;
     }
     const std::vector<Any> delta = TextRef::delta(*this, *box, state.before, state.deletes);
-    // A callback may observe or disconnect: dispatch over a snapshot, as Yjs does.
+    // A callback may observe or disconnect: dispatch over a snapshot, as Yjs does, and one
+    // disconnected mid-dispatch is still called once.
     std::vector<std::pair<TextObserver, void*>> handlers;
     for (const TextObserverEntry& entry : text_observers_) {
       if (entry.parent == change.parent && entry.name == change.name && entry.handler != nullptr) {
         handlers.emplace_back(entry.handler, entry.context);
       }
     }
+    // Holding the control block keeps it valid if a callback destroys the document.
+    const std::shared_ptr<DocLifetime> lifetime = lifetime_;
     for (const auto& handler : handlers) {
       handler.first(handler.second, delta);
+      if (lifetime->doc == nullptr) {
+        return;
+      }
     }
   }
 }
@@ -764,11 +790,14 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
   if (map_observers_.empty()) {
     return;
   }
-  // Same snapshot rule as notify: an observer may observe or unobserve during its own callback.
+  // Same snapshot rule as notify: an observer may observe or unobserve during its own callback, and
+  // one disconnected mid-dispatch is still called once in this dispatch, as Yjs's array copy does.
   const std::pmr::vector<MapObserverEntry> snapshot(map_observers_.begin(), map_observers_.end(),
                                                     memory_);
+  // Holding the control block keeps it valid if a callback destroys the document.
+  const std::shared_ptr<DocLifetime> lifetime = lifetime_;
   for (const MapObserverEntry& observer : snapshot) {
-    if (observer.handler == nullptr || !observer_registered(observer.id)) {
+    if (observer.handler == nullptr) {
       continue;
     }
     const Container* box = observer.parent.has_value() ? find_container(observer.parent, {})
@@ -828,6 +857,9 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
     }
     if (!changes.empty()) {
       observer.handler(observer.context, changes);
+      if (lifetime->doc == nullptr) {
+        return;
+      }
     }
   }
 }
