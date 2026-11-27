@@ -416,18 +416,13 @@ TEST_CASE("five-peer text sessions replay in the recorded order") {
   check_replay_matches(load_text_sessions("text_sessions_5peer.json", 12));
 }
 
-// Texts and deltas match yjs for every session. The encoded state is compared for the sessions that
-// garbage collect: a split inside a UTF-16 surrogate pair turns both halves into U+FFFD, so with gc
-// off the content yjs keeps is whatever its own split history produced, and two sessions (7 and 39)
-// end up split at a different offset than this replay does. The text and the delta are unaffected
-// because that item is deleted; see tests/test_text_remote.cpp for the surrogate pair itself.
+// Every session is delivered to one document in the order the generator shuffled it, so the splits a
+// string item goes through are the ones yjs's own document went through.
 TEST_CASE("text sessions converge from a shuffled delivery order") {
   const std::vector<TextSession> sessions = load_text_sessions();
   std::size_t texts = 0;
   std::size_t deltas = 0;
   std::size_t states = 0;
-  std::size_t collected = 0;
-  std::size_t collected_states = 0;
   for (const TextSession& session : sessions) {
     CAPTURE(session.seed);
     Doc doc(999, session.gc);
@@ -436,20 +431,12 @@ TEST_CASE("text sessions converge from a shuffled delivery order") {
     }
     texts += doc.text("root").to_string() == session.shuffled.text ? 1 : 0;
     deltas += delta_of(doc) == session.shuffled.delta ? 1 : 0;
-    const bool same_state = doc.encode_state_as_update() == session.shuffled_state;
-    states += same_state ? 1 : 0;
-    if (session.gc) {
-      collected += 1;
-      collected_states += same_state ? 1 : 0;
-    }
-    if (session.gc && !same_state) {
-      MESSAGE("seed " << session.seed << " state differs after a shuffled replay");
-    }
+    states += doc.encode_state_as_update() == session.shuffled_state ? 1 : 0;
   }
   MESSAGE(texts << " of " << sessions.size() << " shuffled replays reach the yjs text");
   MESSAGE(deltas << " of " << sessions.size() << " shuffles produce the yjs delta, chunk for chunk");
   MESSAGE(states << " of " << sessions.size() << " shuffles reproduce the yjs state byte for byte");
   CHECK_EQ(texts, sessions.size());
   CHECK_EQ(deltas, sessions.size());
-  CHECK_EQ(collected_states, collected);
+  CHECK_EQ(states, sessions.size());
 }

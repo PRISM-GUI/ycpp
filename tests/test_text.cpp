@@ -68,6 +68,17 @@ std::string text_of(std::string_view hex) {
   return std::string(bytes.begin(), bytes.end());
 }
 
+std::string hex_of(std::span<const byte> bytes) {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(bytes.size() * 2);
+  for (const byte value : bytes) {
+    hex.push_back(digits[(value >> 4) & 0xf]);
+    hex.push_back(digits[value & 0xf]);
+  }
+  return hex;
+}
+
 const Any* find(const Any& value, std::string_view key) {
   if (value.kind() != ycpp::AnyKind::map) {
     return nullptr;
@@ -105,6 +116,13 @@ AnyMap attributes_of(const Any& step) {
     attributes.entries.emplace_back(entry.first, entry.second);
   }
   return attributes;
+}
+
+// A step that names no attributes was an insert without them, which inherits; `attributes: {}` was an
+// explicit empty map, which turns the run's attributes off. The fixture keeps the difference.
+bool names_attributes(const Any& step) {
+  const Any* given = find(step, "attributes");
+  return given != nullptr && given->kind() == ycpp::AnyKind::map;
 }
 
 std::expected<Any, Error> load_fixture() {
@@ -155,12 +173,17 @@ void replay(const Any& test) {
   for (const Any& step : steps.as_array().items) {
     const std::string_view kind = member(step, "kind").as_string();
     if (kind == "insert") {
-      CHECK(text.insert(static_cast<std::size_t>(member(step, "index").as_integer()),
-                        member(step, "value").as_string(), attributes_of(step))
-                .has_value());
+      const auto index = static_cast<std::size_t>(member(step, "index").as_integer());
+      const std::string_view value = member(step, "value").as_string();
+      const std::expected<void, Error> done = names_attributes(step)
+                                                  ? text.insert(index, value, attributes_of(step))
+                                                  : text.insert(index, value);
+      CHECK(done.has_value());
     } else if (kind == "insert_embed") {
-      (void)text.insert_embed(static_cast<std::size_t>(member(step, "index").as_integer()),
-                        member(step, "value"), attributes_of(step));
+      const auto index = static_cast<std::size_t>(member(step, "index").as_integer());
+      (void)(names_attributes(step)
+                 ? text.insert_embed(index, member(step, "value"), attributes_of(step))
+                 : text.insert_embed(index, member(step, "value")));
     } else if (kind == "erase") {
       text.erase(static_cast<std::size_t>(member(step, "index").as_integer()),
                  static_cast<std::size_t>(member(step, "count").as_integer()));
@@ -274,6 +297,89 @@ TEST_CASE("a text refuses what a peer could not read back") {
       {"retain", Any{std::int64_t{0x100000000}}}}}}};
   CHECK_EQ(text.apply_delta(huge_retain), std::unexpected(Error::malformed));
   CHECK_EQ(text.to_string(), "abc");
+}
+
+// The expected bytes come from node: t.insert(0,'ab'), t.format(0,2,{bold:true}), then one insert.
+TEST_CASE("an insert without attributes inherits the run's") {
+  Doc doc(1);
+  TextRef text = doc.text("root");
+  REQUIRE(text.insert(0, "ab").has_value());
+  AnyMap bold;
+  bold.entries.emplace_back("bold", Any{true});
+  REQUIRE(text.format(0, 2, bold).has_value());
+  REQUIRE(text.insert(1, "x").has_value());
+  CHECK_EQ(text.to_string(), "axb");
+  CHECK_EQ(delta_json(text.to_delta()), R"([{"insert":"axb","attributes":{"bold":true}}])");
+  CHECK_EQ(hex_of(doc.encode_state_as_update()),
+           "01050100040104726f6f740161840100016246010004626f6c64047472756586010104626f6c64046e756c6cc4"
+           "01000101017800");
+}
+
+TEST_CASE("an insert given an empty map turns the run's attributes off") {
+  Doc doc(1);
+  TextRef text = doc.text("root");
+  REQUIRE(text.insert(0, "ab").has_value());
+  AnyMap bold;
+  bold.entries.emplace_back("bold", Any{true});
+  REQUIRE(text.format(0, 2, bold).has_value());
+  REQUIRE(text.insert(1, "y", AnyMap{}).has_value());
+  CHECK_EQ(text.to_string(), "ayb");
+  CHECK_EQ(delta_json(text.to_delta()),
+           R"([{"insert":"a","attributes":{"bold":true}},{"insert":"y"},{"insert":"b","attributes":{"bold":true}}])");
+  CHECK_EQ(hex_of(doc.encode_state_as_update()),
+           "01070100040104726f6f740161840100016246010004626f6c64047472756586010104626f6c64046e756c6cc6"
+           "0100010104626f6c64046e756c6cc4010401010179c60105010104626f6c64047472756500");
+}
+
+TEST_CASE("an insert given a map replaces the run's attributes") {
+  Doc doc(1);
+  TextRef text = doc.text("root");
+  REQUIRE(text.insert(0, "ab").has_value());
+  AnyMap bold;
+  bold.entries.emplace_back("bold", Any{true});
+  REQUIRE(text.format(0, 2, bold).has_value());
+  AnyMap italic;
+  italic.entries.emplace_back("italic", Any{true});
+  REQUIRE(text.insert(1, "z", italic).has_value());
+  CHECK_EQ(text.to_string(), "azb");
+  CHECK_EQ(delta_json(text.to_delta()),
+           R"([{"insert":"a","attributes":{"bold":true}},{"insert":"z","attributes":{"italic":true}},{"insert":"b","attributes":{"bold":true}}])");
+  CHECK_EQ(hex_of(doc.encode_state_as_update()),
+           "01090100040104726f6f740161840100016246010004626f6c64047472756586010104626f6c64046e756c6cc6"
+           "01000101066974616c69630474727565c60104010104626f6c64046e756c6cc401050101017ac601060101066974"
+           "616c6963046e756c6cc60107010104626f6c64047472756500");
+}
+
+// YText.insertEmbed passes `attributes || {}`, so neither overload inherits the run's formatting.
+TEST_CASE("an embed never inherits the run's attributes") {
+  const auto embed_state = [](TextRef& text, Doc& doc) {
+    REQUIRE(text.insert(0, "ab").has_value());
+    AnyMap bold;
+    bold.entries.emplace_back("bold", Any{true});
+    REQUIRE(text.format(0, 2, bold).has_value());
+    return hex_of(doc.encode_state_as_update());
+  };
+  const std::string expected =
+      "01070100040104726f6f740161840100016246010004626f6c64047472756586010104626f6c64046e756c6cc6"
+      "0100010104626f6c64046e756c6cc501040101117b22696d616765223a22612e706e67227dc60105010104626f"
+      "6c64047472756500";
+  AnyMap image;
+  image.entries.emplace_back("image", Any{"a.png"});
+
+  Doc plain(1);
+  TextRef plain_text = plain.text("root");
+  const std::string before = embed_state(plain_text, plain);
+  REQUIRE(plain_text.insert_embed(1, Any{image}).has_value());
+  CHECK_EQ(plain_text.to_string(), "ab");
+  CHECK_EQ(delta_json(plain_text.to_delta()),
+           R"([{"insert":"a","attributes":{"bold":true}},{"insert":{"image":"a.png"}},{"insert":"b","attributes":{"bold":true}}])");
+  CHECK_EQ(hex_of(plain.encode_state_as_update()), expected);
+
+  Doc explicit_empty(1);
+  TextRef empty_text = explicit_empty.text("root");
+  CHECK_EQ(embed_state(empty_text, explicit_empty), before);
+  REQUIRE(empty_text.insert_embed(1, Any{image}, AnyMap{}).has_value());
+  CHECK_EQ(hex_of(explicit_empty.encode_state_as_update()), expected);
 }
 
 TEST_CASE("a map refuses keys and values a peer could not read back") {

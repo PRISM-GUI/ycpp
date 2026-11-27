@@ -295,15 +295,15 @@ void TextRef::restore(Doc::Container& container, Pos& pos, AnyMap& negated) cons
 }
 
 void TextRef::write(Doc::Container& container, Pos& pos, Content content,
-                    const AnyMap& attributes) const {
+                    const AnyMap* attributes) const {
   AnyMap filled = map_with(doc_->memory_);
-  if (attributes.entries.empty()) {
+  if (attributes == nullptr) {
     // YText.insert with no attributes inherits the run's: insertText only nulls what the caller named.
     for (const auto& entry : pos.attributes.entries) {
       attr_set(filled, entry.first, entry.second, doc_->memory_);
     }
   } else {
-    for (const auto& entry : attributes.entries) {
+    for (const auto& entry : attributes->entries) {
       attr_set(filled, entry.first, entry.second, doc_->memory_);
     }
     for (const auto& entry : pos.attributes.entries) {
@@ -559,13 +559,24 @@ std::string TextRef::to_string() const {
   return text;
 }
 
+std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view text) {
+  return insert_text(index, text, nullptr);
+}
+
 std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view text,
                                            const AnyMap& attributes) {
+  return insert_text(index, text, &attributes);
+}
+
+std::expected<void, Error> TextRef::insert_text(std::size_t index, std::string_view text,
+                                                const AnyMap* attributes) {
   if (doc_ == nullptr) {
     return std::unexpected(Error::unsupported);
   }
-  if (const auto problem = attributes_check(attributes)) {
-    return std::unexpected(*problem);
+  if (attributes != nullptr) {
+    if (const auto problem = attributes_check(*attributes)) {
+      return std::unexpected(*problem);
+    }
   }
   if (!utf8::is_valid(text)) {
     return std::unexpected(Error::malformed);
@@ -573,19 +584,13 @@ std::expected<void, Error> TextRef::insert(std::size_t index, std::string_view t
   if (text.empty()) {
     return {};
   }
-  doc_->begin_local();
-  Doc::Container& container = box();
-  Pos pos = position(container, clamp_position(index), attributes.entries.empty());
   ContentString value{std::pmr::string(text, doc_->memory_), utf8::utf16_length(text).value_or(0)};
-  AnyMap filled = attributes;
-  if (attributes.entries.empty()) {
-    for (const auto& entry : pos.attributes.entries) {
-      attr_set(filled, entry.first, entry.second, doc_->memory_);
-    }
-  }
-  write(container, pos, Content{std::move(value)}, filled);
-  doc_->finish_local();
-  return {};
+  return insert_content(index, Content{std::move(value)}, attributes);
+}
+
+std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& embed) {
+  const AnyMap attributes{};
+  return insert_embed(index, embed, attributes);
 }
 
 std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& embed,
@@ -599,10 +604,15 @@ std::expected<void, Error> TextRef::insert_embed(std::size_t index, const Any& e
   if (const auto problem = attributes_check(attributes)) {
     return std::unexpected(*problem);
   }
+  return insert_content(index, Content{ContentEmbed{embed}}, &attributes);
+}
+
+std::expected<void, Error> TextRef::insert_content(std::size_t index, Content content,
+                                                   const AnyMap* attributes) {
   doc_->begin_local();
   Doc::Container& container = box();
-  Pos pos = position(container, clamp_position(index), attributes.entries.empty());
-  write(container, pos, Content{ContentEmbed{embed}}, attributes);
+  Pos pos = position(container, clamp_position(index), attributes == nullptr);
+  write(container, pos, std::move(content), attributes);
   doc_->finish_local();
   return {};
 }
@@ -693,11 +703,11 @@ std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool
         {
           if (!text.empty()) {
             ContentString value{std::pmr::string(text, doc_->memory_), utf8::utf16_length(text).value_or(0)};
-            write(container, pos, Content{std::move(value)}, attributes);
+            write(container, pos, Content{std::move(value)}, &attributes);
           }
         }
       } else {
-        write(container, pos, Content{ContentEmbed{*insert}}, attributes);
+        write(container, pos, Content{ContentEmbed{*insert}}, &attributes);
       }
     } else if (retain != nullptr) {
       // A negative or oversized count would wrap into a huge unsigned position.

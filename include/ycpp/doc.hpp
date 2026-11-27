@@ -328,6 +328,10 @@ private:
   bool apply_pending();
   bool apply_pending_structs();
   bool apply_pending_deletes();
+  // Yjs stores its pending delete set encoded and re-encodes it, which sorts each client's ranges and
+  // merges the ones that touch. Splitting the text per range instead cuts string items between the
+  // halves of a surrogate pair.
+  void merge_pending_deletes();
   void notify(std::span<const byte> update);
   void remove_observer(std::uint64_t id);
 

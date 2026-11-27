@@ -32,12 +32,16 @@ public:
   // A Quill delta as Yjs's YText.toDelta produces it: {insert}, {retain, attributes} and {delete}.
   std::vector<Any> to_delta() const;
 
-  // `attributes` maps a name to an Any; Any{nullptr} is JavaScript's null, which removes the
-  // attribute. Positions past the end are clamped, as Yjs does.
+  // An insert with no attributes inherits the ones in force at `index`; one given a map, even an
+  // empty one, replaces them and so turns off every attribute the map leaves out. Any{nullptr} is
+  // JavaScript's null. Positions past the end are clamped, as Yjs does. YText.insertEmbed passes
+  // `attributes || {}`, so an embed never inherits the run's formatting.
+  std::expected<void, Error> insert(std::size_t index, std::string_view text);
   std::expected<void, Error> insert(std::size_t index, std::string_view text,
-                                    const AnyMap& attributes = {});
+                                    const AnyMap& attributes);
+  std::expected<void, Error> insert_embed(std::size_t index, const Any& embed);
   std::expected<void, Error> insert_embed(std::size_t index, const Any& embed,
-                                         const AnyMap& attributes = {});
+                                         const AnyMap& attributes);
   void erase(std::size_t index, std::size_t length);
   std::expected<void, Error> format(std::size_t index, std::size_t length,
                                    const AnyMap& attributes = {});
@@ -74,7 +78,11 @@ private:
   void attributes_before(Pos& pos) const;
   void style(Doc::Container& box, Pos& pos, const AnyMap& attributes, AnyMap& negated) const;
   void restore(Doc::Container& box, Pos& pos, AnyMap& negated) const;
-  void write(Doc::Container& box, Pos& pos, Content content, const AnyMap& attributes) const;
+  void write(Doc::Container& box, Pos& pos, Content content, const AnyMap* attributes) const;
+  std::expected<void, Error> insert_text(std::size_t index, std::string_view text,
+                                         const AnyMap* attributes);
+  std::expected<void, Error> insert_content(std::size_t index, Content content,
+                                            const AnyMap* attributes);
   void rewrite(Doc::Container& box, Pos& pos, std::uint32_t length,
                const AnyMap& attributes) const;
   void remove(Doc::Container& box, Pos& pos, std::uint32_t length) const;

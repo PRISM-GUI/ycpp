@@ -242,11 +242,17 @@ Connection Doc::on_update(UpdateHandler handler, void* context) {
 
 namespace {
 
-// What the streaming apply accumulates: the document, and whether any struct landed.
+// What the streaming apply accumulates: the document, the structs that cannot land yet, and whether
+// any struct was integrated.
 struct StreamedApply {
   Doc* doc;
+  std::pmr::vector<Struct> incoming;
   bool changed = false;
 };
+
+std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
+                                            std::pmr::vector<Struct> newer,
+                                            std::pmr::memory_resource* memory);
 
 }
 
@@ -256,7 +262,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   // inside a user transaction (which would otherwise make the whole transaction look local).
   const bool was_applying = applying_remote_;
   applying_remote_ = true;
-  StreamedApply streamed{this, false};
+  StreamedApply streamed{this, std::pmr::vector<Struct>(memory_), false};
   auto deletes = stream_update(
       update, memory_,
       // The structs are integrated as they are read: a full state never sits in a second store.
@@ -271,7 +277,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
           case Take::pending:
             // The struct still points into the update's key pool, which dies with it.
             state->doc->adopt_keys(value);
-            state->doc->pending_structs_.push_back(std::move(value));
+            state->incoming.push_back(std::move(value));
             break;
         }
       },
@@ -303,11 +309,13 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
       }
     }
   }
-  if (!pending_structs_.empty()) {
-    // Yjs merges its pending structs into one update and re-applies that, so the copies an update
-    // repeats are dropped and overlaps are trimmed before anything is integrated; integrating every
-    // copy would split items at origins that only the duplicates mention.
-    pending_structs_ = merged_pending();
+  if (!pending_structs_.empty() || !streamed.incoming.empty()) {
+    // Yjs merges the leftovers of an update into its pending update and re-applies that merged
+    // update, so the copies an update repeats are dropped and overlaps are trimmed before anything
+    // is integrated; integrating every copy would split items at origins only the duplicates
+    // mention. The merged form also decides which boundaries a re-sent state keeps.
+    pending_structs_ =
+        merge_pending_runs(std::move(pending_structs_), std::move(streamed.incoming), memory_);
   }
   if (apply_pending()) {
     changed = true;
@@ -328,6 +336,20 @@ Doc::Take Doc::take_struct(Struct& value) {
   const std::uint32_t state = store_.state_of(id.client);
   const std::uint64_t end = std::uint64_t{id.clock} + length;
   if (end <= state) {
+    // Yjs asks a struct for its missing origins before it decides the struct is a duplicate, and that
+    // question splits the items the origins point into, so a duplicate can still cut an item in two.
+    if (auto* item = std::get_if<Item>(&value)) {
+      adopt_keys(*item);
+      if (missing_client(*item)) {
+        return Take::pending;
+      }
+      if (item->origin.has_value()) {
+        clean_end(*item->origin);
+      }
+      if (item->right_origin.has_value()) {
+        split_at(*item->right_origin);
+      }
+    }
     return Take::known;
   }
   if (id.clock > state) {
@@ -402,7 +424,66 @@ bool Doc::apply_pending_structs() {
   return integrated;
 }
 
+void Doc::merge_pending_deletes() {
+  if (pending_deletes_.size() < 2) {
+    return;
+  }
+  // Yjs re-encodes its pending delete set, which sorts each client's ranges and merges the ones that
+  // touch, and keeps the clients in the order they were first added. Two ranges that arrive apart
+  // would otherwise be deleted separately, splitting a string item between the halves of a surrogate
+  // pair where the merged range splits in front of it.
+  struct Entry {
+    PendingDelete range;
+    std::size_t client_first;
+  };
+  std::pmr::vector<Entry> entries(memory_);
+  entries.reserve(pending_deletes_.size());
+  for (std::size_t index = 0; index < pending_deletes_.size(); ++index) {
+    entries.push_back(Entry{pending_deletes_[index], index});
+  }
+  const auto by_client = [](const Entry& left, const Entry& right) {
+    return left.range.client != right.range.client
+               ? left.range.client < right.range.client
+               : left.client_first < right.client_first;
+  };
+  std::sort(entries.begin(), entries.end(), by_client);
+  for (std::size_t start = 0; start < entries.size();) {
+    std::size_t end = start;
+    while (end < entries.size() && entries[end].range.client == entries[start].range.client) {
+      ++end;
+    }
+    // The entries of a client are ordered by their position in the list, so the first one is the
+    // client's first appearance.
+    const std::size_t client_first = entries[start].client_first;
+    for (std::size_t index = start; index < end; ++index) {
+      entries[index].client_first = client_first;
+    }
+    start = end;
+  }
+  std::sort(entries.begin(), entries.end(), [](const Entry& left, const Entry& right) {
+    return left.client_first != right.client_first ? left.client_first < right.client_first
+                                                   : left.range.clock < right.range.clock;
+  });
+
+  std::pmr::vector<PendingDelete> merged(memory_);
+  merged.reserve(entries.size());
+  for (const Entry& entry : entries) {
+    if (!merged.empty() && merged.back().client == entry.range.client) {
+      PendingDelete& last = merged.back();
+      const std::uint64_t last_end = std::uint64_t{last.clock} + last.len;
+      const std::uint64_t end = std::uint64_t{entry.range.clock} + entry.range.len;
+      if (last_end >= entry.range.clock) {
+        last.len = static_cast<std::uint32_t>(std::max(last_end, end) - last.clock);
+        continue;
+      }
+    }
+    merged.push_back(entry.range);
+  }
+  pending_deletes_ = std::move(merged);
+}
+
 bool Doc::apply_pending_deletes() {
+  merge_pending_deletes();
   bool progress = false;
   std::size_t write = 0;
   for (std::size_t read = 0; read < pending_deletes_.size(); ++read) {
@@ -511,6 +592,82 @@ Struct struct_tail(Struct value, std::uint32_t diff, std::pmr::memory_resource* 
   item.id.clock += diff;
   item.origin = ID{item.id.client, static_cast<std::uint32_t>(item.id.clock - 1)};
   return value;
+}
+
+// mergeUpdatesV2 walks two updates as runs: it writes the run whose first struct has the lowest
+// clock and follows it while the clocks stay contiguous. A range that arrives twice therefore keeps
+// the boundaries of the run that starts below the other copy, which is how a document that receives
+// a coarse copy first and a finer one later ends up re-sending the finer one.
+std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
+                                            std::pmr::vector<Struct> newer,
+                                            std::pmr::memory_resource* memory) {
+  const auto by_clock = [](const Struct& lhs, const Struct& rhs) {
+    if (struct_client(lhs) != struct_client(rhs)) {
+      return struct_client(lhs) < struct_client(rhs);
+    }
+    return struct_clock(lhs) < struct_clock(rhs);
+  };
+  const auto end_of = [](const Struct& value) {
+    return std::uint64_t{struct_clock(value)} + struct_length(value);
+  };
+  std::stable_sort(older.begin(), older.end(), by_clock);
+  std::stable_sort(newer.begin(), newer.end(), by_clock);
+  std::pmr::vector<Struct> merged(memory);
+  merged.reserve(older.size() + newer.size());
+  const auto merge_client = [&](std::size_t old_begin, std::size_t old_end, std::size_t new_begin,
+                                std::size_t new_end) {
+    std::size_t i = old_begin;
+    std::size_t j = new_begin;
+    std::uint64_t cursor = 0;
+    while (i < old_end || j < new_end) {
+      while (i < old_end && end_of(older[i]) <= cursor) {
+        ++i;
+      }
+      while (j < new_end && end_of(newer[j]) <= cursor) {
+        ++j;
+      }
+      if (i == old_end && j == new_end) {
+        return;
+      }
+      const bool from_old =
+          j == new_end || (i < old_end && struct_clock(older[i]) <= struct_clock(newer[j]));
+      std::size_t& index = from_old ? i : j;
+      const std::size_t limit = from_old ? old_end : new_end;
+      auto& source = from_old ? older : newer;
+      Struct value = std::move(source[index++]);
+      if (struct_clock(value) < cursor) {
+        value = struct_tail(std::move(value), static_cast<std::uint32_t>(cursor - struct_clock(value)),
+                            memory);
+      }
+      merged.push_back(std::move(value));
+      std::uint64_t end = end_of(merged.back());
+      while (index < limit && struct_clock(source[index]) == end) {
+        merged.push_back(std::move(source[index++]));
+        end = end_of(merged.back());
+      }
+      cursor = end;
+    }
+  };
+  std::size_t old_index = 0;
+  std::size_t new_index = 0;
+  while (old_index < older.size() || new_index < newer.size()) {
+    const std::uint64_t old_client = old_index < older.size() ? struct_client(older[old_index]) : 0;
+    const std::uint64_t new_client = new_index < newer.size() ? struct_client(newer[new_index]) : 0;
+    const std::uint64_t client = old_index == older.size() ? new_client
+                                 : new_index == newer.size() ? old_client
+                                                             : std::min(old_client, new_client);
+    const auto not_client = [client](const Struct& value) { return struct_client(value) != client; };
+    const std::size_t old_end = static_cast<std::size_t>(
+        std::find_if(older.begin() + static_cast<std::ptrdiff_t>(old_index), older.end(), not_client) -
+        older.begin());
+    const std::size_t new_end = static_cast<std::size_t>(
+        std::find_if(newer.begin() + static_cast<std::ptrdiff_t>(new_index), newer.end(), not_client) -
+        newer.begin());
+    merge_client(old_index, old_end, new_index, new_end);
+    old_index = old_end;
+    new_index = new_end;
+  }
+  return merged;
 }
 
 }
