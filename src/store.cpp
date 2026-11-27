@@ -79,18 +79,31 @@ std::uint32_t StructStore::state_of(std::uint64_t client) const {
 }
 
 std::optional<ItemRef> StructStore::locate(ID id) const {
-  const ClientStructs* entry = find(id.client);
-  if (entry == nullptr || entry->structs.empty()) {
-    return std::nullopt;
+  const ClientStructs* entry = nullptr;
+  // Most lookups come from a walk that just resolved the struct before this one, or repeat the map
+  // value it read a moment ago. With the cursor, the block lookup and the binary search both go away.
+  if (hint_client_ < clients.size() && clients[hint_client_].client == id.client) {
+    entry = &clients[hint_client_];
+    const auto fits = [entry, clock = id.clock](std::size_t index) {
+      if (index >= entry->structs.size()) {
+        return false;
+      }
+      const Struct& value = entry->structs[index];
+      const std::uint32_t start = struct_clock(value);
+      return start <= clock && clock < start + struct_length(value);
+    };
+    for (const std::size_t candidate : {hint_struct_, hint_struct_ + 1}) {
+      if (fits(candidate)) {
+        hint_struct_ = candidate;
+        return ItemRef{static_cast<std::uint32_t>(hint_client_),
+                       static_cast<std::uint32_t>(candidate)};
+      }
+    }
   }
-  // Most lookups repeat the neighbourhood of the last one (a map write resolves the same value it
-  // just read). A stale hint only costs the binary search below.
-  if (hint_client_ < clients.size() && clients[hint_client_].client == id.client &&
-      hint_struct_ < entry->structs.size()) {
-    const Struct& candidate = entry->structs[hint_struct_];
-    const std::uint32_t clock = struct_clock(candidate);
-    if (clock <= id.clock && id.clock < clock + struct_length(candidate)) {
-      return ItemRef{static_cast<std::uint32_t>(hint_client_), static_cast<std::uint32_t>(hint_struct_)};
+  if (entry == nullptr) {
+    entry = find(id.client);
+    if (entry == nullptr || entry->structs.empty()) {
+      return std::nullopt;
     }
   }
   // The first struct starting after id.clock, then the one before it.
