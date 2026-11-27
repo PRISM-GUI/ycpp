@@ -1,4 +1,4 @@
-option('array', type: 'feature', value: 'disabled', description: 'Array type and API')
+option('array', type: 'feature', value: 'enabled', description: 'Array type and API')
 option('text', type: 'feature', value: 'enabled',
   description: 'Text type with formatting (phase 3); a map-only build can disable it')
 option('xml', type: 'feature', value: 'disabled', description: 'Xml fragment, element and text types')

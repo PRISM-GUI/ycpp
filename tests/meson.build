@@ -25,7 +25,11 @@ test_sources = {
   'differential': 'test_differential.cpp',
   'monkey': 'test_monkey.cpp',
   'observe_race': 'test_observe_race.cpp',
+  'pending': 'test_pending.cpp',
 }
+if get_option('array').enabled()
+  test_sources += {'array': 'test_array.cpp'}
+endif
 if get_option('text').enabled()
   test_sources += {'text': 'test_text.cpp'}
   test_sources += {'text_remote': 'test_text_remote.cpp'}

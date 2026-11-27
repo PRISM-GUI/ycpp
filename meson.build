@@ -37,6 +37,10 @@ ycpp_sources = files(
   'src/json_parse.cpp',
 )
 
+if get_option('array').enabled()
+  ycpp_sources += files('src/array.cpp')
+endif
+
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))
 
 ycpp_lib = library(

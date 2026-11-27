@@ -74,6 +74,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size)
     __builtin_trap();
   }
 
+  // The delivered state must survive a round trip through its own encoding. This is checked before
+  // the local probes below: a delete set that arrived ahead of the structs it covers is pending, and
+  // then the live document keeps the values written afterwards while its own encoding deletes them.
+  // Yjs behaves the same way, so the post-probe state is not something to compare.
+  ycpp::Doc copy(2, true);
+  copy.apply_update(doc.encode_state_as_update());
+  if (copy.to_json("root") != doc.to_json("root")) {
+    __builtin_trap();
+  }
+
   // The whole read side has to survive the state a hostile update produced.
   (void)doc.state_vector();
   (void)doc.to_json("root");
@@ -85,11 +95,5 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size)
 
   probe_text(doc, update);
 
-  // A document fed its own encoding must still agree with itself after the probes.
-  ycpp::Doc copy(2, true);
-  copy.apply_update(doc.encode_state_as_update());
-  if (copy.to_json("root") != doc.to_json("root")) {
-    __builtin_trap();
-  }
   return 0;
 }
