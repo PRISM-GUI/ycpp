@@ -16,6 +16,9 @@
 
 #include "ycpp/content.hpp"
 #include "ycpp/json.hpp"
+#include "ycpp/doc.hpp"
+#include "ycpp/map.hpp"
+#include "ycpp/text.hpp"
 #include "ycpp/update.hpp"
 
 using namespace ycpp;
@@ -613,4 +616,46 @@ TEST_CASE("decode_update keeps the last of many client blocks") {
   const auto* gc = std::get_if<Gc>(&entry->structs.front());
   REQUIRE(gc != nullptr);
   CHECK_EQ(gc->len, 7u);
+}
+
+TEST_CASE("the arena mirrors every client's structs") {
+  const auto id_of = [](const ycpp::Struct& value) {
+    if (const auto* item = std::get_if<ycpp::Item>(&value)) {
+      return item->id;
+    }
+    if (const auto* gc = std::get_if<ycpp::Gc>(&value)) {
+      return gc->id;
+    }
+    return std::get<ycpp::Skip>(value).id;
+  };
+  // A mixed workload leaves splits, merges, deletes and collected structs behind.
+  ycpp::Doc doc(77);
+  ycpp::MapRef map = doc.map("root");
+  REQUIRE(map.set("a", Any{1}).has_value());
+  REQUIRE(map.set("b", Any{std::string_view("two")}).has_value());
+  REQUIRE(map.set("a", Any{3}).has_value());
+  REQUIRE(map.map("nested").set("inner", Any{true}).has_value());
+  ycpp::TextRef text = doc.text("body");
+  REQUIRE(text.insert(0, "hello").has_value());
+  REQUIRE(text.format(1, 3, ycpp::AnyMap{}).has_value());
+  text.erase(0, 2);
+
+  const auto update = ycpp::decode_update(doc.encode_state_as_update());
+  REQUIRE(update.has_value());
+  ycpp::StructStore& store = const_cast<ycpp::StructStore&>(update->store);
+  store.rebuild_arena();
+
+  for (const ycpp::StructStore::ClientStructs& block : store.clients) {
+    const std::span<const ycpp::Slot> slots = store.slots_of(block.client);
+    REQUIRE_EQ(slots.size(), block.structs.size());
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+      if (index > 0) {
+        CHECK_LT(slots[index - 1], slots[index]);
+      }
+      const ycpp::Struct& mirrored = store.struct_at_slot(slots[index]);
+      CHECK_EQ(ycpp::struct_clock(mirrored), ycpp::struct_clock(block.structs[index]));
+      CHECK_EQ(ycpp::struct_length(mirrored), ycpp::struct_length(block.structs[index]));
+      CHECK(store.slot_of(id_of(mirrored)) == slots[index]);
+    }
+  }
 }

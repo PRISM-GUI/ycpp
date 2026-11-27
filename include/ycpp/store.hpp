@@ -20,6 +20,12 @@ struct StructStore {
     StructArray structs;
   };
 
+  // One client's structs as arena slots, in clock order.
+  struct ClientSlots {
+    std::uint64_t client = 0;
+    std::pmr::vector<Slot> slots;
+  };
+
   explicit StructStore(std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
 
   const ClientStructs* find(std::uint64_t client) const;
@@ -43,6 +49,18 @@ struct StructStore {
   const Item* item_containing(ID id) const;
 
   std::pmr::vector<ClientStructs> clients;
+
+  // Step 1 of the arena move: every struct also lives in one append-only array, and each client keeps
+  // the slots of its own structs in clock order. Nothing reads these yet, so they can only be built by
+  // rebuild_arena() and never drift from `clients`.
+  std::pmr::vector<Struct> arena;
+  std::pmr::vector<ClientSlots> slot_index;
+  void rebuild_arena();
+  std::span<const Slot> slots_of(std::uint64_t client) const;
+  Slot slot_of(ID id) const;
+  Struct& struct_at_slot(Slot slot);
+  const Struct& struct_at_slot(Slot slot) const;
+  Item* item_at_slot(Slot slot);
 
 private:
   // The last struct locate() landed on, revalidated before use.

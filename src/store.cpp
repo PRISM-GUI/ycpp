@@ -14,6 +14,53 @@ bool same_client(const StructStore::ClientStructs& entry, std::uint64_t client) 
 
 }
 
+// The arena is the store's future home: items linked by slot instead of by id, so a neighbour hop is
+// one indexed load. Step 1 only builds it alongside the id-keyed arrays; readers follow in step 2.
+void StructStore::rebuild_arena() {
+  arena.clear();
+  slot_index.clear();
+  for (ClientStructs& block : clients) {
+    if (block.structs.empty()) {
+      continue;
+    }
+    slot_index.push_back(ClientSlots{block.client, std::pmr::vector<Slot>(clients.get_allocator().resource())});
+    std::pmr::vector<Slot>& slots = slot_index.back().slots;
+    slots.reserve(block.structs.size());
+    for (const Struct& value : block.structs) {
+      slots.push_back(static_cast<Slot>(arena.size()));
+      arena.push_back(value);
+    }
+  }
+}
+
+std::span<const Slot> StructStore::slots_of(std::uint64_t client) const {
+  const auto position = std::lower_bound(slot_index.begin(), slot_index.end(), client,
+                                        [](const ClientSlots& entry, std::uint64_t wanted) {
+                                          return entry.client < wanted;
+                                        });
+  if (position == slot_index.end() || position->client != client) {
+    return {};
+  }
+  return position->slots;
+}
+
+Slot StructStore::slot_of(ID id) const {
+  const auto ref = locate(id);
+  if (!ref) {
+    return no_slot;
+  }
+  const std::span<const Slot> slots = slots_of(id.client);
+  return ref->struct_index < slots.size() ? slots[ref->struct_index] : no_slot;
+}
+
+Struct& StructStore::struct_at_slot(Slot slot) { return arena[slot]; }
+
+const Struct& StructStore::struct_at_slot(Slot slot) const { return arena[slot]; }
+
+Item* StructStore::item_at_slot(Slot slot) {
+  return slot < arena.size() ? std::get_if<Item>(&arena[slot]) : nullptr;
+}
+
 std::uint32_t struct_length(const Struct& value) {
   if (const auto* item = std::get_if<Item>(&value)) {
     return content_length(item->content);
@@ -58,7 +105,8 @@ std::size_t struct_index_at(const StructStore::ClientStructs& block, std::uint32
   return low == 0 ? 0 : low - 1;
 }
 
-StructStore::StructStore(std::pmr::memory_resource* memory) : clients(memory) {}
+StructStore::StructStore(std::pmr::memory_resource* memory)
+    : clients(memory), arena(memory), slot_index(memory) {}
 
 const StructStore::ClientStructs* StructStore::find(std::uint64_t client) const {
   const auto match = std::lower_bound(clients.begin(), clients.end(), client, same_client);
