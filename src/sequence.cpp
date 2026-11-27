@@ -193,7 +193,7 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
     nearest->timestamp = ++marker_clock_;
   }
 
-  while (position != no_slot) {
+  for (std::size_t steps = store_.slot_count(); position != no_slot && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(position);
     if (item == nullptr || item->right == no_slot || start >= index) {
       break;
@@ -208,7 +208,7 @@ std::optional<Doc::MarkerPosition> Doc::find_marker(const Container& box, std::u
     position = item->right;
   }
 
-  while (position != no_slot) {
+  for (std::size_t steps = store_.slot_count(); position != no_slot && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(position);
     if (item == nullptr || item->left == no_slot || start <= index) {
       break;
@@ -248,7 +248,7 @@ void Doc::update_marker_changes(const Container& box, std::uint32_t index, std::
         const Item* first = marker_item(marker);
         cursor = first == nullptr ? no_slot : marker.slot;
       }
-      while (cursor != no_slot) {
+      for (std::size_t steps = store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
         const Item* item = store_.item_at_slot(cursor);
         if (item == nullptr || visible(*item) || item->left == no_slot) {
           if (item == nullptr || item->left == no_slot) {
@@ -333,7 +333,7 @@ void Doc::erase_into(Container& box, std::uint32_t index, std::uint32_t length) 
     index = index > marker->index ? index - marker->index : 0;
   }
 
-  while (node != no_slot && index > 0) {
+  for (std::size_t steps = store_.slot_count(); node != no_slot && index > 0 && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;
@@ -422,7 +422,7 @@ Slot Doc::sequence_position(Container& box, std::uint32_t index) {
       // something a reader can see.
       const Item* found = store_.item_at_slot(node);
       node = found == nullptr ? no_slot : found->left;
-      while (node != no_slot) {
+      for (std::size_t steps = store_.slot_count(); node != no_slot && steps != 0; --steps) {
         const Item* previous = store_.item_at_slot(node);
         if (previous == nullptr) {
           node = no_slot;
@@ -439,7 +439,7 @@ Slot Doc::sequence_position(Container& box, std::uint32_t index) {
     }
   }
 
-  while (node != no_slot) {
+  for (std::size_t steps = store_.slot_count(); node != no_slot && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;
@@ -487,7 +487,7 @@ std::optional<Doc::SequenceElement> Doc::sequence_element(std::optional<ID> pare
     node = marker->item;
     remaining = remaining > marker->index ? remaining - marker->index : 0;
   }
-  while (node != no_slot) {
+  for (std::size_t steps = store_.slot_count(); node != no_slot && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       return std::nullopt;
@@ -529,7 +529,7 @@ std::vector<Any> Doc::sequence_slice(std::optional<ID> parent, std::string_view 
   std::ptrdiff_t remaining = std::min(to, length) - from;
   std::vector<Any> result;
   Slot node = box->start;
-  while (node != no_slot && remaining > 0) {
+  for (std::size_t steps = store_.slot_count(); node != no_slot && remaining > 0 && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(node);
     if (item == nullptr) {
       break;

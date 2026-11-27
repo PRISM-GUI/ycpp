@@ -30,9 +30,9 @@ Item shifted_item(const Item& item, std::uint32_t offset, std::pmr::memory_resou
   return shifted;
 }
 
-// createDeleteSetFromStructStore: deleted structs of a client become merged ranges.
-DeleteSet delete_set_from_store(const StructStore& store, std::pmr::memory_resource* memory) {
-  DeleteSet set(memory);
+// createDeleteSetFromStructStore: deleted structs of a client become merged ranges. Fills `set` in
+// place, so a document that re-derives its set after every write keeps the buffers it already has.
+void write_delete_set(const StructStore& store, DeleteSet& set) {
   for (const StructStore::ClientStructs& block : store.clients) {
     std::optional<DeleteRange> run;
     // Appending each run and canonicalizing once is what decoding does; `add` would re-sort the
@@ -61,7 +61,6 @@ DeleteSet delete_set_from_store(const StructStore& store, std::pmr::memory_resou
     flush(block.client);
   }
   set.canonicalize();
-  return set;
 }
 
 }
@@ -69,7 +68,8 @@ DeleteSet delete_set_from_store(const StructStore& store, std::pmr::memory_resou
 // The delete set of the whole store, derived at most once per change to the deleted clocks.
 const DeleteSet& Doc::deletes() const {
   if (!deletes_valid_) {
-    deletes_cache_ = delete_set_from_store(store_, memory_);
+    deletes_cache_.clear();
+    write_delete_set(store_, deletes_cache_);
     deletes_valid_ = true;
   }
   return deletes_cache_;

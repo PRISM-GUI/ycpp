@@ -286,6 +286,7 @@ void keep_last_client_block(StructStore& store) {
     }
   }
   blocks = std::move(kept);
+  store.reindex_clients();
 }
 
 struct ContentWriter {

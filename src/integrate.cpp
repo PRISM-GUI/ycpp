@@ -238,7 +238,7 @@ std::optional<Slot> Doc::key_head(const Container& box, std::string_view key) co
     return std::nullopt;
   }
   std::optional<Slot> head = store_.locate(*current);
-  while (head.has_value()) {
+  for (std::size_t steps = store_.slot_count(); head.has_value() && steps != 0; --steps) {
     const Item* node = store_.item_at_slot(*head);
     if (node == nullptr || node->left == no_slot) {
       break;
@@ -526,7 +526,7 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
     return;
   }
   Slot cursor = box->start;
-  while (cursor != no_slot) {
+  for (std::size_t steps = store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
@@ -536,7 +536,7 @@ void Doc::collect_children(ID parent, std::pmr::vector<ID>& ids) {
   }
   for (const KeyIndex::Entry& entry : box->keys.entries()) {
     Slot value = store_.slot_of(entry.id);
-    while (value != no_slot) {
+    for (std::size_t steps = store_.slot_count(); value != no_slot && steps != 0; --steps) {
       const Item* item = store_.item_at_slot(value);
       if (item == nullptr) {
         break;
@@ -888,7 +888,14 @@ std::size_t Doc::merge_with_lefts(StructStore::ClientStructs& block, std::size_t
     merge_into(slots[index], slots[at]);
   }
   for (std::size_t at = index + 1; at <= position; ++at) {
-    store_.release(slots[at]);
+    // Only an item's slot is safe to hand out again: merge_into rewires the neighbours that name it.
+    // A merged Gc has no links of its own, but an item spliced in from another container by a hostile
+    // origin can still name it, so its slot stays tombstoned rather than being reused for a stranger.
+    if (std::holds_alternative<Item>(store_.at(slots[at]))) {
+      store_.release(slots[at]);
+    } else {
+      store_.at(slots[at]) = Struct{};
+    }
   }
   slots.erase(slots.begin() + static_cast<std::ptrdiff_t>(index + 1),
               slots.begin() + static_cast<std::ptrdiff_t>(position + 1));

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ycpp/id.hpp"
+#include "ycpp/index.hpp"
 #include "ycpp/item.hpp"
 
 namespace ycpp {
@@ -92,10 +93,15 @@ struct StructStore {
   // Decoding appends block by block: begin_block starts a client's block, append fills it. The
   // caller feeds structs in clock order, which is what the wire guarantees.
   void begin_block(std::uint64_t client);
+  // Rebuilds the client lookup after `clients` was reordered or rebuilt wholesale.
+  void reindex_clients();
   Slot append(Struct value);
 
   // Frees a slot whose struct was merged into a neighbour.
   void release(Slot slot);
+  // Every slot ever allocated (released ones included): a walk that follows links bounds its steps
+  // by this, so a corrupted link cannot make it loop forever.
+  std::size_t slot_count() const { return slot_count_; }
 
   const Struct& at(Slot slot) const { return chunk_of(slot)[slot % chunk_size]; }
   Struct& at(Slot slot) { return chunk_of(slot)[slot % chunk_size]; }
@@ -108,6 +114,9 @@ struct StructStore {
   Item* item_at_slot(Slot slot);
   const Item* item_at_slot(Slot slot) const;
 
+  // Blocks in the order their first struct arrived, not by client: a hostile update can name clients
+  // in descending order, and keeping them sorted would memmove the whole vector per block (O(n^2)).
+  // Lookups probe `client_table_`; encoding sorts the blocks it writes by itself.
   std::pmr::vector<ClientStructs> clients;
 
   // Every live struct, plus the slots released by a merge, which wait here for reuse. Chunked so a
@@ -116,6 +125,8 @@ struct StructStore {
   static constexpr std::size_t chunk_size = 64;
   std::pmr::vector<Struct*> chunks;
   std::pmr::vector<Slot> free_slots;
+  // client id -> index in `clients`.
+  IndexTable client_table_;
 
   std::span<const Slot> slots_of(std::uint64_t client) const;
   // no_slot when no struct covers the clock.

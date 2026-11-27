@@ -2,6 +2,7 @@
 #include "ycpp/store.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <new>
 #include <utility>
 
@@ -9,9 +10,6 @@ namespace ycpp {
 
 namespace {
 
-bool same_client(const StructStore::ClientStructs& entry, std::uint64_t client) {
-  return entry.client < client;
-}
 
 }
 
@@ -94,7 +92,7 @@ std::size_t struct_index_at(const StructStore::ClientStructs& block, std::uint32
 }
 
 StructStore::StructStore(std::pmr::memory_resource* memory)
-    : clients(memory), chunks(memory), free_slots(memory), memory_(memory) {}
+    : clients(memory), chunks(memory), free_slots(memory), client_table_(memory), memory_(memory) {}
 
 StructStore::~StructStore() { free_chunks(); }
 
@@ -112,6 +110,7 @@ StructStore::StructStore(StructStore&& other) noexcept
     : clients(std::move(other.clients)),
       chunks(std::move(other.chunks)),
       free_slots(std::move(other.free_slots)),
+      client_table_(std::move(other.client_table_)),
       memory_(other.memory_),
       slot_count_(other.slot_count_),
       hint_client_(other.hint_client_),
@@ -129,6 +128,7 @@ StructStore& StructStore::operator=(StructStore&& other) noexcept {
   clients = std::move(other.clients);
   chunks = std::move(other.chunks);
   free_slots = std::move(other.free_slots);
+  client_table_ = std::move(other.client_table_);
   memory_ = other.memory_;
   slot_count_ = other.slot_count_;
   hint_client_ = other.hint_client_;
@@ -145,14 +145,27 @@ void StructStore::rebind() {
   }
 }
 
+namespace {
+
+std::uint64_t client_hash(std::uint64_t client) { return hash_id(ID{client, 0}); }
+
+}
+
 const StructStore::ClientStructs* StructStore::find(std::uint64_t client) const {
-  const auto match = std::lower_bound(clients.begin(), clients.end(), client, same_client);
-  return match == clients.end() || match->client != client ? nullptr : &*match;
+  // A document usually writes to one client at a time, and that block is the last one added; the probe
+  // below costs a hash for a single compare this way.
+  if (!clients.empty() && clients.back().client == client) {
+    return &clients.back();
+  }
+  const std::optional<std::size_t> index =
+      client_table_.find(client_hash(client), [&](std::size_t candidate) {
+        return clients[candidate].client == client;
+      });
+  return index.has_value() ? &clients[*index] : nullptr;
 }
 
 StructStore::ClientStructs* StructStore::find(std::uint64_t client) {
-  const auto match = std::lower_bound(clients.begin(), clients.end(), client, same_client);
-  return match == clients.end() || match->client != client ? nullptr : &*match;
+  return const_cast<ClientStructs*>(std::as_const(*this).find(client));
 }
 
 std::uint32_t StructStore::state_of(std::uint64_t client) const {
@@ -219,6 +232,11 @@ Slot StructStore::allocate() {
     free_slots.pop_back();
     return slot;
   }
+  // no_slot is the "absent neighbour" sentinel, so the slot space stops one short of 2^32. A document
+  // that large is out of memory long before, but wrapping here would turn links into nonsense.
+  if (slot_count_ >= no_slot) {
+    std::abort();
+  }
   const Slot slot = static_cast<Slot>(slot_count_++);
   if (slot % chunk_size == 0) {
     auto* chunk =
@@ -238,23 +256,36 @@ void StructStore::release(Slot slot) {
 
 Slot StructStore::insert(Struct value) {
   const std::uint64_t client = struct_client(value);
-  auto position = std::lower_bound(clients.begin(), clients.end(), client, same_client);
-  if (position == clients.end() || position->client != client) {
-    position = clients.insert(
-        position, ClientStructs{client, StructList(this, clients.get_allocator().resource())});
+  if (find(client) == nullptr) {
+    clients.push_back(ClientStructs{client, StructList(this, clients.get_allocator().resource())});
+    client_table_.reserve(clients.size(), [this](std::size_t index) {
+      return client_hash(clients[index].client);
+    });
+    client_table_.insert(client_hash(client), clients.size() - 1);
   }
-  StructList& structs = position->structs;
+  ClientStructs& block = *find(client);
+  StructList& structs = block.structs;
   const std::uint32_t clock = struct_clock(value);
   // A decoded block arrives in clock order, so appending is the common case; a split or a late
   // struct searches.
   std::size_t where = structs.size();
   if (where > 0 && struct_clock(structs[where - 1]) > clock) {
-    where = struct_index_at(*position, clock) + 1;
+    where = struct_index_at(block, clock) + 1;
   }
   const Slot slot = allocate();
   at(slot) = std::move(value);
   structs.slots.insert(structs.slots.begin() + static_cast<std::ptrdiff_t>(where), slot);
   return slot;
+}
+
+void StructStore::reindex_clients() {
+  client_table_.clear();
+  client_table_.reserve(clients.size(), [this](std::size_t index) {
+    return client_hash(clients[index].client);
+  });
+  for (std::size_t index = 0; index < clients.size(); ++index) {
+    client_table_.insert(client_hash(clients[index].client), index);
+  }
 }
 
 void StructStore::begin_block(std::uint64_t client) {

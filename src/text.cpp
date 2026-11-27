@@ -181,7 +181,7 @@ void TextRef::attributes_before(Pos& pos) const {
   std::pmr::vector<std::string_view> decided(doc()->memory_);
   const Item* node = doc()->store_.item_at_slot(pos.right);
   Slot cursor = node == nullptr ? no_slot : node->left;
-  while (cursor != no_slot) {
+  for (std::size_t steps = doc()->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
     const Item* left = doc()->store_.item_at_slot(cursor);
     if (left == nullptr) {
       break;
@@ -432,7 +432,7 @@ std::string TextRef::to_string() const {
     return text;
   }
   Slot cursor = found->start;
-  while (cursor != no_slot) {
+  for (std::size_t steps = doc()->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
     const Item* node = doc()->store_.item_at_slot(cursor);
     if (node == nullptr) {
       break;
@@ -667,7 +667,7 @@ std::vector<Any> TextRef::to_delta() const {
     }
   };
   Slot cursor = found->start;
-  while (cursor != no_slot) {
+  for (std::size_t steps = doc()->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
     const Item* item = doc()->store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
@@ -747,7 +747,7 @@ std::vector<Any> TextRef::delta(Doc& doc, const Doc::Container& box, const State
     }
   };
   Slot cursor = box.start;
-  while (cursor != no_slot) {
+  for (std::size_t steps = doc.store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
     const Item* item = doc.store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;
@@ -912,7 +912,7 @@ std::string Doc::text_value(std::optional<ID> parent, std::string_view name) con
   std::string text;
   const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
   Slot cursor = box == nullptr ? no_slot : box->start;
-  while (cursor != no_slot) {
+  for (std::size_t steps = store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
     const Item* item = store_.item_at_slot(cursor);
     if (item == nullptr) {
       break;

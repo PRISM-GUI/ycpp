@@ -1015,3 +1015,26 @@ TEST_CASE("slot links agree with every client's struct list") {
     }
   }
 }
+
+TEST_CASE("an update naming its clients in descending order applies in linear time") {
+  // A hostile update can carry one block per client, in descending client order. Keeping the store's
+  // blocks sorted would memmove the whole vector per block (O(n^2)); they are kept in arrival order
+  // behind a hash index instead.
+  constexpr std::uint64_t clients = 100000;
+  DecodedUpdate update{StructStore(), DeleteSet(), KeyPool()};
+  for (std::uint64_t offset = 0; offset < clients; ++offset) {
+    const std::uint64_t client = clients - offset;
+    update.store.begin_block(client);
+    update.store.append(Gc{ID{client, 0}, 1});
+  }
+  Encoder encoder;
+  encode_update(encoder, update);
+
+  Doc doc(1);
+  const auto start = std::chrono::steady_clock::now();
+  REQUIRE(doc.apply_update({encoder.bytes().begin(), encoder.bytes().end()}).has_value());
+  const double elapsed =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  CHECK_LT(elapsed, 1.0);
+  CHECK_EQ(doc.state_vector().get(clients), 1u);
+}
