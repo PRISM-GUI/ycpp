@@ -129,8 +129,11 @@ std::size_t peer_count(const std::vector<Action>& actions) {
 // True when every peer accepted its updates, one full exchange happened, and the peers still
 // disagree on the text: the property the reducer keeps.
 bool settled_diverges(const std::vector<Action>& actions, bool gc) {
-  std::vector<Doc> docs;
   const std::size_t peers = peer_count(actions);
+  if (peers < 2 || actions.empty()) {
+    return false;  // nothing to disagree about; `docs.front()` would be undefined
+  }
+  std::vector<Doc> docs;
   for (std::size_t peer = 0; peer < peers; ++peer) {
     docs.emplace_back(900 + peer, gc);
   }
@@ -294,6 +297,8 @@ int main(int argc, char** argv) {
         const std::size_t seed = static_cast<std::size_t>(field(session, "seed").as_integer());
         const bool gc = field(session, "gc").as_bool();
         const std::vector<Action> actions = load_session(session);
+        std::printf("checking seed %zu\n", seed);
+        std::fflush(stdout);
         const bool bad = settled_diverges(actions, gc);
         if (bad) {
           ++diverged;
