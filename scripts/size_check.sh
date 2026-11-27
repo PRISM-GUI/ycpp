@@ -151,7 +151,11 @@ objects="$objects $build/deps/dragonbox_to_chars.o"
 
 # shellcheck disable=SC2086
 # run() is the entry point, so --gc-sections keeps exactly what it reaches; nosys.specs stubs the syscalls.
+# -nostartfiles drops crtbegin, but some libstdc++/newlib pairs (Ubuntu's GCC 13) still reference
+# __dso_handle and _fini; without a definition their link fails with "bad value". Both are
+# placeholders that add no code, so the measured size is unchanged.
 "$cxx" $flags --specs=nosys.specs -nostartfiles -Wl,--gc-sections -Wl,-e,run -Wl,-Map,"$build/size_check.map" \
+  -Wl,--defsym=__dso_handle=0 -Wl,--defsym=_fini=0 \
   "$build/main.o" $objects -o "$build/size_check.elf"
 "$size" "$build/size_check.elf"
 

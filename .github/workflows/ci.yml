@@ -85,17 +85,23 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18
+          sudo apt-get install -y clang-18 libc++-18-dev libc++abi-18-dev
           python -m pip install --upgrade pip meson ninja
       - name: Configure
         env:
           CXX: clang++-18
+          CXXFLAGS: -stdlib=libc++
+          LDFLAGS: -stdlib=libc++
+        # clang 18 with Ubuntu's libstdc++ 13 has no std::expected, so this job uses libc++ like the
+        # -Werror one: the C++23 headers have to come from somewhere.
         run: meson setup builddir --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false
       - name: Build
         run: ninja -C builddir
       - name: Test
         env:
-          ASAN_OPTIONS: halt_on_error=1
+          # Leak detection stays off: the sanitizer job is for engine bugs, and ASan's leak pass walks
+          # the test fixtures' allocations, which are never all freed.
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: meson test -C builddir --print-errorlogs --timeout-multiplier 4
 
@@ -110,7 +116,9 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi
+          sudo apt-get install -y gcc-arm-none-eabi gawk
+          # The size accounting in size_check.sh uses gawk's strtonum; Ubuntu's default awk is mawk.
+          sudo update-alternatives --set awk /usr/bin/gawk
           python -m pip install --upgrade pip meson
       - name: Fetch subprojects
         # size_check.sh compiles dragonbox's source itself and needs its include directory.
