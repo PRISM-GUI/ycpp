@@ -243,22 +243,27 @@ std::optional<ID> Doc::key_head(const Container& box, std::string_view key) cons
   return head;
 }
 
-std::optional<std::uint64_t> Doc::missing_client(const Item& item) const {
+std::optional<ID> Doc::missing_id(const Item& item) const {
   if (item.origin.has_value() && item.origin->client != item.id.client &&
       item.origin->clock >= store_.state_of(item.origin->client)) {
-    return item.origin->client;
+    return item.origin;
   }
   if (item.right_origin.has_value() && item.right_origin->client != item.id.client &&
       item.right_origin->clock >= store_.state_of(item.right_origin->client)) {
-    return item.right_origin->client;
+    return item.right_origin;
   }
   if (const auto* parent = std::get_if<ParentItem>(&item.parent)) {
     if (parent->id.client != item.id.client &&
         parent->id.clock >= store_.state_of(parent->id.client)) {
-      return parent->id.client;
+      return parent->id;
     }
   }
   return std::nullopt;
+}
+
+std::optional<std::uint64_t> Doc::missing_client(const Item& item) const {
+  const std::optional<ID> missing = missing_id(item);
+  return missing.has_value() ? std::optional<std::uint64_t>{missing->client} : std::nullopt;
 }
 
 std::optional<ID> Doc::split_at(ID id) {

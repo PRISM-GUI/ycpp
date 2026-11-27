@@ -127,16 +127,14 @@ void DeleteSet::merge(const DeleteSet& other) {
 void DeleteSet::canonicalize() {
   std::sort(clients_.begin(), clients_.end(),
             [](const DeleteClient& lhs, const DeleteClient& rhs) { return lhs.client < rhs.client; });
+  // Repeated entries for one client are joined before any of them is merged: merging as each repeat
+  // arrives would re-sort the whole growing group, and an untrusted update can repeat a client as
+  // often as it likes.
   std::size_t write = 0;
   for (std::size_t read = 0; read < clients_.size(); ++read) {
-    merge_ranges(clients_[read].ranges);
-    if (clients_[read].ranges.empty()) {
-      continue;
-    }
     if (write > 0 && clients_[write - 1].client == clients_[read].client) {
       auto& target = clients_[write - 1].ranges;
       target.insert(target.end(), clients_[read].ranges.begin(), clients_[read].ranges.end());
-      merge_ranges(target);
       continue;
     }
     if (write != read) {
@@ -145,6 +143,18 @@ void DeleteSet::canonicalize() {
     ++write;
   }
   clients_.resize(write);
+  std::size_t kept = 0;
+  for (std::size_t read = 0; read < clients_.size(); ++read) {
+    merge_ranges(clients_[read].ranges);
+    if (clients_[read].ranges.empty()) {
+      continue;
+    }
+    if (kept != read) {
+      clients_[kept] = std::move(clients_[read]);
+    }
+    ++kept;
+  }
+  clients_.resize(kept);
   canonicalize_order();
 }
 

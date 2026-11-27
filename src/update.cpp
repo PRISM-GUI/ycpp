@@ -531,6 +531,9 @@ struct OutBlock {
   const StructStore::ClientStructs* entry = nullptr;
   std::size_t start = 0;
   std::span<const Struct> pending;
+  // How much of the first pending struct the document already has: mergeUpdatesV2 slices the later
+  // copy, so a struct that starts inside the store goes out from the store's end.
+  std::uint32_t pending_offset = 0;
   // The hole between the last stored struct and the first pending one, which yjs fills with a Skip.
   Skip filler{};
   bool has_filler = false;
@@ -568,14 +571,25 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
   std::pmr::vector<OutBlock> writing(encoder.memory());
   writing.reserve(blocks.size());
   for (OutBlock& block : blocks) {
-    // Pending structs the target already has are dropped, and the first one may sit inside the
-    // target's clock like any store struct.
+    // What the document itself holds for this client: pending structs below it are already there,
+    // and one that starts inside it goes out sliced, as mergeUpdatesV2 slices the later copy.
+    const std::uint64_t stored_end =
+        block.entry != nullptr && !block.entry->structs.empty()
+            ? std::uint64_t{struct_clock(block.entry->structs.back())} +
+                  struct_length(block.entry->structs.back())
+            : 0;
+    const std::uint64_t known = std::max<std::uint64_t>(state.get(block.client), stored_end);
     while (!block.pending.empty()) {
-      const Struct& first = block.pending.front();
-      if (std::uint64_t{struct_clock(first)} + struct_length(first) > state.get(block.client)) {
-        break;
+      const Struct& head = block.pending.front();
+      const std::uint64_t end = std::uint64_t{struct_clock(head)} + struct_length(head);
+      if (end <= known) {
+        block.pending = block.pending.subspan(1);
+        continue;
       }
-      block.pending = block.pending.subspan(1);
+      if (struct_clock(head) < known) {
+        block.pending_offset = static_cast<std::uint32_t>(known - struct_clock(head));
+      }
+      break;
     }
     if (block.entry != nullptr && !block.entry->structs.empty()) {
       const Struct& last = block.entry->structs.back();
@@ -631,7 +645,7 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
       write_struct(encoder, block.filler);
     }
     for (std::size_t index = from_store ? 0 : 1; index < block.pending.size(); ++index) {
-      write_struct(encoder, block.pending[index]);
+      write_struct(encoder, block.pending[index], index == 0 ? block.pending_offset : 0);
     }
   }
   deletes.encode(encoder);

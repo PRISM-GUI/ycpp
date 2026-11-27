@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -274,6 +275,14 @@ std::string hex_of(std::span<const byte> bytes) {
   return hex;
 }
 
+Any map_of(std::initializer_list<std::pair<std::string_view, Any>> entries) {
+  AnyMap map;
+  for (const auto& [key, value] : entries) {
+    map.entries.emplace_back(std::pmr::string(key), value);
+  }
+  return Any{std::move(map)};
+}
+
 }
 
 // The four updates below come from yjs 13.6.33: a text root authored by client 1, the delete set a
@@ -305,6 +314,31 @@ TEST_CASE("a struct that arrives before its origin is kept and re-sent") {
   CHECK(hex_of(doc.encode_state_as_update()) == "01010400040104726f6f740961626364656667686900");
 }
 
+TEST_CASE("a skip on the wire marks nothing and is not kept") {
+  // yjs reads updates with filterSkips, so a Skip only says which clocks nobody has: it never lands in
+  // the store and never comes back out. A document that kept one would re-send clocks yjs drops.
+  Doc doc(9, false);
+  (void)doc.text("root");
+  REQUIRE(doc.apply_update(hex_bytes("0101010a0a0a00")).has_value());
+  CHECK(hex_of(doc.encode_state_as_update()) == "0000");
+
+  REQUIRE(doc.apply_update(hex_bytes("0101010f84010e0a6162636465666768696a00")).has_value());
+  CHECK(hex_of(doc.encode_state_as_update()) == "0101010f84010e0a6162636465666768696a00");
+}
+
+TEST_CASE("the first copy of a pending struct wins over a later one") {
+  // Two updates carrying the same struct id with different content: yjs keeps the copy it received
+  // first, so the pending list must never let a later arrival take its place.
+  Doc doc(9, false);
+  (void)doc.text("root");
+  REQUIRE(doc.apply_update(hex_bytes("01010100840300016100")).has_value());
+  CHECK(hex_of(doc.encode_state_as_update()) == "01010100840300016100");
+
+  REQUIRE(doc.apply_update(hex_bytes("01010100840300016200")).has_value());
+  CHECK(doc.text("root").to_string().empty());
+  CHECK(hex_of(doc.encode_state_as_update()) == "01010100840300016100");
+}
+
 TEST_CASE("pending structs are re-sent with the skip that covers their gap") {
   // A client block is contiguous on the wire, so mergeUpdatesV2 fills a clock gap with a Skip;
   // without it a decoder places every later struct at the clocks the hole shifted them to.
@@ -326,6 +360,24 @@ TEST_CASE("pending structs are re-sent with the skip that covers their gap") {
   CHECK(doc.text("root").to_string() == "abcdefghij");
   CHECK(hex_of(doc.encode_state_as_update()) ==
         "01030500040104726f6f740a6162636465666768696a0a0a8405130a75767778797a3031323300");
+}
+
+TEST_CASE("a pending struct that overlaps the store is sliced before it is sent") {
+  // The struct waits for a client the document never sees, and its clock starts inside the content
+  // the document already has. mergeUpdatesV2 slices the later copy, so only the tail goes out.
+  Doc doc(2, true);
+  (void)doc.text("t");
+  REQUIRE(doc.apply_update(hex_bytes("0101010004010174046161616100")).has_value());
+  REQUIRE(doc.apply_update(hex_bytes("01010102c403000305046262626200")).has_value());
+  CHECK(doc.text("t").to_string() == "aaaa");
+  CHECK(hex_of(doc.encode_state_as_update()) ==
+        "01020100040101740461616161c40103030502626200");
+
+  // A diff that starts inside the store still slices the pending struct against the store's end.
+  StateVector known;
+  known.set(1, 3);
+  CHECK(hex_of(doc.encode_state_as_update(known)) ==
+        "010201038401020161c40103030502626200");
 }
 
 TEST_CASE("a pending struct keeps the boundaries of the update that carries it last") {
@@ -392,6 +444,42 @@ TEST_CASE("a pending struct keeps the boundaries of the update that carries it l
         "6c6c0184070a0003040207010e0313021a0221022b0443045b05");
 }
 
+TEST_CASE("a cross-client chain of pending structs resolves in one pass") {
+  // Every struct of one client is the origin of the next struct of the other, so only the first two
+  // integrate on arrival. Resolving one struct per pass over the pending list costs a quadratic
+  // number of steps and a peer handed this update would hang instead of applying it.
+  constexpr std::uint32_t per_client = 25000;
+  auto* memory = std::pmr::new_delete_resource();
+  DecodedUpdate update;
+  for (std::uint32_t clock = 0; clock < per_client; ++clock) {
+    Item first{};
+    first.id = ID{2, clock};
+    if (clock > 0) {
+      first.origin = ID{1, clock - 1};
+    }
+    first.parent = ParentKey{"root"};
+    first.content = ContentString{std::pmr::string{"a"}, 1};
+    update.store.insert(std::move(first));
+
+    Item second{};
+    second.id = ID{1, clock};
+    second.origin = ID{2, clock};
+    second.parent = ParentKey{"root"};
+    second.content = ContentString{std::pmr::string{"b"}, 1};
+    update.store.insert(std::move(second));
+  }
+  Encoder encoder(memory);
+  encode_update(encoder, update);
+
+  Doc doc(9, false);
+  (void)doc.text("root");
+  const auto started = std::chrono::steady_clock::now();
+  REQUIRE(doc.apply_update(encoder.bytes()).has_value());
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  CHECK(doc.text("root").to_string().size() == 2 * per_client);
+  CHECK(elapsed < std::chrono::seconds(1));
+}
+
 TEST_CASE("a pending delete stays pending until the structs arrive") {
   Doc doc(3, true);
   (void)doc.text("root");
@@ -402,6 +490,28 @@ TEST_CASE("a pending delete stays pending until the structs arrive") {
   REQUIRE(doc.apply_update(hex_bytes("01010100040104726f6f740361626300")).has_value());
   CHECK(doc.text("root").to_string().empty());
   CHECK(doc.state_vector().get(1) == 3);
+}
+
+TEST_CASE("map keys are written in the order a JS object lists them") {
+  // lib0 writes Object.keys, and a JS object lists array-index keys first, ascending, then the rest
+  // in insertion order. The expected bytes come from lib0/encoding.js writeAny in node.
+  const auto encode = [](const Any& value) {
+    Encoder encoder(std::pmr::new_delete_resource());
+    encoder.write_any(value);
+    return hex_of(encoder.bytes());
+  };
+
+  CHECK(encode(Any{map_of({{"", Any{nullptr}}, {"0", Any{nullptr}}})}) == "760201307e007e");
+  CHECK(encode(Any{map_of({{"b", Any{std::int64_t{1}}},
+                            {"2", Any{std::int64_t{2}}},
+                            {"1", Any{std::int64_t{3}}},
+                            {"a", Any{std::int64_t{4}}}})}) == "760401317d0301327d0201627d0101617d04");
+  CHECK(encode(Any{map_of({{"4294967295", Any{std::int64_t{1}}},
+                            {"0", Any{std::int64_t{2}}},
+                            {"10", Any{std::int64_t{3}}},
+                            {"2", Any{std::int64_t{4}}}})}) ==
+        "760401307d0201327d040231307d030a343239343936373239357d01");
+  CHECK(to_json(Any{map_of({{"", Any{nullptr}}, {"0", Any{nullptr}}})}) == R"({"0":null,"":null})");
 }
 
 TEST_CASE("a delete set names each client once however often the wire repeats it") {
@@ -417,9 +527,12 @@ TEST_CASE("a delete set names each client once however often the wire repeats it
     encoder.write_var_uint(index * 2);      // a range of its own, so nothing merges them
     encoder.write_var_uint(1);
   }
+  const auto start = std::chrono::steady_clock::now();
   const auto update = decode_update(
       std::span<const byte>(encoder.bytes().begin(), encoder.bytes().end()));
+  const auto elapsed = std::chrono::steady_clock::now() - start;
   REQUIRE(update.has_value());
+  CHECK(elapsed < std::chrono::seconds(1));
   CHECK_EQ(update->deletes.clients().size(), 1);
   CHECK_EQ(update->deletes.client_order().size(), 1);
   CHECK_EQ(update->deletes.range_count(), repeats);

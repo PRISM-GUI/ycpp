@@ -94,6 +94,7 @@ Doc::Doc(Doc&& other) noexcept
       keys_(std::move(other.keys_)),
       container_table_(std::move(other.container_table_)),
       pending_structs_(std::move(other.pending_structs_)),
+      pending_missing_(std::move(other.pending_missing_)),
       deletes_cache_(std::move(other.deletes_cache_)),
       deletes_valid_(other.deletes_valid_),
       pending_deletes_(std::move(other.pending_deletes_)),
@@ -126,6 +127,7 @@ Doc& Doc::operator=(Doc&& other) noexcept {
     keys_ = std::move(other.keys_);
     container_table_ = std::move(other.container_table_);
     pending_structs_ = std::move(other.pending_structs_);
+    pending_missing_ = std::move(other.pending_missing_);
     deletes_cache_ = std::move(other.deletes_cache_);
     deletes_valid_ = other.deletes_valid_;
     pending_deletes_ = std::move(other.pending_deletes_);
@@ -172,6 +174,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       keys_(memory),
       container_table_(memory),
       pending_structs_(memory),
+      pending_missing_(memory),
       deletes_cache_(memory),
       pending_deletes_(memory),
       transactions_(memory),
@@ -309,13 +312,15 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
       }
     }
   }
-  if (!pending_structs_.empty() || !streamed.incoming.empty()) {
+  if (!streamed.incoming.empty()) {
     // Yjs merges the leftovers of an update into its pending update and re-applies that merged
     // update, so the copies an update repeats are dropped and overlaps are trimmed before anything
     // is integrated; integrating every copy would split items at origins only the duplicates
-    // mention. The merged form also decides which boundaries a re-sent state keeps.
+    // mention. The merged form also decides which boundaries a re-sent state keeps. An update that
+    // arrives with nothing new to wait for leaves the pending list, and its order, alone.
     pending_structs_ =
         merge_pending_runs(std::move(pending_structs_), std::move(streamed.incoming), memory_);
+    refresh_missing();
   }
   if (apply_pending()) {
     changed = true;
@@ -331,6 +336,11 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
 }
 
 Doc::Take Doc::take_struct(Struct& value) {
+  if (std::holds_alternative<Skip>(value)) {
+    // Yjs reads updates with filterSkips: a Skip only marks clocks nobody has, so it never reaches the
+    // store and never travels back out. Keeping one would re-send clocks yjs stays silent about.
+    return Take::known;
+  }
   const ID id = struct_id(value);
   const std::uint32_t length = struct_length(value);
   const std::uint32_t state = store_.state_of(id.client);
@@ -391,36 +401,105 @@ Doc::Take Doc::take_struct(Struct& value) {
 }
 
 bool Doc::apply_pending() {
-  bool changed = false;
-  bool progress = true;
-  while (progress) {
-    progress = apply_pending_structs();
-    progress = apply_pending_deletes() || progress;
-    changed = changed || progress;
-  }
-  return changed;
+  // Yjs retries its pending update only once a clock it waits for has arrived. Retrying an update
+  // that still cannot land walks the whole pending list for nothing, and a chain of cross-client
+  // structs turns that into a quadratic number of steps for one apply.
+  const bool arrived = std::any_of(
+      pending_missing_.begin(), pending_missing_.end(),
+      [this](const std::pair<std::uint64_t, std::uint32_t>& entry) {
+        return entry.second < store_.state_of(entry.first);
+      });
+  const bool integrated = arrived && resolve_pending_structs();
+  return apply_pending_deletes() || integrated;
 }
 
-bool Doc::apply_pending_structs() {
-  bool integrated = false;
-  std::size_t keep = 0;
-  for (std::size_t index = 0; index < pending_structs_.size(); ++index) {
-    switch (take_struct(pending_structs_[index])) {
-      case Take::integrated:
-        integrated = true;
-        break;
-      case Take::known:
-        break;
-      case Take::pending:
-        // A self move-assignment empties a pmr vector, so only shift when a slot was freed.
-        if (keep != index) {
-          pending_structs_[keep] = std::move(pending_structs_[index]);
-        }
-        ++keep;
-        break;
+void Doc::refresh_missing() {
+  pending_missing_.clear();
+  for (std::size_t index = 0; index < pending_structs_.size();) {
+    const ID at = struct_id(pending_structs_[index]);
+    // Yjs records the clock before the first struct that could not land: the one the store has to
+    // reach before a retry can do anything.
+    pending_missing_.emplace_back(at.client, at.clock == 0 ? 0 : at.clock - 1);
+    while (index < pending_structs_.size() && struct_id(pending_structs_[index]).client == at.client) {
+      ++index;
     }
   }
+}
+
+std::optional<std::size_t> Doc::blocking_struct(ID missing) const {
+  // The pending structs are sorted by client and clock and never overlap, so the struct holding a
+  // clock is the last one that starts at or below it.
+  const auto past = [](const Struct& value, ID id) {
+    const ID at = struct_id(value);
+    return at.client != id.client ? at.client < id.client : at.clock <= id.clock;
+  };
+  const auto first = std::upper_bound(
+      pending_structs_.begin(), pending_structs_.end(), missing,
+      [&past](ID id, const Struct& value) { return !past(value, id); });
+  if (first == pending_structs_.begin()) {
+    return std::nullopt;
+  }
+  const auto index = static_cast<std::size_t>(first - pending_structs_.begin() - 1);
+  const ID at = struct_id(pending_structs_[index]);
+  if (at.client != missing.client ||
+      missing.clock >= std::uint64_t{at.clock} + struct_length(pending_structs_[index])) {
+    return std::nullopt;
+  }
+  return index;
+}
+
+bool Doc::resolve_pending_structs() {
+  // Yjs stacks the structs it cannot integrate and jumps to the struct its origin waits for, so a
+  // chain resolves in one walk instead of one struct per pass over the whole list.
+  enum class Mark : std::uint8_t { fresh, queued, done, blocked };
+  bool integrated = false;
+  std::pmr::vector<Mark> marks(pending_structs_.size(), Mark::fresh, memory_);
+  std::pmr::vector<std::size_t> stack(memory_);
+  for (std::size_t root = 0; root < pending_structs_.size(); ++root) {
+    if (marks[root] != Mark::fresh) {
+      continue;
+    }
+    marks[root] = Mark::queued;
+    stack.push_back(root);
+    while (!stack.empty()) {
+      const std::size_t index = stack.back();
+      const Take take = take_struct(pending_structs_[index]);
+      if (take != Take::pending) {
+        if (take == Take::integrated) {
+          integrated = true;
+        }
+        marks[index] = Mark::done;
+        stack.pop_back();
+        continue;
+      }
+      const auto* item = std::get_if<Item>(&pending_structs_[index]);
+      const std::optional<ID> missing = item != nullptr ? missing_id(*item) : std::nullopt;
+      const std::optional<std::size_t> holder =
+          missing.has_value() ? blocking_struct(*missing) : std::nullopt;
+      if (holder.has_value() && marks[*holder] == Mark::fresh) {
+        marks[*holder] = Mark::queued;
+        stack.push_back(*holder);
+        continue;
+      }
+      // The struct waits for something that is not pending either: it stays, and a later update is
+      // the only thing that can move it. A struct that waits on itself is a cycle of the wire.
+      marks[index] = Mark::blocked;
+      stack.pop_back();
+    }
+  }
+  std::size_t keep = 0;
+  for (std::size_t index = 0; index < pending_structs_.size(); ++index) {
+    if (marks[index] != Mark::blocked) {
+      continue;
+    }
+    // A self move-assignment empties a pmr vector, so only shift when a slot was freed.
+    if (keep != index) {
+      pending_structs_[keep] = std::move(pending_structs_[index]);
+    }
+    ++keep;
+  }
   pending_structs_.resize(keep);
+  refresh_missing();
   return integrated;
 }
 
@@ -674,7 +753,9 @@ std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
 
 std::pmr::vector<Struct> Doc::merged_pending() const {
   std::pmr::vector<Struct> pending(pending_structs_.begin(), pending_structs_.end(), memory_);
-  std::sort(pending.begin(), pending.end(), [](const Struct& lhs, const Struct& rhs) {
+  // Stable so that two copies of one struct id keep the order they arrived in and the first one is
+  // the one kept below, as yjs keeps the first copy it decodes.
+  std::stable_sort(pending.begin(), pending.end(), [](const Struct& lhs, const Struct& rhs) {
     if (struct_client(lhs) != struct_client(rhs)) {
       return struct_client(lhs) < struct_client(rhs);
     }

@@ -23,6 +23,7 @@
 namespace ycpp {
 
 class Doc;
+class ArrayRef;
 class MapRef;
 class TextRef;
 
@@ -160,6 +161,9 @@ public:
   // the `text` feature is on (it is by default).
   TextRef text(std::string_view root_name);
 
+  // The shared array type: yjs/src/types/YArray.js. Built only when the `array` feature is on.
+  ArrayRef array(std::string_view root_name);
+
 private:
   // A position already walked to: Yjs ArraySearchMarker. An item id rather than a pointer, because a
   // split can move the struct it stands on.
@@ -293,6 +297,8 @@ private:
   std::optional<Any> content_element(const Content& content, std::uint32_t offset) const;
 
   std::optional<std::uint64_t> missing_client(const Item& item) const;
+  // The first clock the document is missing for one of the item's origins.
+  std::optional<ID> missing_id(const Item& item) const;
   std::optional<ID> split_at(ID id);
   std::optional<ID> clean_end(ID id);
   void integrate(Item item);
@@ -326,7 +332,15 @@ private:
   // update, which it only does once a missing clock is known.
   std::pmr::vector<Struct> merged_pending() const;
   bool apply_pending();
-  bool apply_pending_structs();
+  // One dependency-ordered pass over the pending structs: a struct whose origin is itself pending
+  // waits for that struct instead of for the next pass over the whole list.
+  bool resolve_pending_structs();
+  // The pending struct whose clocks cover `missing`, or nullopt when it is not in the pending list.
+  std::optional<std::size_t> blocking_struct(ID missing) const;
+  // The clocks the pending structs still wait for, one per client: the clock before the first struct
+  // that cannot land. Yjs only retries its pending update once one of them is below the client's
+  // state, and a retry that cannot land must not walk the list again.
+  void refresh_missing();
   bool apply_pending_deletes();
   // Yjs stores its pending delete set encoded and re-encodes it, which sorts each client's ranges and
   // merges the ones that touch. Splitting the text per range instead cuts string items between the
@@ -398,6 +412,10 @@ private:
   // probe, not a scan over every type in the document.
   IndexTable container_table_;
   std::pmr::vector<Struct> pending_structs_;
+  // The clock each pending client waits for. simplify: a pending struct keeps its decoded content
+  // alive for as long as it waits, so a hostile update costs 10-30 times its own size in memory; the
+  // cost is linear. Upgrade path: re-encode the pending structs into one update buffer as Yjs does.
+  std::pmr::vector<std::pair<std::uint64_t, std::uint32_t>> pending_missing_;
   // A full state's delete set is a function of the store, and a sync stream asks for one encoding
   // per update: derive it once and rebuild only when a range of clocks changes its deletedness.
   mutable DeleteSet deletes_cache_;

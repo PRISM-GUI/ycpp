@@ -1,6 +1,7 @@
 // lib0/encoding.js writeAny and lib0/decoding.js readAny.
 #include "ycpp/any.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -28,6 +29,73 @@ constexpr byte prefix_array = 117;
 constexpr byte prefix_binary = 116;
 constexpr byte negative_zero = 0x40;
 constexpr std::int64_t max_int31 = 2147483647;
+
+// A JS object lists its array-index keys first, ascending, then the other keys in insertion order,
+// and both Object.keys (which lib0 writes) and JSON.stringify follow that order.
+bool array_index_key(std::string_view key) {
+  if (key.empty() || key.size() > 10 || (key.size() > 1 && key.front() == '0')) {
+    return false;
+  }
+  for (const char digit : key) {
+    if (digit < '0' || digit > '9') {
+      return false;
+    }
+  }
+  return key.size() < 10 || key <= "4294967294";
+}
+
+// Canonical array-index keys compare numerically by length first, then digit by digit.
+bool index_key_before(std::string_view left, std::string_view right) {
+  return left.size() != right.size() ? left.size() < right.size() : left < right;
+}
+
+bool js_key_order(const AnyMap& map) {
+  bool seen_other = false;
+  std::string_view previous;
+  for (const auto& entry : map.entries) {
+    if (!array_index_key(entry.first)) {
+      seen_other = true;
+      continue;
+    }
+    if (seen_other || (!previous.empty() && !index_key_before(previous, entry.first))) {
+      return false;
+    }
+    previous = entry.first;
+  }
+  return true;
+}
+
+std::pmr::vector<std::size_t> js_key_indices(const AnyMap& map) {
+  std::pmr::vector<std::size_t> order(map.entries.get_allocator().resource());
+  order.reserve(map.entries.size());
+  for (std::size_t index = 0; index < map.entries.size(); ++index) {
+    if (array_index_key(map.entries[index].first)) {
+      order.push_back(index);
+    }
+  }
+  std::sort(order.begin(), order.end(), [&map](std::size_t left, std::size_t right) {
+    return index_key_before(map.entries[left].first, map.entries[right].first);
+  });
+  for (std::size_t index = 0; index < map.entries.size(); ++index) {
+    if (!array_index_key(map.entries[index].first)) {
+      order.push_back(index);
+    }
+  }
+  return order;
+}
+
+template <typename Emit>
+void for_each_in_js_order(const AnyMap& map, Emit emit) {
+  if (js_key_order(map)) {
+    for (const auto& entry : map.entries) {
+      emit(entry);
+    }
+    return;
+  }
+  for (const std::size_t index : js_key_indices(map)) {
+    emit(map.entries[index]);
+  }
+}
 
 bool is_integer_number(double value) {
   return std::isfinite(value) && std::trunc(value) == value;
@@ -231,18 +299,18 @@ std::string array_to_json(const AnyArray& array) {
 std::string map_to_json(const AnyMap& map) {
   std::string result = "{";
   bool first = true;
-  for (const auto& [key, item] : map.entries) {
-    if (item.kind() == AnyKind::undefined) {
-      continue;
+  for_each_in_js_order(map, [&result, &first](const auto& entry) {
+    if (entry.second.kind() == AnyKind::undefined) {
+      return;
     }
     if (!first) {
       result += ',';
     }
     first = false;
-    result += quoted(key);
+    result += quoted(entry.first);
     result += ':';
-    result += to_json(item);
-  }
+    result += to_json(entry.second);
+  });
   result += '}';
   return result;
 }
@@ -358,13 +426,13 @@ void Encoder::write_any(const Any& value) {
       break;
     }
     case AnyKind::map: {
-      const auto& entries = value.as_map().entries;
+      const auto& map = value.as_map();
       write_uint8(prefix_object);
-      write_var_uint(entries.size());
-      for (const auto& [key, item] : entries) {
-        write_var_string(key);
-        write_any(item);
-      }
+      write_var_uint(map.entries.size());
+      for_each_in_js_order(map, [this](const auto& entry) {
+        write_var_string(entry.first);
+        write_any(entry.second);
+      });
       break;
     }
   }
