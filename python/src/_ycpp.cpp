@@ -64,6 +64,8 @@ const char* error_name(Error error) {
       return "unsupported data";
     case Error::too_deep:
       return "value nested too deeply";
+    case Error::clock_exhausted:
+      return "this client has used up its 32-bit clock space";
   }
   return "malformed data";
 }
