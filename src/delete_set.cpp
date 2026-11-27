@@ -118,11 +118,9 @@ void DeleteSet::merge(const DeleteSet& other) {
         std::pmr::vector<DeleteRange>(entry.ranges.begin(), entry.ranges.end(),
                                       clients_.get_allocator().resource())});
   }
-  for (const std::uint64_t client : other.client_order_) {
-    if (std::find(client_order_.begin(), client_order_.end(), client) == client_order_.end()) {
-      client_order_.push_back(client);
-    }
-  }
+  // Append the whole order and let canonicalize sort it once; matching it client by client would
+  // be quadratic in the number of clients.
+  client_order_.insert(client_order_.end(), other.client_order_.begin(), other.client_order_.end());
   canonicalize();
 }
 
@@ -147,6 +145,45 @@ void DeleteSet::canonicalize() {
     ++write;
   }
   clients_.resize(write);
+  canonicalize_order();
+}
+
+// Each client keeps the place of its first appearance, and a client whose ranges all merged away
+// leaves the set. One sort of (client, first index) pairs replaces a search per entry: an update
+// may name the same client a hundred thousand times, and a linear search per name is quadratic.
+void DeleteSet::canonicalize_order() {
+  std::pmr::memory_resource* memory = clients_.get_allocator().resource();
+  std::pmr::vector<std::pair<std::uint64_t, std::size_t>> order(memory);
+  order.reserve(client_order_.size());
+  for (std::size_t index = 0; index < client_order_.size(); ++index) {
+    order.emplace_back(client_order_[index], index);
+  }
+  std::sort(order.begin(), order.end());
+  std::pmr::vector<std::pair<std::size_t, std::uint64_t>> kept(memory);
+  kept.reserve(order.size());
+  for (std::size_t read = 0; read < order.size(); ++read) {
+    if (read != 0 && order[read].first == order[read - 1].first) {
+      continue;
+    }
+    const auto position =
+        std::lower_bound(clients_.begin(), clients_.end(), order[read].first, client_before);
+    if (position != clients_.end() && position->client == order[read].first) {
+      kept.emplace_back(order[read].second, order[read].first);
+    }
+  }
+  std::sort(kept.begin(), kept.end());
+  client_order_.clear();
+  for (const auto& entry : kept) {
+    client_order_.push_back(entry.second);
+  }
+  // A client added straight into the ranges still has to be walkable, or its ranges are never read.
+  std::pmr::vector<std::uint64_t> ordered(client_order_.begin(), client_order_.end(), memory);
+  std::sort(ordered.begin(), ordered.end());
+  for (const DeleteClient& entry : clients_) {
+    if (!std::binary_search(ordered.begin(), ordered.end(), entry.client)) {
+      client_order_.push_back(entry.client);
+    }
+  }
 }
 
 std::size_t DeleteSet::range_count() const {

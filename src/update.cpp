@@ -522,46 +522,100 @@ std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
   return read_update(data, memory, keys, sink, context, last_blocks(block_clients, memory));
 }
 
+namespace {
+
+// One client block as it goes out: its stored structs from `start`, then the structs of that client
+// that are still pending integration. Yjs re-sends both in one block.
+struct OutBlock {
+  std::uint64_t client = 0;
+  const StructStore::ClientStructs* entry = nullptr;
+  std::size_t start = 0;
+  std::span<const Struct> pending;
+};
+
+}
+
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
-                           const StateVector& state) {
+                           const StateVector& state, std::span<const Struct> pending) {
   // writeClientsStructs sends higher client ids first, whatever order the store holds them in.
-  std::pmr::vector<std::pair<const StructStore::ClientStructs*, std::size_t>> blocks(
-      encoder.memory());
-  blocks.reserve(store.clients.size());
+  std::pmr::vector<OutBlock> blocks(encoder.memory());
+  blocks.reserve(store.clients.size() + 1);
   for (const StructStore::ClientStructs& entry : store.clients) {
-    if (entry.structs.empty()) {
-      continue;
-    }
-    // The block's own last struct says the same as store.state_of without a sorted-clients lookup.
-    const Struct& last = entry.structs.back();
-    if (std::uint64_t{struct_clock(last)} + struct_length(last) <= state.get(entry.client)) {
-      continue;
-    }
-    // writeStructs: the peer's clock may sit inside the first struct that is sent, so that struct
-    // goes out with an offset instead of whole. findIndexSS bisects: a sync stream sends a diff per
-    // update, so a walk from the first struct would be quadratic in the document's size.
-    const std::uint32_t clock =
-        std::max(state.get(entry.client), struct_clock(entry.structs.front()));
-    const std::size_t start = struct_index_at(entry, clock);
-    if (start < entry.structs.size()) {
-      blocks.emplace_back(&entry, start);
-    }
+    blocks.push_back(OutBlock{entry.client, &entry, 0, {}});
   }
   std::sort(blocks.begin(), blocks.end(),
-            [](const std::pair<const StructStore::ClientStructs*, std::size_t>& lhs,
-               const std::pair<const StructStore::ClientStructs*, std::size_t>& rhs) {
-              return lhs.first->client > rhs.first->client;
-            });
+            [](const OutBlock& lhs, const OutBlock& rhs) { return lhs.client < rhs.client; });
+  for (std::size_t begin = 0; begin < pending.size();) {
+    std::size_t end = begin;
+    const std::uint64_t client = struct_client(pending[begin]);
+    while (end < pending.size() && struct_client(pending[end]) == client) {
+      ++end;
+    }
+    const auto position = std::lower_bound(
+        blocks.begin(), blocks.end(), client,
+        [](const OutBlock& block, std::uint64_t value) { return block.client < value; });
+    if (position != blocks.end() && position->client == client) {
+      position->pending = pending.subspan(begin, end - begin);
+    } else {
+      blocks.insert(position, OutBlock{client, nullptr, 0, pending.subspan(begin, end - begin)});
+    }
+    begin = end;
+  }
 
-  encoder.write_var_uint(blocks.size());
-  for (const auto& [entry, start] : blocks) {
-    const std::uint32_t clock = std::max(state.get(entry->client), struct_clock(entry->structs[start]));
-    encoder.write_var_uint(entry->structs.size() - start);
-    encoder.write_var_uint(entry->client);
+  std::pmr::vector<OutBlock> writing(encoder.memory());
+  writing.reserve(blocks.size());
+  for (OutBlock& block : blocks) {
+    // Pending structs the target already has are dropped, and the first one may sit inside the
+    // target's clock like any store struct.
+    while (!block.pending.empty()) {
+      const Struct& first = block.pending.front();
+      if (std::uint64_t{struct_clock(first)} + struct_length(first) > state.get(block.client)) {
+        break;
+      }
+      block.pending = block.pending.subspan(1);
+    }
+    if (block.entry != nullptr && !block.entry->structs.empty()) {
+      const Struct& last = block.entry->structs.back();
+      if (std::uint64_t{struct_clock(last)} + struct_length(last) > state.get(block.client)) {
+        // writeStructs: the peer's clock may sit inside the first struct that is sent, so that
+        // struct goes out with an offset instead of whole. findIndexSS bisects: a sync stream sends
+        // a diff per update, so a walk from the first struct would be quadratic in the document.
+        const std::uint32_t clock = std::max(state.get(block.client),
+                                            struct_clock(block.entry->structs.front()));
+        block.start = struct_index_at(*block.entry, clock);
+      } else {
+        block.entry = nullptr;
+      }
+    }
+    const std::size_t stored =
+        block.entry != nullptr && block.start < block.entry->structs.size()
+            ? block.entry->structs.size() - block.start
+            : 0;
+    if (stored != 0 || !block.pending.empty()) {
+      writing.push_back(block);
+    }
+  }
+  std::sort(writing.begin(), writing.end(),
+            [](const OutBlock& lhs, const OutBlock& rhs) { return lhs.client > rhs.client; });
+
+  encoder.write_var_uint(writing.size());
+  for (const OutBlock& block : writing) {
+    const std::size_t stored =
+        block.entry != nullptr && block.start < block.entry->structs.size()
+            ? block.entry->structs.size() - block.start
+            : 0;
+    encoder.write_var_uint(block.pending.size() + stored);
+    encoder.write_var_uint(block.client);
+    const bool from_store = stored != 0;
+    const Struct& first = from_store ? block.entry->structs[block.start] : block.pending.front();
+    const std::uint32_t clock = std::max(state.get(block.client), struct_clock(first));
     encoder.write_var_uint(clock);
-    write_struct(encoder, entry->structs[start], clock - struct_clock(entry->structs[start]));
-    for (std::size_t index = start + 1; index < entry->structs.size(); ++index) {
-      write_struct(encoder, entry->structs[index]);
+    write_struct(encoder, first, clock - struct_clock(first));
+    for (std::size_t index = block.start + 1; from_store && index < block.start + stored; ++index) {
+      write_struct(encoder, block.entry->structs[index]);
+    }
+    for (std::size_t index = from_store ? 0 : 1; index < block.pending.size(); ++index) {
+      write_struct(encoder, block.pending[index]);
     }
   }
   deletes.encode(encoder);

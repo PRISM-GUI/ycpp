@@ -252,6 +252,106 @@ std::vector<byte> string_update(std::span<const byte> text) {
   return {encoder.bytes().begin(), encoder.bytes().end()};
 }
 
+std::vector<byte> hex_bytes(std::string_view hex) {
+  auto digit = [](char value) {
+    return static_cast<byte>(value <= '9' ? value - '0' : value - 'a' + 10);
+  };
+  std::vector<byte> bytes;
+  for (std::size_t index = 0; index + 1 < hex.size(); index += 2) {
+    bytes.push_back(static_cast<byte>(digit(hex[index]) * 16 + digit(hex[index + 1])));
+  }
+  return bytes;
+}
+
+std::string hex_of(std::span<const byte> bytes) {
+  constexpr std::string_view digits = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(bytes.size() * 2);
+  for (const byte value : bytes) {
+    hex.push_back(digits[value >> 4]);
+    hex.push_back(digits[value & 0x0f]);
+  }
+  return hex;
+}
+
+}
+
+// The four updates below come from yjs 13.6.33: a text root authored by client 1, the delete set a
+// peer that already holds the structs receives, and two structs that arrive before their origin.
+TEST_CASE("a delete for structs the document never saw is kept and re-sent") {
+  Doc doc(2, true);
+  (void)doc.text("root");
+  REQUIRE(doc.apply_update(hex_bytes("000101010003")).has_value());
+  CHECK(hex_of(doc.encode_state_as_update()) == "000101010003");
+
+  REQUIRE(doc.apply_update(hex_bytes("01010100040104726f6f740361626300")).has_value());
+  CHECK(doc.text("root").to_string().empty());
+  CHECK(hex_of(doc.encode_state_as_update()) == "01010100010104726f6f74030101010003");
+}
+
+TEST_CASE("a struct that arrives before its origin is kept and re-sent") {
+  Doc doc(5, true);
+  (void)doc.text("root");
+  REQUIRE(doc.apply_update(hex_bytes("010104068404050367686900")).has_value());
+  CHECK(doc.text("root").to_string().empty());
+  CHECK(hex_of(doc.encode_state_as_update()) == "010104068404050367686900");
+
+  // The second struct covers the first one whole: yjs writes the later copy once.
+  REQUIRE(doc.apply_update(hex_bytes("010104038404020664656667686900")).has_value());
+  CHECK(hex_of(doc.encode_state_as_update()) == "010104038404020664656667686900");
+
+  REQUIRE(doc.apply_update(hex_bytes("01010400040104726f6f740961626364656667686900")).has_value());
+  CHECK(doc.text("root").to_string() == "abcdefghi");
+  CHECK(hex_of(doc.encode_state_as_update()) == "01010400040104726f6f740961626364656667686900");
+}
+
+TEST_CASE("a pending delete stays pending until the structs arrive") {
+  Doc doc(3, true);
+  (void)doc.text("root");
+  REQUIRE(doc.apply_update(hex_bytes("000101010003")).has_value());
+  CHECK(doc.state_vector().get(1) == 0);
+  CHECK(hex_of(doc.encode_state_as_update()) == "000101010003");
+
+  REQUIRE(doc.apply_update(hex_bytes("01010100040104726f6f740361626300")).has_value());
+  CHECK(doc.text("root").to_string().empty());
+  CHECK(doc.state_vector().get(1) == 3);
+}
+
+TEST_CASE("a delete set names each client once however often the wire repeats it") {
+  // An untrusted update may list one client over and over; Doc walks client_order() and all of that
+  // client's ranges per entry, so every repeat would multiply that work.
+  constexpr std::uint64_t repeats = 50000;
+  Encoder encoder;
+  encoder.write_var_uint(0);  // no structs
+  encoder.write_var_uint(repeats);
+  for (std::uint64_t index = 0; index < repeats; ++index) {
+    encoder.write_var_uint(7);              // the same client every time
+    encoder.write_var_uint(1);              // one range
+    encoder.write_var_uint(index * 2);      // a range of its own, so nothing merges them
+    encoder.write_var_uint(1);
+  }
+  const auto update = decode_update(
+      std::span<const byte>(encoder.bytes().begin(), encoder.bytes().end()));
+  REQUIRE(update.has_value());
+  CHECK_EQ(update->deletes.clients().size(), 1);
+  CHECK_EQ(update->deletes.client_order().size(), 1);
+  CHECK_EQ(update->deletes.range_count(), repeats);
+}
+
+TEST_CASE("merging delete sets of many clients stays linear") {
+  // Two full sets of distinct clients: matching the order client by client would be quadratic.
+  constexpr std::uint64_t clients = 50000;
+  DeleteSet left;
+  DeleteSet right;
+  for (std::uint64_t client = 0; client < clients; ++client) {
+    left.add(client, 0, 1);
+    right.add(clients + client, 0, 1);
+  }
+  left.merge(right);
+  CHECK_EQ(left.client_count(), 2 * clients);
+  CHECK_EQ(left.client_order().size(), 2 * clients);
+  CHECK_EQ(left.client_order().front(), 0);
+  CHECK_EQ(left.client_order().back(), 2 * clients - 1);
 }
 
 TEST_CASE("every fixture update decodes like yjs wrote it") {

@@ -55,6 +55,8 @@ private:
   std::pmr::vector<DeleteRange>& ranges_for(std::uint64_t client);
   std::pmr::vector<DeleteRange>& append_client(std::uint64_t client);
   void canonicalize();
+  // `client_order_` keeps each client once, in the order it was first added.
+  void canonicalize_order();
 
   std::pmr::vector<DeleteClient> clients_;
   std::pmr::vector<std::uint64_t> client_order_;

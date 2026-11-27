@@ -485,8 +485,72 @@ std::vector<std::string> Doc::root_names() const {
   return names;
 }
 
+namespace {
+
+// sliceStruct: the tail of a struct that starts `diff` clocks later. Only the structs an update
+// carries can be sliced here, so no parent or key has to be repaired.
+Struct struct_tail(Struct value, std::uint32_t diff, std::pmr::memory_resource* memory) {
+  if (auto* gc = std::get_if<Gc>(&value)) {
+    gc->id.clock += diff;
+    gc->len -= diff;
+    return value;
+  }
+  if (auto* skip = std::get_if<Skip>(&value)) {
+    skip->id.clock += diff;
+    skip->len -= diff;
+    return value;
+  }
+  Item& item = std::get<Item>(value);
+  item.content = content_suffix(item.content, diff, memory);
+  item.id.clock += diff;
+  item.origin = ID{item.id.client, static_cast<std::uint32_t>(item.id.clock - 1)};
+  return value;
+}
+
+}
+
+std::pmr::vector<Struct> Doc::canonical_pending() const {
+  std::pmr::vector<Struct> pending(pending_structs_.begin(), pending_structs_.end(), memory_);
+  std::sort(pending.begin(), pending.end(), [](const Struct& lhs, const Struct& rhs) {
+    if (struct_client(lhs) != struct_client(rhs)) {
+      return struct_client(lhs) < struct_client(rhs);
+    }
+    return struct_clock(lhs) < struct_clock(rhs);
+  });
+  std::size_t write = 0;
+  for (std::size_t read = 0; read < pending.size(); ++read) {
+    Struct value = std::move(pending[read]);
+    if (write != 0 && struct_client(pending[write - 1]) == struct_client(value)) {
+      const Struct& kept = pending[write - 1];
+      const std::uint64_t end = std::uint64_t{struct_clock(kept)} + struct_length(kept);
+      if (end > struct_clock(value)) {
+        const std::uint32_t diff =
+            static_cast<std::uint32_t>(end - struct_clock(value));
+        if (diff >= struct_length(value)) {
+          continue;
+        }
+        value = struct_tail(std::move(value), diff, memory_);
+      }
+    }
+    pending[write++] = std::move(value);
+  }
+  pending.resize(write);
+  return pending;
+}
+
 void Doc::encode_state_as_update(Encoder& encoder, const StateVector& state) const {
-  write_state_as_update(encoder, store_, deletes(), state);
+  // encodeStateAsUpdateV2 sends what the document could not apply yet along with its own state: a
+  // delete set for structs it never saw and the structs that are still waiting for their origin.
+  if (pending_deletes_.empty()) {
+    write_state_as_update(encoder, store_, deletes(), state, canonical_pending());
+    return;
+  }
+  DeleteSet merged(memory_);
+  merged.merge(deletes());
+  for (const PendingDelete& entry : pending_deletes_) {
+    merged.add(entry.client, entry.clock, entry.len);
+  }
+  write_state_as_update(encoder, store_, merged, state, canonical_pending());
 }
 
 std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {

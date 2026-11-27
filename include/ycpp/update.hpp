@@ -39,8 +39,11 @@ std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
                                               std::pmr::memory_resource* memory, StructSink sink,
                                               void* context);
 
-// writeStateAsUpdate: only what a peer that already has `state` is missing.
+// writeStateAsUpdate: only what a peer that already has `state` is missing. `pending` holds the
+// structs of an update that could not integrate yet (Yjs's store.pendingStructs), sorted by client
+// and clock with overlaps resolved; Yjs re-encodes them in the state it sends, after the client's
+// own structs.
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
-                           const StateVector& state);
+                           const StateVector& state, std::span<const Struct> pending = {});
 
 }

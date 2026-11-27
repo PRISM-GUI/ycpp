@@ -319,6 +319,9 @@ private:
   bool merge_pair(Struct& left, Struct& right);
   bool merge_content(Content& left, const Content& right);
   Take take_struct(Struct& value);
+  // The pending structs as the encoder needs them: sorted by client and clock, with a struct a later
+  // update covers whole dropped and one it covers partly trimmed, which is what mergeUpdatesV2 does.
+  std::pmr::vector<Struct> canonical_pending() const;
   bool apply_pending();
   bool apply_pending_structs();
   bool apply_pending_deletes();
