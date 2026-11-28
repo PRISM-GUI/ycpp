@@ -139,3 +139,35 @@ sys.exit(3)
     )
     assert result.returncode == 0, result.stderr
     assert "document lock" in result.stdout
+
+
+def test_an_error_in_the_timestamp_callable_reaches_the_writer():
+    # The callable runs during the transaction cleanup, which can be a C++ destructor: an exception
+    # unwinding through it would terminate the process instead of reaching Python.
+    script = """
+import sys
+
+from ycpp import Doc, Text, UndoManager
+
+doc = Doc()
+text = Text()
+doc["t"] = text
+
+
+def timestamp():
+    raise ValueError("no clock")
+
+
+manager = UndoManager(scopes=[text], capture_timeout_millis=0, timestamp=timestamp)
+try:
+    text += "a"
+except ValueError as error:
+    print(error, str(text))
+    sys.exit(0)
+sys.exit(3)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert "no clock a" in result.stdout

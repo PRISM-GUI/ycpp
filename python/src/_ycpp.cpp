@@ -1,5 +1,7 @@
 // nanobind core of the ycpp Python package: a thin, thread-safe facade over ycpp::Doc and
 // ycpp::MapRef. All the pycrdt-shaped API lives in the Python layer (ycpp/_*.py).
+#include <chrono>
+#include <exception>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
@@ -285,6 +287,19 @@ struct Ctx {
   int id = 0;
 };
 
+// An error raised by a Python callable that ycpp calls back (the undo manager's timestamp) must not
+// unwind through ycpp: the call can come from a transaction guard's destructor, and an exception
+// leaving a destructor terminates the process (it did on macOS and Windows). The callback keeps the
+// error here, and the Work section around the call raises it once it is safe.
+inline thread_local std::exception_ptr deferred_error;
+
+// With another exception already on its way out, that one wins and the kept error is dropped:
+// left behind, it would surface from some later, unrelated call.
+inline void raise_deferred_error() {
+  std::exception_ptr error = std::exchange(deferred_error, nullptr);
+  if (error && std::uncaught_exceptions() == 0) std::rethrow_exception(error);
+}
+
 #if defined(NB_FREE_THREADED)
 using DocMutex = nb::ft_mutex;
 using DocLock = nb::ft_lock_guard;
@@ -321,6 +336,8 @@ inline DocMutex& checked(DocMutex& mutex) {
 class Work {
 public:
   explicit Work(DocMutex& mutex) : release_(), lock_(checked(mutex)) {}
+  // Thrown from the body, the members still unwind: the lock goes, then the GIL comes back.
+  ~Work() noexcept(false) { raise_deferred_error(); }
 
   Work(const Work&) = delete;
   Work& operator=(const Work&) = delete;
@@ -341,6 +358,9 @@ struct DocLock {
 class Work {
 public:
   explicit Work(DocMutex&) {}
+  ~Work() noexcept(false) { raise_deferred_error(); }
+  Work(const Work&) = delete;
+  Work& operator=(const Work&) = delete;
 };
 #endif
 
@@ -3132,8 +3152,14 @@ struct TimestampClock {
 #if defined(NB_FREE_THREADED)
     const TimestampScope scope(self->mutex);
 #endif
-    const nb::gil_scoped_acquire gil;
-    return nb::cast<std::uint64_t>(self->callable());
+    try {
+      const nb::gil_scoped_acquire gil;
+      return nb::cast<std::uint64_t>(self->callable());
+    } catch (...) {
+      deferred_error = std::current_exception();
+      return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
   }
 };
 
