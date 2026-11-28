@@ -2894,6 +2894,10 @@ public:
   LowIdSet deletions() const { return LowIdSet(ycpp::DeleteSet(item_.deletions)); }
   LowIdSet insertions() const { return LowIdSet(ycpp::DeleteSet(item_.insertions)); }
 
+  // A stable identity across the copies a manager makes, for a caller that keeps its own data on a
+  // step (the Python binding's metadata object).
+  std::uint64_t uid() const { return item_.uid; }
+
   static LowStackItem merge(const LowStackItem& left, const LowStackItem& right) {
     return LowStackItem(ycpp::StackItem::merge(left.item_, right.item_));
   }
@@ -3301,6 +3305,7 @@ NB_MODULE(_ycpp, module) {
       .def(nb::init<LowIdSet&, LowIdSet&>(), "deletions"_a, "insertions"_a)
       .def("deletions", &LowStackItem::deletions)
       .def("insertions", &LowStackItem::insertions)
+      .def("uid", &LowStackItem::uid)
       .def_static("merge", &LowStackItem::merge, "left"_a, "right"_a);
 
   nb::class_<LowUndoManager>(module, "UndoManager")

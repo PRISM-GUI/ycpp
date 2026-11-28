@@ -29,6 +29,9 @@ struct StackItem {
   DeleteSet insertions;
   // Yjs's meta Map<string, any>; the undo manager leaves it empty and a caller fills it.
   AnyMap meta;
+  // A stable identity across the copies a manager makes, for a caller that attaches its own data to a
+  // step (the Python binding's metadata object): a copy keeps it, a merge keeps the left one's.
+  std::uint64_t uid = 0;
 
   // Yjs StackItem.merge: union the two items, then fold their meta. Without a handler a key the left
   // item already has keeps the left value, and `this` receives the result.

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from ._undo import hash_origin
-
 
 class Transaction:
     """A transaction marker carrying an origin.
@@ -23,7 +21,7 @@ class Transaction:
     def __enter__(self) -> "Transaction":
         if self._leases == 0:
             self._doc._doc.set_local_origin(
-                None if self._origin is None else hash_origin(self._origin)
+                None if self._origin is None else self._doc._origin_token(self._origin)
             )
         self._leases += 1
         self._doc._stack().append(self)

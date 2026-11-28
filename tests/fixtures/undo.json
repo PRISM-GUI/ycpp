@@ -22,14 +22,16 @@
      "label": "inserted"
     },
     {
-     "op": "undo"
+     "op": "undo",
+     "value": true
     },
     {
      "op": "capture",
      "label": "undone"
     },
     {
-     "op": "redo"
+     "op": "redo",
+     "value": true
     },
     {
      "op": "capture",
@@ -82,14 +84,16 @@
      "label": "edited"
     },
     {
-     "op": "undo"
+     "op": "undo",
+     "value": true
     },
     {
      "op": "capture",
      "label": "undeleted"
     },
     {
-     "op": "undo"
+     "op": "undo",
+     "value": true
     },
     {
      "op": "capture",
@@ -137,14 +141,16 @@
      "label": "set"
     },
     {
-     "op": "undo"
+     "op": "undo",
+     "value": true
     },
     {
      "op": "capture",
      "label": "undone"
     },
     {
-     "op": "redo"
+     "op": "redo",
+     "value": true
     },
     {
      "op": "capture",
@@ -197,7 +203,8 @@
      "label": "deleted"
     },
     {
-     "op": "undo"
+     "op": "undo",
+     "value": true
     },
     {
      "op": "capture",
@@ -244,7 +251,8 @@
      "label": "formatted"
     },
     {
-     "op": "undo"
+     "op": "undo",
+     "value": true
     },
     {
      "op": "capture",
@@ -261,6 +269,232 @@
      "v2": "0002000203e8640101060100050400460086110d74626f6c64626f6c64626f6c6401440101010000010300787e01a832010401"
     }
    }
+  },
+  {
+   "name": "text: an insert its own transaction deleted cannot be undone",
+   "client": 6450,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "transact",
+     "ops": [
+      {
+       "op": "text.insert",
+       "index": 0,
+       "text": "abc"
+      },
+      {
+       "op": "text.delete",
+       "index": 0,
+       "len": 3
+      }
+     ]
+    },
+    {
+     "op": "stacks",
+     "undo": 1,
+     "redo": 0
+    },
+    {
+     "op": "undo",
+     "value": false
+    },
+    {
+     "op": "stacks",
+     "undo": 0,
+     "redo": 0
+    },
+    {
+     "op": "content",
+     "value": ""
+    }
+   ],
+   "captures": {}
+  },
+  {
+   "name": "text: a delete is folded into the previous item",
+   "client": 6460,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 10000,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "abc"
+    },
+    {
+     "op": "text.insert",
+     "index": 3,
+     "text": "def"
+    },
+    {
+     "op": "stacks",
+     "undo": 1,
+     "redo": 0
+    },
+    {
+     "op": "text.delete",
+     "index": 0,
+     "len": 1
+    },
+    {
+     "op": "stacks",
+     "undo": 1,
+     "redo": 0
+    },
+    {
+     "op": "undo",
+     "value": true
+    },
+    {
+     "op": "stacks",
+     "undo": 0,
+     "redo": 1
+    },
+    {
+     "op": "content",
+     "value": ""
+    }
+   ],
+   "captures": {}
+  },
+  {
+   "name": "text: a peer edit does not end the capture window",
+   "client": 6470,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 10000,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "abc"
+    },
+    {
+     "op": "peer.open"
+    },
+    {
+     "op": "peer.text.insert",
+     "index": 3,
+     "text": "def"
+    },
+    {
+     "op": "peer.sync"
+    },
+    {
+     "op": "content",
+     "value": "abcdef"
+    },
+    {
+     "op": "text.insert",
+     "index": 6,
+     "text": "ghi"
+    },
+    {
+     "op": "stacks",
+     "undo": 1,
+     "redo": 0
+    },
+    {
+     "op": "undo",
+     "value": true
+    },
+    {
+     "op": "content",
+     "value": "def"
+    },
+    {
+     "op": "undo",
+     "value": false
+    },
+    {
+     "op": "content",
+     "value": "def"
+    }
+   ],
+   "captures": {}
+  },
+  {
+   "name": "text: the stack events an undo and a redo emit",
+   "client": 6480,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "abc"
+    },
+    {
+     "op": "events",
+     "value": [
+      [
+       "added",
+       "undo"
+      ]
+     ]
+    },
+    {
+     "op": "undo",
+     "value": true
+    },
+    {
+     "op": "events",
+     "value": [
+      [
+       "added",
+       "redo"
+      ],
+      [
+       "popped",
+       "undo"
+      ]
+     ]
+    },
+    {
+     "op": "stacks",
+     "undo": 0,
+     "redo": 1
+    },
+    {
+     "op": "redo",
+     "value": true
+    },
+    {
+     "op": "events",
+     "value": [
+      [
+       "added",
+       "undo"
+      ],
+      [
+       "popped",
+       "redo"
+      ]
+     ]
+    }
+   ],
+   "captures": {}
   }
  ]
 }

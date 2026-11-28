@@ -2,6 +2,7 @@
 #include "ycpp/undo_manager.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory_resource>
@@ -73,13 +74,22 @@ AnyMap fold_meta(const AnyMap& left, const AnyMap& right) {
 
 }
 
+namespace {
+
+std::atomic<std::uint64_t> next_stack_item_uid{0};
+
+std::uint64_t fresh_stack_item_uid() { return ++next_stack_item_uid; }
+
+}
+
 StackItem::StackItem(std::pmr::memory_resource* memory)
-    : deletions(memory), insertions(memory), meta{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory)} {}
+    : deletions(memory), insertions(memory), meta{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory)},
+      uid(fresh_stack_item_uid()) {}
 
 StackItem::StackItem(DeleteSet deletions_value, DeleteSet insertions_value,
                      std::pmr::memory_resource* memory)
     : deletions(std::move(deletions_value)), insertions(std::move(insertions_value)),
-      meta{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory)} {}
+      meta{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory)}, uid(fresh_stack_item_uid()) {}
 
 void StackItem::merge(const StackItem& other) {
   deletions.merge(other.deletions);
@@ -341,9 +351,8 @@ bool UndoManager::apply_stack_item(Doc& doc, const StackItem& item) {
       continue;
     }
     if (node->deleted) {
-      // The step's insertion is already gone (deleted by a later write or a peer), so the document
-      // is already where this undo would put it: the step is consumed all the same.
-      performed = true;
+      // The step's insertion is already gone: Yjs skips it, and if nothing else in the step changes
+      // anything the step counts as not performed and is dropped.
       continue;
     }
     to_delete.emplace_back(node->id, content_length(node->content));
@@ -398,9 +407,8 @@ bool UndoManager::pop_stack_item(Doc& doc, std::pmr::vector<StackItem>& stack, S
   }
   const bool changed = current_ != nullptr;
   if (changed) {
-    // The event names the stack the item moves to, so a client can tell an undo from a redo.
-    emit(StackEventKind::popped, &popped,
-         type == StackItemType::undo ? StackItemType::redo : StackItemType::undo, &origin_);
+    // Yjs's event names the stack the item came from: an undone step reports `undo`.
+    emit(StackEventKind::popped, &popped, type, &origin_);
     current_ = nullptr;
   }
   return changed;
@@ -579,13 +587,6 @@ bool UndoManager::scope_touched(Doc& doc, const Doc::TransactionState& state) co
 }
 
 void UndoManager::after_transaction(Doc& doc, Doc::TransactionState& state) {
-  // Yjs never records the transaction applyUpdate opens: its origin is undefined, which the tracked
-  // check rejects. This document marks those transactions non-local instead, and a peer's edit ends
-  // the capture group so the next local write starts a step of its own.
-  if (!state.local) {
-    stop_capturing();
-    return;
-  }
   if (capture_transaction_ != nullptr &&
       !capture_transaction_(capture_context_, doc, state.origin)) {
     return;
@@ -618,10 +619,8 @@ void UndoManager::after_transaction(Doc& doc, Doc::TransactionState& state) {
 
   const std::uint64_t now =
       options_.now != nullptr ? options_.now(options_.now_context) : monotonic_ms();
-  // A step that deleted something ends the group: folding a removal into the typing before it would
-  // make one undo drop text the user never intended to touch.
   const bool folding = last_change_ != 0 && now - last_change_ < options_.capture_timeout &&
-                       !stack.empty() && !undoing_ && !redoing_ && step.deletions.empty();
+                       !stack.empty() && !undoing_ && !redoing_;
   bool added = false;
   if (folding) {
     StackItem& last = stack.back();
@@ -641,10 +640,8 @@ void UndoManager::after_transaction(Doc& doc, Doc::TransactionState& state) {
       keep(doc, *node, true);
     }
   }
-  if (!undoing_ && !redoing_) {
-    emit(added ? StackEventKind::added : StackEventKind::updated, &stack.back(),
-         StackItemType::undo, &state.origin);
-  }
+  // An undo records its own inverse on the redo stack, and reports it like any other step.
+  emit(added ? StackEventKind::added : StackEventKind::updated, &stack.back(),
+       undoing_ ? StackItemType::redo : StackItemType::undo, &state.origin);
 }
-
 }

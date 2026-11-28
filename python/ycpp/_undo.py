@@ -4,18 +4,13 @@ import itertools
 
 from . import _ycpp
 
-# Python origins reach the transaction as a 64-bit integer. Positive values are masked hashes of a
-# caller's origin; a manager's own token is a negative counter, so the two cannot collide.
-_ORIGIN_MASK = 0x7FFF_FFFF_FFFF_FFFF
+# A manager's own token is a negative counter; a document's origin tokens start at 1, so the two
+# cannot collide.
 _manager_origins = itertools.count(1)
 
-
-def hash_origin(origin) -> int:
-    """The token a transaction carries natively for a Python origin object."""
-    try:
-        return hash(origin) & _ORIGIN_MASK
-    except TypeError as error:
-        raise TypeError("Origin must be hashable") from error
+# Stack item metadata is a Python object, so it lives here, keyed by the native item's uid: a copy of
+# an item a manager keeps still names the same metadata.
+_METAS: dict = {}
 
 
 class IdSet:
@@ -40,22 +35,34 @@ class IdSet:
 class StackItem:
     """One undo step: what it deletes to undo, and what it must put back.
 
-    pycrdt keeps a step's metadata as one arbitrary Python object. The native stack item has no
-    place for it, so ``meta`` lives here only: an item read back from a manager reports ``None``.
+    pycrdt keeps a step's metadata as one arbitrary Python object; it is kept here, keyed by the key
+    the native item carries, so an item read back from a manager still reports it.
     """
 
-    __slots__ = ("_item", "meta")
+    __slots__ = ("_item", "_key", "_meta")
 
     def __init__(self, doc, deletions, insertions, meta=None) -> None:
         self._item = _ycpp.StackItem(_raw_id_set(deletions), _raw_id_set(insertions))
+        self._key = self._item.uid()
+        self._meta = None
         self.meta = meta
 
     @classmethod
-    def _wrap(cls, item: _ycpp.StackItem, meta=None) -> "StackItem":
+    def _wrap(cls, item: _ycpp.StackItem) -> "StackItem":
         wrapped = cls.__new__(cls)
         wrapped._item = item
-        wrapped.meta = meta
+        wrapped._key = item.uid()
+        wrapped._meta = _METAS.get(wrapped._key)
         return wrapped
+
+    @property
+    def meta(self):
+        return self._meta
+
+    @meta.setter
+    def meta(self, value) -> None:
+        self._meta = value
+        _METAS[self._key] = value
 
     @property
     def deletions(self) -> IdSet:
@@ -143,13 +150,13 @@ class UndoManager:
         self._ensure().expand_scope(scope._ref)
 
     def include_origin(self, origin) -> None:
-        token = hash_origin(origin)
+        token = self._doc._origin_token(origin)
         self._origins.add(token)
         self._tracked_refs.append(origin)
         self._sync_origins()
 
     def exclude_origin(self, origin) -> None:
-        self._origins.discard(hash_origin(origin))
+        self._origins.discard(self._doc._origin_token(origin))
         self._sync_origins()
 
     def _sync_origins(self) -> None:

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -88,7 +89,30 @@ void sync(Doc& from, Doc& to) {
   REQUIRE(to.apply_update(from.encode_state_as_update(to.state_vector())).has_value());
 }
 
+// The same, as a peer's edit: the origin is what keeps it out of a manager that tracks local writes.
+void sync_as_peer(Doc& from, Doc& to, const Any& origin) {
+  REQUIRE(to.apply_update_v2(from.encode_state_as_update_v2(to.state_vector()), origin).has_value());
+}
+
 const Any remote_origin = Any{"remote"};
+
+const char* kind_name(StackEventKind kind) {
+  switch (kind) {
+    case StackEventKind::added:
+      return "added";
+    case StackEventKind::updated:
+      return "updated";
+    case StackEventKind::popped:
+      return "popped";
+    case StackEventKind::cleared:
+      return "cleared";
+  }
+  return "unknown";
+}
+
+const char* type_name(StackItemType type) {
+  return type == StackItemType::undo ? "undo" : "redo";
+}
 
 }
 
@@ -118,15 +142,22 @@ TEST_CASE("undo: an insert and its delete in one transaction stay together") {
     text.erase(0, 3);
   }
   CHECK(text.to_string() == "");
-  CHECK(manager.undo());
-  // The transaction deleted what it inserted, so there is nothing to restore and nothing to remove.
+  CHECK(manager.undo_stack().size() == 1);
+  // Yjs pops the step, finds nothing to restore (the item is already deleted) and nothing to delete,
+  // so it changes nothing, reports false, and drops the step: neither stack keeps it.
+  CHECK_FALSE(manager.undo());
   CHECK(text.to_string() == "");
+  CHECK(manager.undo_stack().empty());
+  CHECK(manager.redo_stack().empty());
 }
 
 TEST_CASE("undo: only the tracked edit is undone while a peer's edits interleave") {
   Doc local(102);
   Doc peer(103);
-  UndoManager manager(local);
+  UndoOptions options;
+  // Long enough that the two local edits share one step whatever the clock says.
+  options.capture_timeout = 10000;
+  UndoManager manager(local, options);
   manager.add_to_scope(std::nullopt, "t");
   TextRef text = local.text("t");
   must(text.insert(0, "abc"));
@@ -136,14 +167,16 @@ TEST_CASE("undo: only the tracked edit is undone while a peer's edits interleave
     const Doc::TransactionGuard guard = peer.transact(remote_origin);
     must(peer.text("t").insert(3, "def"));
   }
-  sync(peer, local);
+  sync_as_peer(peer, local, remote_origin);
   CHECK(text.to_string() == "abcdef");
 
   must(text.insert(6, "ghi"));
-  CHECK(text.to_string() == "abcdefghi");
+  // Yjs does not track a peer's origin, so that transaction never reaches the manager and leaves the
+  // capture window open: both local inserts are one step, and one undo removes both.
+  CHECK(manager.undo_stack().size() == 1);
   CHECK(manager.undo());
-  CHECK(text.to_string() == "abcdef");
-  CHECK(manager.undo());
+  CHECK(text.to_string() == "def");
+  CHECK_FALSE(manager.undo());
   CHECK(text.to_string() == "def");
 }
 
@@ -156,7 +189,9 @@ TEST_CASE("undo: array edits are undone in order") {
   REQUIRE(array.erase(0, 1));
   CHECK(array.to_json() == "[2,3]");
   CHECK(manager.undo());
-  CHECK(array.to_json() == "[1,2,3]");
+  // The delete folded into the insert step, so the same step also inserted item 1: Yjs does not put
+  // back an item the step itself inserted, and the undo leaves nothing.
+  CHECK(array.to_json() == "[]");
   CHECK(manager.redo());
   CHECK(array.to_json() == "[2,3]");
 }
@@ -198,8 +233,11 @@ TEST_CASE("undo: a peer's map value survives when remote changes are ignored") {
     const Doc::TransactionGuard guard = peer.transact(remote_origin);
     REQUIRE(peer.map("m").set("x", Any{std::int64_t{2}}));
   }
-  sync(peer, local);
-  CHECK(manager.undo());
+  // The peer's origin is not tracked, so this apply records nothing: the manager's step is still the
+  // local write, whose item the peer's value deleted.
+  must(local.apply_update_v2(peer.encode_state_as_update_v2(local.state_vector()), remote_origin));
+  CHECK_FALSE(manager.undo());
+  CHECK(map.get("x") != nullptr);
   CHECK(map.get("x")->as_integer() == 2);
 }
 
@@ -337,9 +375,14 @@ TEST_CASE("undo: added, updated and popped events report the stack item") {
       &log);
   must(doc.text("t").insert(0, "a"));
   CHECK(log.kinds == std::vector<StackEventKind>{StackEventKind::added});
+  CHECK(log.types == std::vector<StackItemType>{StackItemType::undo});
+  // The undo transaction is one Yjs records too: its own step lands on the redo stack (reported as an
+  // added step of type redo), and the popped event names the stack the step came from.
   manager.undo();
-  CHECK(log.kinds == std::vector<StackEventKind>{StackEventKind::added, StackEventKind::popped});
-  CHECK(log.types == std::vector<StackItemType>{StackItemType::undo, StackItemType::redo});
+  CHECK(log.kinds == std::vector<StackEventKind>{StackEventKind::added, StackEventKind::added,
+                                                 StackEventKind::popped});
+  CHECK(log.types == std::vector<StackItemType>{StackItemType::undo, StackItemType::redo,
+                                                StackItemType::undo});
   manager.remove_observer(id);
   const std::size_t seen = log.kinds.size();
   must(doc.text("t").insert(0, "b"));
@@ -425,11 +468,12 @@ TEST_CASE("undo: the recorded bytes match Yjs") {
   const std::expected<Any, Error> parsed = parse_json(read_fixture(TEST_FIXTURE_DIR "/undo.json"));
   REQUIRE(parsed.has_value());
   const std::pmr::vector<Any>& scenarios = items(field(*parsed, "scenarios"));
-  REQUIRE(scenarios.size() == 5);
+  REQUIRE(scenarios.size() == 9);
   for (const Any& scenario : scenarios) {
     CAPTURE(string_field(scenario, "name"));
-    Doc doc(static_cast<std::uint64_t>(field(scenario, "client").as_integer()),
-            field(scenario, "gc").as_bool());
+    const std::uint64_t client = static_cast<std::uint64_t>(field(scenario, "client").as_integer());
+    const bool gc = field(scenario, "gc").as_bool();
+    Doc doc(client, gc);
     const Any& scope = field(scenario, "scope");
     UndoOptions options;
     options.capture_timeout = static_cast<std::uint64_t>(field(scenario, "captureTimeout").as_integer());
@@ -440,33 +484,88 @@ TEST_CASE("undo: the recorded bytes match Yjs") {
     manager.add_to_scope(std::nullopt, root);
     const Any& captures = field(scenario, "captures");
 
+    std::vector<std::pair<std::string, std::string>> events;
+    manager.observe(
+        [](void* context, const StackEvent& event) {
+          auto& seen = *static_cast<std::vector<std::pair<std::string, std::string>>*>(context);
+          seen.emplace_back(kind_name(event.kind), type_name(event.type));
+        },
+        &events);
+
+    std::unique_ptr<Doc> peer;
+
     auto target_text = [&doc, &root]() -> TextRef { return doc.text(root); };
     auto target_array = [&doc, &root]() -> ArrayRef { return doc.array(root); };
     auto target_map = [&doc, &root]() -> MapRef { return doc.map(root); };
 
+    // One edit op, shared by the top level and by the edits a `transact` op batches.
+    const auto apply_edit = [&](const Any& edit) {
+      const std::string name = string_field(edit, "op");
+      if (name == "text.insert") {
+        must(target_text().insert(index_field(edit, "index"), string_field(edit, "text")));
+      } else if (name == "text.delete") {
+        target_text().erase(index_field(edit, "index"), index_field(edit, "len"));
+      } else if (name == "text.format") {
+        must(target_text().format(index_field(edit, "index"), index_field(edit, "len"),
+                                  field(edit, "attributes").as_map()));
+      } else if (name == "array.insert") {
+        const std::pmr::vector<Any>& values = items(field(edit, "values"));
+        must(target_array().insert(index_field(edit, "index"),
+                                   std::span<const Any>(values.data(), values.size())));
+      } else if (name == "array.delete") {
+        must(target_array().erase(index_field(edit, "index"), index_field(edit, "len")));
+      } else if (name == "map.set") {
+        must(target_map().set(string_field(edit, "key"), field(edit, "value")));
+      } else if (name == "map.delete") {
+        must(target_map().erase(string_field(edit, "key")));
+      } else {
+        REQUIRE_MESSAGE(false, "unknown edit " << name);
+      }
+    };
+
     for (const Any& op : items(field(scenario, "ops"))) {
       const std::string action = string_field(op, "op");
-      if (action == "text.insert") {
-        must(target_text().insert(index_field(op, "index"), string_field(op, "text")));
-      } else if (action == "text.delete") {
-        target_text().erase(index_field(op, "index"), index_field(op, "len"));
-      } else if (action == "text.format") {
-        must(target_text().format(index_field(op, "index"), index_field(op, "len"),
-                                  field(op, "attributes").as_map()));
-      } else if (action == "array.insert") {
-        const std::pmr::vector<Any>& values = items(field(op, "values"));
-        must(target_array().insert(index_field(op, "index"),
-                                   std::span<const Any>(values.data(), values.size())));
-      } else if (action == "array.delete") {
-        must(target_array().erase(index_field(op, "index"), index_field(op, "len")));
-      } else if (action == "map.set") {
-        must(target_map().set(string_field(op, "key"), field(op, "value")));
-      } else if (action == "map.delete") {
-        must(target_map().erase(string_field(op, "key")));
+      if (action == "transact") {
+        const Doc::TransactionGuard guard = doc.transact();
+        for (const Any& edit : items(field(op, "ops"))) {
+          apply_edit(edit);
+        }
       } else if (action == "undo") {
-        CHECK(manager.undo());
+        CHECK(manager.undo() == field(op, "value").as_bool());
       } else if (action == "redo") {
-        CHECK(manager.redo());
+        CHECK(manager.redo() == field(op, "value").as_bool());
+      } else if (action == "stacks") {
+        CHECK(manager.undo_stack().size() == index_field(op, "undo"));
+        CHECK(manager.redo_stack().size() == index_field(op, "redo"));
+      } else if (action == "events") {
+        std::vector<std::pair<std::string, std::string>> expected;
+        for (const Any& entry : items(field(op, "value"))) {
+          const std::pmr::vector<Any>& pair = items(entry);
+          REQUIRE(pair.size() == 2);
+          expected.emplace_back(std::string(pair[0].as_string()), std::string(pair[1].as_string()));
+        }
+        CHECK(events == expected);
+        events.clear();
+      } else if (action == "content") {
+        const std::string expected = string_field(op, "value");
+        if (kind == "text") {
+          CHECK(target_text().to_string() == expected);
+        } else if (kind == "array") {
+          CHECK(target_array().to_json() == expected);
+        } else {
+          CHECK(target_map().to_json() == expected);
+        }
+      } else if (action == "peer.open") {
+        peer = std::make_unique<Doc>(client + 1, gc);
+        must(peer->apply_update(doc.encode_state_as_update()));
+      } else if (action == "peer.text.insert") {
+        REQUIRE(peer != nullptr);
+        const Doc::TransactionGuard guard = peer->transact(remote_origin);
+        must(peer->text(root).insert(index_field(op, "index"), string_field(op, "text")));
+      } else if (action == "peer.sync") {
+        REQUIRE(peer != nullptr);
+        must(doc.apply_update_v2(peer->encode_state_as_update_v2(doc.state_vector()),
+                                 remote_origin));
       } else if (action == "stop_capturing") {
         manager.stop_capturing();
       } else if (action == "capture") {
@@ -474,10 +573,9 @@ TEST_CASE("undo: the recorded bytes match Yjs") {
         CHECK(hex_of(doc.encode_state_as_update()) == string_field(expected, "v1"));
         CHECK(hex_of(doc.encode_state_as_update_v2()) == string_field(expected, "v2"));
       } else {
-        REQUIRE_MESSAGE(false, "unknown op " << action);
+        apply_edit(op);
       }
     }
-    (void)kind;
   }
 }
 

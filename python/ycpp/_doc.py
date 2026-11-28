@@ -130,6 +130,11 @@ class Doc:
         self._subscriptions = []
         self._roots = {}
         self._dispatcher = _Dispatcher(self)
+        # One token per distinct origin value: two origins compare with == and never share a token,
+        # whatever their hashes are. A transaction carries the token natively, so an undo manager
+        # tracks exactly the origins a caller named.
+        self._origin_tokens: dict = {}
+        self._next_origin_token = 0
         # The anyio task group an async transaction runs its observer coroutines in, shared with the
         # event callbacks like pycrdt's Doc._task_group.
         self._task_group = None
@@ -176,6 +181,18 @@ class Doc:
         if stack is None:
             stack = self._local.stack = []
         return stack
+
+    def _origin_token(self, origin) -> int:
+        """The native token for a Python origin: equal origins share one, unequal ones never do."""
+        try:
+            token = self._origin_tokens.get(origin)
+        except TypeError as error:
+            raise TypeError("Origin must be hashable") from error
+        if token is None:
+            self._next_origin_token += 1
+            token = self._next_origin_token
+            self._origin_tokens[origin] = token
+        return token
 
     def _current_transaction(self):
         stack = self._stack()
