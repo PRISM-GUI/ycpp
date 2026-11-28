@@ -191,16 +191,23 @@ public:
   std::expected<ID, Error> read_left_id() { return read_id(); }
   std::expected<ID, Error> read_right_id() { return read_id(); }
   void reset_ds_cur_val() {}
-  std::expected<std::uint32_t, Error> read_ds_clock() {
-    return read_raw_var_uint().transform(
-        [](std::uint64_t value) { return static_cast<std::uint32_t>(value); });
-  }
-  std::expected<std::uint32_t, Error> read_ds_len() {
-    return read_raw_var_uint().transform(
-        [](std::uint64_t value) { return static_cast<std::uint32_t>(value); });
-  }
+  std::expected<std::uint32_t, Error> read_ds_clock() { return read_ds_value(); }
+  std::expected<std::uint32_t, Error> read_ds_len() { return read_ds_value(); }
 
 private:
+  // A delete-set clock or length is a 32-bit value; narrowing a larger wire value would turn a range
+  // outside the addressable clocks into a small in-range one.
+  std::expected<std::uint32_t, Error> read_ds_value() {
+    const auto value = rest_.read_var_uint();
+    if (!value) {
+      return std::unexpected(value.error());
+    }
+    if (*value > 0xffffffffull) {
+      return std::unexpected(Error::malformed);
+    }
+    return static_cast<std::uint32_t>(*value);
+  }
+
   // Clocks are 32-bit on the wire: a larger value is a corrupt stream, not a clock.
   std::expected<std::uint32_t, Error> read_clock() {
     const auto value = rest_.read_var_uint();
@@ -257,8 +264,14 @@ public:
   std::expected<std::uint8_t, Error> read_info() { return info_.read(); }
   std::expected<std::uint64_t, Error> read_len() { return len_.read(); }
   std::expected<std::uint32_t, Error> read_type_ref() {
-    return type_ref_.read().transform(
-        [](std::uint64_t value) { return static_cast<std::uint32_t>(value); });
+    const auto value = type_ref_.read();
+    if (!value) {
+      return std::unexpected(value.error());
+    }
+    if (*value > 0xffffffffull) {
+      return std::unexpected(Error::malformed);
+    }
+    return static_cast<std::uint32_t>(*value);
   }
   std::expected<bool, Error> read_parent_info() {
     return parent_info_.read().transform([](std::uint8_t value) { return value == 1; });
@@ -299,20 +312,30 @@ public:
     if (!diff) {
       return std::unexpected(diff.error());
     }
+    if (ds_cur_val_ > max_clock_value - *diff) {
+      return std::unexpected(Error::malformed);
+    }
     ds_cur_val_ += *diff;
-    return clock_of_ds(ds_cur_val_);
+    return static_cast<std::uint32_t>(ds_cur_val_);
   }
   std::expected<std::uint32_t, Error> read_ds_len() {
     const auto value = rest_.read_var_uint();
     if (!value) {
       return std::unexpected(value.error());
     }
+    if (*value >= max_clock_value) {
+      return std::unexpected(Error::malformed);
+    }
     const std::uint64_t len = *value + 1;
+    if (ds_cur_val_ > max_clock_value - len) {
+      return std::unexpected(Error::malformed);
+    }
     ds_cur_val_ += len;
-    return clock_of_ds(len);
+    return static_cast<std::uint32_t>(len);
   }
 
 private:
+  static constexpr std::uint64_t max_clock_value = 0xffffffffull;
   UpdateDecoderV2(Decoder rest, const std::array<std::span<const byte>, 9>& parts,
                   std::pmr::memory_resource* memory)
       : rest_(std::move(rest)), key_clock_(parts[0], memory), client_(parts[1], memory),
@@ -320,10 +343,6 @@ private:
         strings_(parts[5], memory), parent_info_(parts[6], memory),
         type_ref_(parts[7], memory), len_(parts[8], memory), memory_(memory),
         cached_keys_(memory) {}
-
-  static std::uint32_t clock_of_ds(std::uint64_t value) {
-    return static_cast<std::uint32_t>(value);
-  }
 
   static std::expected<std::uint32_t, Error> clock_of(std::int64_t value) {
     if (value < 0 || static_cast<std::uint64_t>(value) > 0xffffffffull) {

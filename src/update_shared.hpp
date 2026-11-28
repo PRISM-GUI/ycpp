@@ -38,6 +38,19 @@ inline constexpr std::uint8_t content_ref_mask = 0x1f;
 inline constexpr std::uint8_t gc_ref = 0;
 inline constexpr std::uint8_t skip_ref = 10;
 
+// A v2 update's run-length streams repeat their last value for ever, and a run count is a wire
+// varuint, so a few bytes can claim 2^31 structs and make the reader append them until memory runs
+// out. The total read per update is therefore bounded by the update's own size: measured over the v2
+// fixtures and the crdt-benchmarks B1-B4/T2 documents the worst legitimate ratio is 0.20 structs per
+// byte (10k random single-character inserts), and a Skip costs about one byte, so 4 leaves a wide
+// margin. The fixed allowance keeps a tiny but valid update working.
+inline constexpr std::uint64_t max_structs_per_byte = 4;
+inline constexpr std::uint64_t max_structs_allowance = 64;
+
+inline std::uint64_t struct_limit_for(std::size_t bytes) {
+  return max_structs_allowance + max_structs_per_byte * static_cast<std::uint64_t>(bytes);
+}
+
 template <class Codec>
 inline std::expected<Codec, Error> make_update_decoder(std::span<const byte> data,
                                                        std::pmr::memory_resource* m);
@@ -187,7 +200,8 @@ std::expected<Content, Error> read_content(Codec& codec, std::uint8_t kind,
       }
       ContentType type{*type_ref, std::pmr::string(codec.memory())};
       if (*type_ref == xml_element_ref || *type_ref == xml_hook_ref) {
-        auto name = codec.read_string();
+        // YXmlElement/YXmlHook write their node name with writeKey, which is a keyClock entry in v2.
+        auto name = codec.read_key();
         if (!name) {
           return std::unexpected(name.error());
         }
@@ -409,8 +423,9 @@ struct ContentWriter {
 
   void operator()(const ContentType& value) const {
     codec.write_type_ref(value.type_ref);
+    // YXmlElement/YXmlHook write their node name with writeKey, which is a keyClock entry in v2.
     if (value.type_ref == xml_element_ref || value.type_ref == xml_hook_ref) {
-      codec.write_string(value.node_name);
+      codec.write_key(value.node_name);
     }
   }
 
@@ -549,16 +564,23 @@ std::expected<DeleteSet, Error> read_update(Codec& codec, KeyPool& keys, StructS
                                             void* context,
                                             std::span<const std::uint8_t> keep = {},
                                             std::pmr::vector<std::uint64_t>* block_clients = nullptr,
-                                            TextUnits* units = nullptr) {
+                                            TextUnits* units = nullptr,
+                                            std::uint64_t struct_limit =
+                                                std::numeric_limits<std::uint64_t>::max()) {
   const auto client_count = codec.read_raw_var_uint();
   if (!client_count) {
     return std::unexpected(client_count.error());
   }
+  std::uint64_t decoded_structs = 0;
   for (std::uint64_t index = 0; index < *client_count; ++index) {
     const auto struct_count = codec.read_raw_var_uint();
     if (!struct_count) {
       return std::unexpected(struct_count.error());
     }
+    if (*struct_count > struct_limit - decoded_structs) {
+      return std::unexpected(Error::malformed);
+    }
+    decoded_structs += *struct_count;
     const auto client = codec.read_client();
     if (!client) {
       return std::unexpected(client.error());
@@ -640,13 +662,15 @@ std::expected<DeleteSet, Error> stream_update_codec(std::span<const byte> data,
   KeyPool keys(memory);
   std::pmr::vector<std::uint64_t> block_clients(memory);
   TextUnits units(memory);
+  const std::uint64_t struct_limit = struct_limit_for(data.size());
   units.record = true;
   {
     auto checked = make_update_decoder<Codec>(data, memory);
     if (!checked) {
       return std::unexpected(checked.error());
     }
-    auto deletes = read_update(*checked, keys, nullptr, nullptr, {}, &block_clients, &units);
+    auto deletes =
+        read_update(*checked, keys, nullptr, nullptr, {}, &block_clients, &units, struct_limit);
     if (!deletes) {
       return std::unexpected(deletes.error());
     }
@@ -660,7 +684,7 @@ std::expected<DeleteSet, Error> stream_update_codec(std::span<const byte> data,
     return std::unexpected(checked.error());
   }
   return read_update(*checked, keys, sink, context, last_blocks(block_clients, memory), nullptr,
-                     &units);
+                     &units, struct_limit);
 }
 
 // One client block as it goes out: its stored structs from `start`, then the structs of that client

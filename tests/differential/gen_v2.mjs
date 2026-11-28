@@ -151,11 +151,64 @@ const mergedClients = () => {
   return { name: 'two clients', sources, v2: hex(Y.mergeUpdatesV2(sources.map(value => Buffer.from(value, 'hex')))) }
 }
 
+// YXmlElement and YXmlHook write their node names with writeKey in v2 (a keyClock entry *and* a
+// string-table entry), and formatted text writes its attribute names the same way, so this document
+// interleaves both kinds of key. It is compared through the format converters: integrating an XML
+// document is another task's business.
+const xmlDocument = () => {
+  const document = doc(9)
+  const fragment = document.getXmlFragment('root')
+  const element = new Y.XmlElement('div')
+  fragment.insert(0, [element])
+  const text = new Y.XmlText()
+  element.insert(0, [text])
+  text.insert(0, 'hello', { bold: true })
+  element.setAttribute('id', 'x')
+  const hook = new Y.XmlHook('my-hook')
+  fragment.insert(1, [hook])
+  return {
+    name: 'xml element, hook and formatted text',
+    v1: hex(Y.encodeStateAsUpdate(document)),
+    v2: hex(Y.encodeStateAsUpdateV2(document))
+  }
+}
+
+const varuint = value => {
+  const bytes = []
+  while (value > 0x7f) {
+    bytes.push(0x80 | (value & 0x7f))
+    value = Math.floor(value / 128)
+  }
+  bytes.push(value)
+  return bytes
+}
+
+// A v2 update holding one GC struct, in the field order UpdateEncoderV2 writes: nine streams (the
+// string table cannot be empty), then one client block. Yjs never writes two adjacent GC structs
+// itself (its store merges them), so the merger's GC+GC case is only reachable with updates taken on
+// different peers; these are such updates.
+const gcUpdate = (client, clock, len) => {
+  const bytes = [0]
+  for (const stream of [[], varuint(client), [], [], [0], [0], [], [], varuint(len)]) {
+    bytes.push(...varuint(stream.length), ...stream)
+  }
+  bytes.push(...varuint(1), ...varuint(1), ...varuint(clock), ...varuint(0))
+  return Uint8Array.from(bytes)
+}
+
+const gcMerge = () => {
+  const first = gcUpdate(10, 0, 5)
+  const second = gcUpdate(10, 5, 5)
+  return { name: 'adjacent GCs', sources: [hex(first), hex(second)], v2: hex(Y.mergeUpdatesV2([first, second])) }
+}
+
 const manifest = {
   cases,
   partial: [partialDocument()],
   pending: [pending().case],
-  merged: [pending().merged, mergedClients()]
+  merged: [pending().merged, mergedClients()],
+  xml: [xmlDocument()],
+  gc_merge: [gcMerge()]
 }
 
 writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')

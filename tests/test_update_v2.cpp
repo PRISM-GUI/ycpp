@@ -144,6 +144,18 @@ void push_var_uint(std::vector<byte>& bytes, std::uint64_t value) {
   bytes.push_back(static_cast<byte>(value));
 }
 
+// lib0's signed varint (writeVarInt): a sign bit in the first byte, six magnitude bits there and
+// seven afterwards. UintOptRle and IntDiffOptRle streams are written with it.
+void push_var_int_parts(std::vector<byte>& bytes, std::uint64_t magnitude, bool negative) {
+  bytes.push_back(static_cast<byte>((magnitude > 0x3f ? 0x80 : 0) | (negative ? 0x40 : 0) |
+                                    (magnitude & 0x3f)));
+  magnitude >>= 6;
+  while (magnitude > 0) {
+    bytes.push_back(static_cast<byte>((magnitude > 0x7f ? 0x80 : 0) | (magnitude & 0x7f)));
+    magnitude >>= 7;
+  }
+}
+
 V2Streams split_v2(const std::vector<byte>& update) {
   V2Streams streams;
   std::size_t position = 0;
@@ -292,8 +304,7 @@ TEST_CASE("merging one update returns it unchanged") {
   CHECK(hex_of(*merged) == hex_of(entry.v2));
 }
 
-TEST_CASE("hostile v2 bytes are rejected without trusting a wire count") {
-  SUBCASE("truncated run-length stream") {
+TEST_CASE("hostile v2 bytes are rejected without trusting a wire count") {  SUBCASE("truncated run-length stream") {
     V2Streams streams = split_v2(pending_second());
     const std::vector<byte>& client = streams.parts[1];
     REQUIRE(!client.empty());
@@ -327,4 +338,108 @@ TEST_CASE("hostile v2 bytes are rejected without trusting a wire count") {
       }
     }
   }
+}
+
+// The RLE streams repeat their last value for ever, so a few bytes can claim billions of structs.
+// The reader must cap the total against the update size, not follow the wire count.
+TEST_CASE("a v2 struct count cannot amplify a tiny update") {
+  V2Streams streams;
+  streams.parts.resize(9);
+  // A run of client 1 and a run of length 1, each covering the claimed struct count.
+  streams.parts[1] = {0x41};
+  push_var_uint(streams.parts[1], (1ull << 31) - 2);
+  streams.parts[8] = {0x41};
+  push_var_uint(streams.parts[8], (1ull << 31) - 2);
+  // Info 0, a GC struct; an RLE stream that ends repeats its last value.
+  streams.parts[4] = {0x00};
+  push_var_uint(streams.rest, 1);           // one client block
+  push_var_uint(streams.rest, 1ull << 31);  // structs claimed
+  push_var_uint(streams.rest, 0);           // clock
+  push_var_uint(streams.rest, 0);           // no delete clients
+  const std::vector<byte> update = join_v2(streams);
+  REQUIRE(update.size() < 40);
+
+  Doc doc(1, true);
+  REQUIRE(doc.apply_update_v2(update) == std::unexpected(Error::malformed));
+  CHECK(convert_update_v2_to_v1(update) == std::unexpected(Error::malformed));
+  CHECK(encode_state_vector_from_update_v2(update) == std::unexpected(Error::malformed));
+}
+
+// A delete-set clock is a 32-bit clock on the wire: narrowing it before the range check would turn
+// clock 2^32 + 5 into clock 5 and delete content Yjs keeps.
+TEST_CASE("a delete set clock past the 32-bit range is malformed") {
+  SUBCASE("v1") {
+    std::vector<byte> update;
+    push_var_uint(update, 0);  // no struct blocks
+    push_var_uint(update, 1);  // one client in the delete set
+    push_var_uint(update, 5);  // client 5
+    push_var_uint(update, 1);  // one range
+    push_var_uint(update, (1ull << 32) + 5);
+    push_var_uint(update, 1);
+    Doc doc(1, true);
+    CHECK(doc.apply_update(update) == std::unexpected(Error::malformed));
+  }
+
+  SUBCASE("v2") {
+    V2Streams streams;
+    streams.parts.resize(9);
+    push_var_uint(streams.rest, 0);  // no struct blocks
+    push_var_uint(streams.rest, 1);  // one client in the delete set
+    push_var_uint(streams.rest, 5);  // client 5
+    push_var_uint(streams.rest, 1);  // one range
+    push_var_uint(streams.rest, (1ull << 32) + 4);  // clock delta
+    push_var_uint(streams.rest, 0);                 // length - 1
+    Doc doc(1, true);
+    CHECK(doc.apply_update_v2(join_v2(streams)) == std::unexpected(Error::malformed));
+  }
+}
+
+// A type ref is one of the five known kinds; 2^32 + 1 narrowing to 1 would silently build a map.
+TEST_CASE("a v2 type ref past the 32-bit range is malformed") {
+  V2Streams streams;
+  streams.parts.resize(9);
+  streams.parts[1] = {0x01, 0x01};  // the block's client, then the origin's client
+  streams.parts[2] = {0x00};        // left clock 0
+  streams.parts[4] = {0x87};  // content type 7 with an origin, so no parent is read
+  streams.parts[5] = {0x00};  // an empty string table: the decoder needs a table to be present
+  push_var_int_parts(streams.parts[7], (1ull << 32) + 1, false);
+  push_var_uint(streams.rest, 1);  // one client block
+  push_var_uint(streams.rest, 1);  // one struct
+  push_var_uint(streams.rest, 0);  // clock
+  push_var_uint(streams.rest, 0);  // no delete clients
+  Doc doc(1, true);
+  CHECK(doc.apply_update_v2(join_v2(streams)) == std::unexpected(Error::malformed));
+}
+
+// YXmlElement, YXmlHook and a formatted XmlText write their names and attribute keys through the
+// key stream; v2 also counts each one in the keyClock stream.
+TEST_CASE("xml type names use the v2 key stream") {
+  const Any& entry = field(load_manifest(), "xml").as_array().items.front();
+  const std::vector<byte> v1 = decode_hex(field(entry, "v1").as_string());
+  const std::vector<byte> v2 = decode_hex(field(entry, "v2").as_string());
+
+  const auto as_v2 = convert_update_v1_to_v2(v1);
+  REQUIRE(as_v2.has_value());
+  CHECK(hex_of(*as_v2) == hex_of(v2));
+
+  const auto back = convert_update_v2_to_v1(v2);
+  REQUIRE(back.has_value());
+  CHECK(hex_of(*back) == hex_of(v1));
+}
+
+// mergeUpdatesV2 calls mergeWith on adjacent GC structs, so two updates taken on different peers
+// merge into one GC, not two.
+TEST_CASE("merging adjacent GC structs writes one") {
+  const Any& entry = field(load_manifest(), "gc_merge").as_array().items.front();
+  std::vector<std::vector<byte>> owned;
+  for (const Any& source : field(entry, "sources").as_array().items) {
+    owned.push_back(decode_hex(source.as_string()));
+  }
+  std::vector<std::span<const byte>> sources;
+  for (const std::vector<byte>& source : owned) {
+    sources.push_back(source);
+  }
+  const auto merged = merge_updates_v2(sources);
+  REQUIRE(merged.has_value());
+  CHECK(hex_of(*merged) == field(entry, "v2").as_string());
 }

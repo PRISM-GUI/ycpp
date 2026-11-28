@@ -31,6 +31,21 @@ std::uint64_t end_clock(const Struct& value) {
   return std::uint64_t{struct_clock(value)} + struct_length(value);
 }
 
+// GC.mergeWith: yjs merges two adjacent structs of the same kind. The merger's readers filter Skips
+// out, so only GC+GC can merge here.
+bool merge_adjacent(Struct& left, const Struct& right) {
+  auto* left_gc = std::get_if<Gc>(&left);
+  const auto* right_gc = std::get_if<Gc>(&right);
+  if (left_gc == nullptr || right_gc == nullptr) {
+    return false;
+  }
+  if (struct_client(left) != struct_client(right) || end_clock(left) != struct_clock(right)) {
+    return false;
+  }
+  left_gc->len += right_gc->len;
+  return true;
+}
+
 // lazyStructReaderGenerator: one struct at a time, so merging never holds a whole update as structs.
 template <class Codec>
 class StructReader {
@@ -43,6 +58,7 @@ public:
       return std::unexpected(codec.error());
     }
     StructReader reader(std::move(*codec), memory, filter_skips);
+    reader.struct_limit_ = update_detail::struct_limit_for(data.size());
     const auto blocks = reader.codec_.read_raw_var_uint();
     if (!blocks) {
       return std::unexpected(blocks.error());
@@ -103,6 +119,10 @@ private:
       client_ = *client;
       clock_ = static_cast<std::uint32_t>(*clock);
     }
+    if (decoded_ >= struct_limit_) {
+      return std::unexpected(Error::malformed);
+    }
+    ++decoded_;
     const auto info = codec_.read_info();
     if (!info) {
       return std::unexpected(Error::malformed);
@@ -128,6 +148,8 @@ private:
   std::uint64_t structs_left_ = 0;
   std::uint64_t client_ = 0;
   std::uint32_t clock_ = 0;
+  std::uint64_t decoded_ = 0;
+  std::uint64_t struct_limit_ = 0;
   std::optional<Struct> current_;
 };
 
@@ -335,12 +357,14 @@ std::expected<std::vector<byte>, Error> merge_updates_v2(
             decoder.value() = std::move(*sliced);
           }
         }
-        writer.write(*curr_write, offset);
-        curr_write = std::optional<Struct>{std::move(decoder.value())};
-        offset = 0;
-        auto advanced = decoder.advance();
-        if (!advanced) {
-          return std::unexpected(advanced.error());
+        if (!merge_adjacent(*curr_write, decoder.value())) {
+          writer.write(*curr_write, offset);
+          curr_write = std::optional<Struct>{std::move(decoder.value())};
+          offset = 0;
+          auto advanced = decoder.advance();
+          if (!advanced) {
+            return std::unexpected(advanced.error());
+          }
         }
       }
     } else {
