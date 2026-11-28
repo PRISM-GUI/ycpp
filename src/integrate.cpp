@@ -805,12 +805,20 @@ void Doc::gc_children(ID parent) {
     if (item == nullptr || !item->deleted) {
       continue;
     }
+    // Yjs's ContentType.gc walks every child, but a kept child is one an undo manager can restore:
+    // collecting it would leave the kept ancestors with nothing to restore. Skipping it keeps the
+    // "a kept item has kept ancestors" invariant without relying on it.
+    if (item->keep) {
+      continue;
+    }
     const std::uint32_t length = struct_length(store_.at(*slot));
     if (content_kind(item->content) == ContentKind::type) {
       collect_children(item->id, ids);
       clear_container(item->id);
     }
     store_.at(*slot) = Gc{id, length};
+    // No link may point at a struct that became a Gc.
+    forget_redone(id);
   }
   clear_container(parent);
 }
@@ -958,8 +966,8 @@ void Doc::merge_into(Slot left, Slot right) {
   Item* head = std::get_if<Item>(&left_side);
   Item* tail = std::get_if<Item>(&right_side);
   merge_content(head->content, tail->content);
-  // Item.mergeWith carries the keep flag of the struct it absorbs.
-  head->keep = tail->keep;
+  // Item.mergeWith keeps the flag sticky: a kept struct stays kept whatever it absorbs.
+  head->keep = head->keep || tail->keep;
   head->right = tail->right;
   if (head->right != no_slot) {
     if (Item* next = store_.item_at_slot(head->right)) {

@@ -126,7 +126,9 @@ Doc::RedoneWalk Doc::follow_redone(ID id) const {
     id.clock = static_cast<std::uint32_t>(id.clock + walk.diff);
     const Item* item = store_.item_containing(id);
     if (item == nullptr) {
-      return walk;
+      // A link naming a struct that is gone (a Gc) means the redone content went with it: reporting
+      // the previous hop would hand a stale item to the caller.
+      return RedoneWalk{};
     }
     walk.item = item;
     walk.diff = id.clock - item->id.clock;
@@ -1267,7 +1269,13 @@ void Doc::finish_cleanup(TransactionState& state) {
   // because an undo manager marks the content it still refers to as kept (Yjs Item.keep) right
   // there. A transaction one of them opens is queued behind this one and cleaned up by the outer
   // loop, as Yjs's transactionCleanups queue does.
-  for (UndoManager* manager : undo_managers_) {
+  // A listener may destroy another manager, so iterate a snapshot and skip the ones already gone.
+  const std::pmr::vector<UndoManager*> managers(undo_managers_, memory_);
+  for (UndoManager* manager : managers) {
+    const auto live = std::find(undo_managers_.begin(), undo_managers_.end(), manager);
+    if (live == undo_managers_.end()) {
+      continue;
+    }
     manager->after_transaction(*this, state);
   }
 #endif

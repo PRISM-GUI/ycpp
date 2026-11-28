@@ -468,7 +468,7 @@ TEST_CASE("undo: the recorded bytes match Yjs") {
   const std::expected<Any, Error> parsed = parse_json(read_fixture(TEST_FIXTURE_DIR "/undo.json"));
   REQUIRE(parsed.has_value());
   const std::pmr::vector<Any>& scenarios = items(field(*parsed, "scenarios"));
-  REQUIRE(scenarios.size() == 9);
+  REQUIRE(scenarios.size() == 10);
   for (const Any& scenario : scenarios) {
     CAPTURE(string_field(scenario, "name"));
     const std::uint64_t client = static_cast<std::uint64_t>(field(scenario, "client").as_integer());
@@ -562,6 +562,10 @@ TEST_CASE("undo: the recorded bytes match Yjs") {
         REQUIRE(peer != nullptr);
         const Doc::TransactionGuard guard = peer->transact(remote_origin);
         must(peer->text(root).insert(index_field(op, "index"), string_field(op, "text")));
+      } else if (action == "peer.text.delete") {
+        REQUIRE(peer != nullptr);
+        const Doc::TransactionGuard guard = peer->transact(remote_origin);
+        peer->text(root).erase(index_field(op, "index"), index_field(op, "len"));
       } else if (action == "peer.sync") {
         REQUIRE(peer != nullptr);
         must(doc.apply_update_v2(peer->encode_state_as_update_v2(doc.state_vector()),
@@ -608,3 +612,141 @@ TEST_CASE("undo: an undo runs in a transaction whose origin is the manager's own
   CHECK(recorder.origins[1] == first.origin());
   CHECK_FALSE(recorder.origins[1] == second.origin());
 }
+
+TEST_CASE("undo: a manager whose document is gone is inert") {
+  auto doc = std::make_unique<Doc>(120);
+  UndoOptions options;
+  options.capture_timeout = 0;
+  UndoManager manager(*doc, options);
+  manager.add_to_scope(std::nullopt, "t");
+  must(doc->text("t").insert(0, "abc"));
+  REQUIRE(manager.can_undo());
+  doc.reset();
+  CHECK_FALSE(manager.undo());
+  CHECK_FALSE(manager.redo());
+  manager.clear();
+}
+
+TEST_CASE("undo: a moved document keeps its manager working") {
+  Doc first(121);
+  UndoOptions options;
+  options.capture_timeout = 0;
+  UndoManager manager(first, options);
+  manager.add_to_scope(std::nullopt, "t");
+  must(first.text("t").insert(0, "abc"));
+  Doc second = std::move(first);
+  REQUIRE(second.text("t").to_string() == "abc");
+  CHECK(manager.undo());
+  CHECK(second.text("t").to_string() == "");
+  CHECK(manager.redo());
+  CHECK(second.text("t").to_string() == "abc");
+}
+
+TEST_CASE("undo: a manager destroyed during a transaction cleanup leaves the others running") {
+  Doc doc(122);
+  UndoOptions options;
+  options.capture_timeout = 0;
+  auto doomed = std::make_unique<UndoManager>(doc, options);
+  UndoManager killer(doc, options);
+  UndoManager third(doc, options);
+  UndoManager fourth(doc, options);
+  for (UndoManager* manager : {doomed.get(), &killer, &third, &fourth}) {
+    manager->add_to_scope(std::nullopt, "t");
+  }
+
+  struct State {
+    std::unique_ptr<UndoManager>* doomed = nullptr;
+    int doomed_calls = 0;
+    int third_calls = 0;
+    int fourth_calls = 0;
+  } state;
+  state.doomed = &doomed;
+  doomed->set_capture_transaction(
+      [](void* context, const Doc&, const Any&) {
+        ++static_cast<State*>(context)->doomed_calls;
+        return true;
+      },
+      &state);
+  killer.set_capture_transaction(
+      [](void* context, const Doc&, const Any&) {
+        static_cast<State*>(context)->doomed->reset();
+        return true;
+      },
+      &state);
+  fourth.set_capture_transaction(
+      [](void* context, const Doc&, const Any&) {
+        ++static_cast<State*>(context)->fourth_calls;
+        return true;
+      },
+      &state);
+
+  third.set_capture_transaction(
+      [](void* context, const Doc&, const Any&) {
+        ++static_cast<State*>(context)->third_calls;
+        return true;
+      },
+      &state);
+
+  must(doc.text("t").insert(0, "a"));
+  CHECK(state.doomed_calls == 1);
+  CHECK(state.third_calls == 1);
+  CHECK(state.fourth_calls == 1);
+}
+
+TEST_CASE("undo: an observer that removes itself does not hide the others") {
+  Doc doc(123);
+  UndoOptions options;
+  options.capture_timeout = 0;
+  UndoManager manager(doc, options);
+  manager.add_to_scope(std::nullopt, "t");
+
+  struct Log {
+    std::vector<std::string> names;
+    UndoManager* manager = nullptr;
+    std::uint64_t self = 0;
+  } log;
+  log.manager = &manager;
+  log.self = manager.observe(
+      [](void* context, const StackEvent&) {
+        auto& state = *static_cast<Log*>(context);
+        state.names.emplace_back("self");
+        state.manager->remove_observer(state.self);
+      },
+      &log);
+  manager.observe(
+      [](void* context, const StackEvent&) {
+        static_cast<Log*>(context)->names.emplace_back("second");
+      },
+      &log);
+  manager.observe(
+      [](void* context, const StackEvent&) {
+        static_cast<Log*>(context)->names.emplace_back("third");
+      },
+      &log);
+
+  must(doc.text("t").insert(0, "a"));
+  CHECK(log.names == std::vector<std::string>{"self", "second", "third"});
+}
+
+TEST_CASE("undo: a scoped deletion is captured when its range also covers a struct out of scope") {
+  Doc doc(124);
+  UndoOptions options;
+  options.capture_timeout = 0;
+  UndoManager manager(doc, options);
+  manager.add_to_scope(std::nullopt, "m");
+  ArrayRef array = doc.array("a");
+  MapRef map = doc.map("m");
+  insert_all(array, 0, {Any{std::int64_t{1}}});
+  must(map.set("k", Any{std::int64_t{2}}));
+  {
+    const Doc::TransactionGuard guard = doc.transact();
+    must(array.erase(0, 1));
+    must(map.erase("k"));
+  }
+  // Two steps: the map write, and the delete transaction whose range also covers the array item.
+  CHECK(manager.undo_stack().size() == 2);
+  CHECK(manager.undo());
+  CHECK(map.to_json() == "{\"k\":2}");
+  // The array is out of scope, so only the map value comes back.
+}
+

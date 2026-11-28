@@ -73,7 +73,8 @@ const runScenario = scenario => {
     const op = { ...step }
     switch (step.op) {
       case 'transact':
-        Y.transact(doc, () => step.ops.forEach(applyEdit))
+        op.ops = step.ops || []
+        Y.transact(doc, () => op.ops.forEach(applyEdit))
         break
       case 'text.insert':
       case 'text.delete':
@@ -110,6 +111,9 @@ const runScenario = scenario => {
         break
       case 'peer.text.insert':
         Y.transact(peer, () => peer.getText(scenario.scope.root).insert(step.index, step.text), 'remote')
+        break
+      case 'peer.text.delete':
+        Y.transact(peer, () => peer.getText(scenario.scope.root).delete(step.index, step.len), 'remote')
         break
       case 'peer.sync':
         Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(doc)), 'remote')
@@ -292,6 +296,32 @@ const scenarios = [
       { op: 'stacks' },
       { op: 'redo' },
       { op: 'events' }
+    ]
+  },
+  {
+    // Yjs marks a struct restored by an undo as kept and keeps the mark when two deleted structs
+    // merge (Item.mergeWith ORs it), so a peer deleting the same range cannot garbage-collect the
+    // content and a later undo still restores it.
+    name: 'text: a kept struct survives a merge with a deleted one and a peer delete',
+    client: 6490,
+    gc: true,
+    scope: { kind: 'text', root: 't' },
+    captureTimeout: 0,
+    ops: [
+      { op: 'text.insert', index: 0, text: 'ab' },
+      { op: 'text.insert', index: 2, text: 'x' },
+      { op: 'undo' },
+      { op: 'text.delete', index: 0, len: 2 },
+      { op: 'capture', label: 'deleted' },
+      { op: 'peer.open' },
+      { op: 'peer.text.delete', index: 0, len: 3 },
+      { op: 'peer.sync' },
+      { op: 'transact' },
+      { op: 'content' },
+      { op: 'capture', label: 'peer_deleted' },
+      { op: 'undo' },
+      { op: 'content' },
+      { op: 'capture', label: 'undone' }
     ]
   }
 ]

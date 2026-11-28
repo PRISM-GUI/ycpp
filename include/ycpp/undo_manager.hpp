@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <memory_resource>
 #include <optional>
 #include <span>
@@ -153,6 +154,9 @@ private:
 
   bool in_scope(const Doc& doc, std::optional<ID> parent, std::string_view name) const;
   bool holds(const Doc& doc, const Item& item) const;
+  // Whether any struct a clock span covers belongs to the scope. A delete range can span structs of
+  // different parents, so the whole range decides, not just its first struct.
+  bool holds_any_in(Doc& doc, std::uint64_t client, std::uint64_t start, std::uint64_t end) const;
   // Yjs keepItem: set the bit on the item and on every ancestor that does not already hold it.
   void keep(Doc& doc, const Item& item, bool value);
   // Yjs iterateDeletedStructs: split each delete range at its edges and hand out the structs it
@@ -172,11 +176,21 @@ private:
   const Item* trace_neighbour(Doc& doc, const Item* from, std::optional<ID> target_parent,
                               bool forward);
   void drop_keep(Doc& doc, const StackItem& item);
+  // clear()'s half that needs the document: drop the keep bits of every step it drops.
+  void drop_keep_of_stacks(Doc& doc, bool clear_undo, bool clear_redo);
   bool scope_touched(Doc& doc, const Doc::TransactionState& state) const;
   bool tracked(const Any& origin) const;
   void emit(StackEventKind kind, const StackItem* item, StackItemType type, const Any* origin);
 
-  Doc* doc_ = nullptr;
+  // The document this manager watches, or null once it is gone: a manager may outlive it. The block
+  // is the one Doc hands out for its own lifetime, and a Doc move keeps it pointing at the live one.
+  Doc* live_doc() const {
+    const std::shared_ptr<DocLifetime> block = lifetime_.lock();
+    return block ? block->doc : nullptr;
+  }
+
+  std::weak_ptr<DocLifetime> lifetime_;
+  std::pmr::memory_resource* memory_ = std::pmr::new_delete_resource();
   UndoOptions options_;
   std::pmr::vector<TypeScope> scope_;
   std::pmr::vector<Any> tracked_origins_;

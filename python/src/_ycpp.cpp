@@ -289,12 +289,38 @@ struct Ctx {
 using DocMutex = nb::ft_mutex;
 using DocLock = nb::ft_lock_guard;
 
+// The document a timestamp callable is running under, on this thread. That callable runs inside the
+// transaction cleanup with the document locked, so a call back into the same document would deadlock
+// on the non-recursive mutex; Work refuses it instead, before touching anything.
+inline thread_local const DocMutex* timestamp_document = nullptr;
+
+struct TimestampScope {
+  explicit TimestampScope(const DocMutex* mutex) : previous_(timestamp_document) {
+    timestamp_document = mutex;
+  }
+  ~TimestampScope() { timestamp_document = previous_; }
+  TimestampScope(const TimestampScope&) = delete;
+  TimestampScope& operator=(const TimestampScope&) = delete;
+
+private:
+  const DocMutex* previous_;
+};
+
+inline DocMutex& checked(DocMutex& mutex) {
+  if (timestamp_document == &mutex) {
+    throw std::runtime_error(
+        "a timestamp callable cannot use the document it is called from: it runs with the document "
+        "lock held");
+  }
+  return mutex;
+}
+
 // The mutex is held for every call into the Doc, and it is taken with the GIL already released:
 // no thread ever waits for a Doc while blocking Python, and no Python object is touched inside the
 // critical section. Unlocking happens before the GIL is reacquired (member order).
 class Work {
 public:
-  explicit Work(DocMutex& mutex) : release_(), lock_(mutex) {}
+  explicit Work(DocMutex& mutex) : release_(), lock_(checked(mutex)) {}
 
   Work(const Work&) = delete;
   Work& operator=(const Work&) = delete;
@@ -712,6 +738,9 @@ public:
       std::expected<StateVector, Error> vector = StateVector::decode(decoder);
       if (!vector.has_value()) {
         throw nb::value_error(error_name(vector.error()));
+      }
+      if (!decoder.done()) {
+        throw nb::value_error(error_name(Error::malformed));
       }
       encoded = doc_->encode_state_as_update(*vector);
     }
@@ -2851,6 +2880,9 @@ public:
     if (!decoded.has_value()) {
       throw nb::value_error(error_name(decoded.error()));
     }
+    if (!decoder.done()) {
+      throw nb::value_error(error_name(Error::malformed));
+    }
     return LowIdSet(std::move(*decoded));
   }
 
@@ -2908,13 +2940,21 @@ private:
 
 // The Python timestamp callable, called from inside the document's transaction cleanup with the
 // document locked: the GIL is taken only for the call itself, and nothing else in this binding calls
-// Python while holding that lock.
+// Python while holding that lock. A callable that reaches back into the same document is refused
+// rather than deadlocking (see Work).
 struct TimestampClock {
   nb::object callable;
+#if defined(NB_FREE_THREADED)
+  const DocMutex* mutex = nullptr;
+#endif
 
   static std::uint64_t now(void* context) {
+    TimestampClock* self = static_cast<TimestampClock*>(context);
+#if defined(NB_FREE_THREADED)
+    const TimestampScope scope(self->mutex);
+#endif
     const nb::gil_scoped_acquire gil;
-    return nb::cast<std::uint64_t>(static_cast<TimestampClock*>(context)->callable());
+    return nb::cast<std::uint64_t>(self->callable());
   }
 };
 
@@ -2930,6 +2970,9 @@ public:
     options.capture_timeout = capture_timeout_millis;
     if (!timestamp.is_none()) {
       clock_ = std::make_unique<TimestampClock>(TimestampClock{std::move(timestamp)});
+#if defined(NB_FREE_THREADED)
+      clock_->mutex = mutex_;
+#endif
       options.now = &TimestampClock::now;
       options.now_context = clock_.get();
     }
@@ -2947,6 +2990,13 @@ public:
 
   LowUndoManager(const LowUndoManager&) = delete;
   LowUndoManager& operator=(const LowUndoManager&) = delete;
+
+  // Destroying the manager takes the document lock, like every other touch of the document: it
+  // unregisters itself from the doc, which another thread may be walking.
+  ~LowUndoManager() {
+    const Work work(*mutex_);
+    manager_.reset();
+  }
 
   void set_origin(std::int64_t token) {
     const Work work(*mutex_);
@@ -2985,6 +3035,7 @@ public:
   bool redo() { return run(false); }
 
   void clear() {
+    low().check_writable();
     {
       const Work work(*mutex_);
       manager_->clear();
@@ -3026,6 +3077,7 @@ private:
   }
 
   bool run(bool undoing) {
+    low().check_writable();
     bool done = false;
     {
       const Work work(*mutex_);

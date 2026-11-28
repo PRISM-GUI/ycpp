@@ -54,6 +54,10 @@ ycpp_sources = files(
   'src/doc.cpp',
   'src/map.cpp',
   'src/json_parse.cpp',
+  # The sync and awareness protocols are bytes over a Doc: no transport, no timer, so every build that
+  # has a document has them.
+  'src/sync.cpp',
+  'src/awareness.cpp',
   # The store-side half of the text type: Yjs runs it on every transaction, so it stays compiled even
   # when the text API is off (see src/text_cleanup.cpp).
   'src/text_cleanup.cpp',

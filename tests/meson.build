@@ -27,6 +27,8 @@ test_sources = {
   'pending': 'test_pending.cpp',
   'relay': 'test_relay.cpp',
   'update_v2': 'test_update_v2.cpp',
+  'sync': 'test_sync.cpp',
+  'awareness': 'test_awareness.cpp',
 }
 
 # A suite that drives a type needs the type compiled in: a build without it skips the suite instead

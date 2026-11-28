@@ -9,11 +9,13 @@
 #include <string_view>
 #include <vector>
 
+#include "ycpp/awareness.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
 #include "ycpp/relative_position.hpp"
 #include "ycpp/snapshot.hpp"
+#include "ycpp/sync.hpp"
 #include "ycpp/text.hpp"
 
 namespace {
@@ -113,6 +115,45 @@ void check_snapshot(std::span<const byte> data) {
   }
 }
 
+// A sync frame and a bare sync payload are both attacker-controlled: each entry point has to refuse
+// what it cannot read and leave the document it applied to usable.
+void check_sync(std::span<const byte> data) {
+  ycpp::Doc doc(8, true);
+  (void)ycpp::handle_message(data, doc);
+  (void)ycpp::handle_sync_message(data, doc);
+
+  const std::vector<ycpp::byte> update = doc.encode_state_as_update();
+  ycpp::Doc copy(9, true);
+  if (!copy.apply_update(update).has_value() || copy.to_json("root") != doc.to_json("root")) {
+    __builtin_trap();
+  }
+  (void)doc.state_vector();
+  (void)doc.to_json("root");
+}
+
+std::expected<ycpp::Any, ycpp::Error> identity_state(void*, const ycpp::Any& state) {
+  return state;
+}
+
+// An awareness update builds states from JSON read off the wire, and every reader of them (the
+// expiry check, the disconnect test, the rewriting pass) has to survive what it produced.
+void check_awareness(std::span<const byte> data) {
+  ycpp::Awareness awareness(1, 0);
+  const ycpp::Any origin{"peer"};
+  if (awareness.apply_update(data, origin, 0).has_value()) {
+    // Applying twice must not invent clients, and a second clock reading expires what it kept.
+    (void)awareness.apply_update(data, origin, 1);
+    (void)awareness.check_outdated(ycpp::awareness_outdated_timeout);
+    (void)awareness.check_outdated(ycpp::awareness_outdated_timeout * 2);
+  }
+  (void)ycpp::is_awareness_disconnect_message(data);
+  (void)ycpp::modify_awareness_update(data, &identity_state, nullptr);
+  const std::pmr::vector<ycpp::byte> encoded = awareness.encode_update({});
+  if (!encoded.empty() && encoded.front() != 0) {
+    __builtin_trap();
+  }
+}
+
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size) {
@@ -121,6 +162,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size)
   check_v2(update);
   check_sticky(update);
   check_snapshot(update);
+  check_sync(update);
+  check_awareness(update);
 
   ycpp::Doc doc(1, true);
   if (!doc.apply_update(update).has_value()) {

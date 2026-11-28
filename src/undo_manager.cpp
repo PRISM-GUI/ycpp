@@ -115,8 +115,9 @@ StackItem StackItem::merge(const StackItem& left, const StackItem& right,
 }
 
 UndoManager::UndoManager(Doc& doc, UndoOptions options)
-    : doc_(&doc), options_(options), scope_(doc.memory()), tracked_origins_(doc.memory()),
-      undo_stack_(doc.memory()), redo_stack_(doc.memory()), observers_(doc.memory()) {
+    : lifetime_(doc.lifetime_), memory_(doc.memory()), options_(options), scope_(doc.memory()),
+      tracked_origins_(doc.memory()), undo_stack_(doc.memory()), redo_stack_(doc.memory()),
+      observers_(doc.memory()) {
   // Yjs tracks the manager object itself so an undo transaction is captured onto the other stack.
   // An Any has no object identity to share, so the manager's address stands in, unique per manager.
   origin_ = Any{static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(this))};
@@ -126,12 +127,13 @@ UndoManager::UndoManager(Doc& doc, UndoOptions options)
 }
 
 UndoManager::~UndoManager() {
-  if (doc_ == nullptr) {
+  Doc* const doc = live_doc();
+  if (doc == nullptr) {
     return;
   }
-  const auto self = std::find(doc_->undo_managers_.begin(), doc_->undo_managers_.end(), this);
-  if (self != doc_->undo_managers_.end()) {
-    doc_->undo_managers_.erase(self);
+  const auto self = std::find(doc->undo_managers_.begin(), doc->undo_managers_.end(), this);
+  if (self != doc->undo_managers_.end()) {
+    doc->undo_managers_.erase(self);
   }
 }
 
@@ -148,7 +150,7 @@ void UndoManager::push_undo(StackItem item) { undo_stack_.push_back(std::move(it
 void UndoManager::push_redo(StackItem item) { redo_stack_.push_back(std::move(item)); }
 
 void UndoManager::add_to_scope(std::optional<ID> parent, std::string_view name) {
-  TypeScope entry{parent, std::pmr::string(name, doc_->memory_), false};
+  TypeScope entry{parent, std::pmr::string(name, memory_), false};
   if (std::find(scope_.begin(), scope_.end(), entry) == scope_.end()) {
     scope_.push_back(std::move(entry));
   }
@@ -156,7 +158,7 @@ void UndoManager::add_to_scope(std::optional<ID> parent, std::string_view name) 
 
 void UndoManager::add_to_scope(Doc& doc) {
   (void)doc;
-  TypeScope entry{std::nullopt, std::pmr::string(doc_->memory_), true};
+  TypeScope entry{std::nullopt, std::pmr::string(memory_), true};
   if (std::find(scope_.begin(), scope_.end(), entry) == scope_.end()) {
     scope_.push_back(std::move(entry));
   }
@@ -191,37 +193,53 @@ void UndoManager::set_delete_filter(DeleteFilter filter, void* context) {
 }
 
 bool UndoManager::undo() {
+  Doc* const doc = live_doc();
+  if (doc == nullptr) {
+    return false;
+  }
   undoing_ = true;
-  const bool changed = pop_stack_item(*doc_, undo_stack_, StackItemType::undo);
+  const bool changed = pop_stack_item(*doc, undo_stack_, StackItemType::undo);
   undoing_ = false;
   return changed;
 }
 
 bool UndoManager::redo() {
+  Doc* const doc = live_doc();
+  if (doc == nullptr) {
+    return false;
+  }
   redoing_ = true;
-  const bool changed = pop_stack_item(*doc_, redo_stack_, StackItemType::redo);
+  const bool changed = pop_stack_item(*doc, redo_stack_, StackItemType::redo);
   redoing_ = false;
   return changed;
+}
+
+void UndoManager::drop_keep_of_stacks(Doc& doc, bool clear_undo, bool clear_redo) {
+  if (clear_undo) {
+    for (const StackItem& item : undo_stack_) {
+      drop_keep(doc, item);
+    }
+  }
+  if (clear_redo) {
+    for (const StackItem& item : redo_stack_) {
+      drop_keep(doc, item);
+    }
+  }
 }
 
 void UndoManager::clear(bool clear_undo, bool clear_redo) {
   if (!(clear_undo && can_undo()) && !(clear_redo && can_redo())) {
     return;
   }
-  {
-    const Doc::TransactionGuard guard = doc_->transact(origin_);
-    if (clear_undo) {
-      for (const StackItem& item : undo_stack_) {
-        drop_keep(*doc_, item);
-      }
-      undo_stack_.clear();
-    }
-    if (clear_redo) {
-      for (const StackItem& item : redo_stack_) {
-        drop_keep(*doc_, item);
-      }
-      redo_stack_.clear();
-    }
+  if (Doc* const doc = live_doc()) {
+    const Doc::TransactionGuard guard = doc->transact(origin_);
+    drop_keep_of_stacks(*doc, clear_undo, clear_redo);
+  }
+  if (clear_undo) {
+    undo_stack_.clear();
+  }
+  if (clear_redo) {
+    redo_stack_.clear();
   }
   emit(StackEventKind::cleared, nullptr, StackItemType::undo, nullptr);
 }
@@ -246,9 +264,18 @@ void UndoManager::remove_observer(std::uint64_t id) {
 void UndoManager::emit(StackEventKind kind, const StackItem* item, StackItemType type,
                        const Any* origin) {
   const StackEvent event{kind, item, type, origin};
-  const std::size_t count = observers_.size();
-  for (std::size_t index = 0; index < count && index < observers_.size(); ++index) {
-    observers_[index].handler(observers_[index].context, event);
+  // A handler may register or remove observers, or destroy this manager: walk a snapshot and skip the
+  // entries that are no longer registered.
+  const std::pmr::vector<StackObserverEntry> snapshot(observers_, memory_);
+  for (const StackObserverEntry& entry : snapshot) {
+    const auto live = std::find_if(observers_.begin(), observers_.end(),
+                                   [&entry](const StackObserverEntry& other) {
+                                     return other.id == entry.id;
+                                   });
+    if (live == observers_.end()) {
+      continue;
+    }
+    entry.handler(entry.context, event);
   }
 }
 
@@ -549,6 +576,26 @@ void UndoManager::drop_keep(Doc& doc, const StackItem& item) {
   }
 }
 
+bool UndoManager::holds_any_in(Doc& doc, std::uint64_t client, std::uint64_t start,
+                               std::uint64_t end) const {
+  const StructStore::ClientStructs* block = doc.store_.find(client);
+  if (block == nullptr || end <= start) {
+    return false;
+  }
+  for (std::size_t index = struct_index_at(*block, static_cast<std::uint32_t>(start));
+       index < block->structs.size(); ++index) {
+    const Struct& value = block->structs[index];
+    if (struct_clock(value) >= end) {
+      break;
+    }
+    const Item* node = std::get_if<Item>(&value);
+    if (node != nullptr && holds(doc, *node)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool UndoManager::scope_touched(Doc& doc, const Doc::TransactionState& state) const {
   if (scope_.empty()) {
     return false;
@@ -564,21 +611,13 @@ bool UndoManager::scope_touched(Doc& doc, const Doc::TransactionState& state) co
     if (end <= start || block.structs.empty()) {
       continue;
     }
-    for (std::size_t index = struct_index_at(block, start); index < block.structs.size(); ++index) {
-      const Struct& value = block.structs[index];
-      if (struct_clock(value) >= end) {
-        break;
-      }
-      const Item* node = std::get_if<Item>(&value);
-      if (node != nullptr && holds(doc, *node)) {
-        return true;
-      }
+    if (holds_any_in(doc, block.client, start, end)) {
+      return true;
     }
   }
   for (const std::uint64_t client : state.deletes.client_order()) {
     for (const DeleteRange& range : state.deletes.ranges(client)) {
-      const Item* node = doc.store_.item_containing(ID{client, range.clock});
-      if (node != nullptr && holds(doc, *node)) {
+      if (holds_any_in(doc, client, range.clock, std::uint64_t{range.clock} + range.len)) {
         return true;
       }
     }

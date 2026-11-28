@@ -495,6 +495,91 @@
     }
    ],
    "captures": {}
+  },
+  {
+   "name": "text: a kept struct survives a merge with a deleted one and a peer delete",
+   "client": 6490,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "ab"
+    },
+    {
+     "op": "text.insert",
+     "index": 2,
+     "text": "x"
+    },
+    {
+     "op": "undo",
+     "value": true
+    },
+    {
+     "op": "text.delete",
+     "index": 0,
+     "len": 2
+    },
+    {
+     "op": "capture",
+     "label": "deleted"
+    },
+    {
+     "op": "peer.open"
+    },
+    {
+     "op": "peer.text.delete",
+     "index": 0,
+     "len": 3
+    },
+    {
+     "op": "peer.sync"
+    },
+    {
+     "op": "transact",
+     "ops": []
+    },
+    {
+     "op": "content",
+     "value": ""
+    },
+    {
+     "op": "capture",
+     "label": "peer_deleted"
+    },
+    {
+     "op": "undo",
+     "value": true
+    },
+    {
+     "op": "content",
+     "value": "ab"
+    },
+    {
+     "op": "capture",
+     "label": "undone"
+    }
+   ],
+   "captures": {
+    "deleted": {
+     "v1": "0101da3200040101740361627801da32010003",
+     "v2": "0000029a650000010407047461627801030101000001010001da32010002"
+    },
+    "peer_deleted": {
+     "v1": "0101da3200040101740361627801da32010003",
+     "v2": "0000029a650000010407047461627801030101000001010001da32010002"
+    },
+    "undone": {
+     "v1": "0103da32000401017402616284da3201017844da320002616201da32010003",
+     "v2": "000003da6501010201000504008400440b06746162786162010201020101000001030001da32010002"
+    }
+   }
   }
  ]
 }

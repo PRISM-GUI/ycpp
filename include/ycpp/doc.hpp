@@ -35,6 +35,9 @@ class ArrayRef;
 // yjs createDocFromSnapshot: rebuild, in `target`, the document `origin` was at `snapshot`. The
 // origin must have been built with gc disabled, since the snapshot does not hold the content the
 // garbage collector threw away.
+// The restored content equals Yjs's, but its struct boundaries do not: ycpp copies the origin's
+// structs into a scratch store instead of splitting the origin like Yjs does, so the bytes
+// encode_state_as_update writes for the same content can differ from Yjs's.
 std::expected<void, Error> create_doc_from_snapshot(const Doc& origin, const Snapshot& snapshot,
                                                     Doc& target);
 class MapRef;
