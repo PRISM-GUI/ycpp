@@ -120,29 +120,17 @@ class Text(EventStreams):
         del self[:]
 
     def diff(self) -> list[tuple]:
-        return _merged(self._live_delta(self.integrated.to_delta()))
-
-    def _live_delta(self, delta: list) -> list:
-        """An embedded shared type comes back as a handle, the way pycrdt's YText.diff gives it."""
         from ._array import Array
         from ._map import Map
 
         handled = {_ycpp.MapRef: Map, _ycpp.TextRef: Text, _ycpp.ArrayRef: Array}
-        position = 0
+        delta = self.integrated.delta()
         for operation in delta:
             value = operation.get("insert")
-            if value is None:
-                continue
-            if isinstance(value, str):
-                position += len(value.encode("utf-16-le")) // 2
-                continue
-            embed = self.integrated.embed(position)
-            if embed is not None:
-                operation["insert"] = handled[type(embed)](
-                    _doc=self._doc, _integrated=embed
-                )
-            position += 1
-        return delta
+            wrapper = handled.get(type(value))
+            if wrapper is not None:
+                operation["insert"] = wrapper(_doc=self._doc, _integrated=value)
+        return _merged(delta)
 
     def to_py(self):
         if self._ref is None:

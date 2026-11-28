@@ -594,8 +594,8 @@ std::optional<std::pair<ID, std::uint32_t>> TextRef::embedded_type(std::size_t i
   }
   // Format items take no room, so an embedded type sits at the same position whatever formatting
   // its run carries.
-  // simplify: one walk per lookup, so a diff over many embeds is O(n^2); carry the ids in runs()
-  // when a text with thousands of embeds shows up.
+  // simplify: one walk per lookup, so resolving many positions costs a walk each; a caller that
+  // needs every embed at once uses runs(), which carries each item's id.
   std::size_t offset = 0;
   Slot cursor = found->start;
   for (std::size_t steps = doc()->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
@@ -839,20 +839,23 @@ std::vector<TextRun> TextRef::runs() const {
           if (glue) {
             result.back().text.append(part);
           } else {
-            result.push_back(TextRun{std::string(part), std::nullopt, std::nullopt, current});
+            result.push_back(
+                TextRun{std::string(part), std::nullopt, std::nullopt, 0, current});
             glue = true;
           }
           break;
         }
         case ContentKind::embed:
           result.push_back(TextRun{{}, std::get<ContentEmbed>(item->content).embed, std::nullopt,
-                                   current});
+                                   0, current});
           glue = false;
           break;
-        case ContentKind::type:
-          result.push_back(TextRun{{}, std::nullopt, item->id, current});
+        case ContentKind::type: {
+          const ContentType& type = std::get<ContentType>(item->content);
+          result.push_back(TextRun{{}, std::nullopt, item->id, type.type_ref, current});
           glue = false;
           break;
+        }
         case ContentKind::format: {
           const ContentFormat* format = as_format(item->content);
           if (format != nullptr) {

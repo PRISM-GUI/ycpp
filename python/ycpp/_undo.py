@@ -91,7 +91,12 @@ def _raw_id_set(value):
 
 
 class UndoManager:
-    """Records the edits its scopes make, and puts them back on undo (pycrdt's UndoManager)."""
+    """Records the edits its scopes make, and puts them back on undo (pycrdt's UndoManager).
+
+    ``timestamp`` is called to date a stack item, with the document locked: it must not touch this
+    document, and reaching into another document can deadlock two documents that do so at the same
+    time. Read a clock and return the value.
+    """
 
     def __init__(
         self,

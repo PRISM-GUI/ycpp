@@ -407,6 +407,8 @@ public:
   std::size_t length() const;
   nb::str to_string() const;
   nb::list to_delta() const;
+  // to_delta with every embedded shared type as a live handle, resolved in one walk.
+  nb::list delta() const;
   void insert(std::size_t index, nb::handle value, nb::handle attributes);
   void insert_embed(std::size_t index, nb::handle value, nb::handle attributes);
   LowMap insert_map(std::size_t index);
@@ -565,6 +567,10 @@ struct QueuedEvent {
   int observer = 0;
   Kind kind = Kind::document;
   bool deep = false;
+  // The origin of the transaction that queued it: the observer runs after that transaction ended,
+  // so the document no longer carries it when the callback asks.
+  std::int64_t origin = 0;
+  bool origin_absent = true;
   std::vector<byte> update;
   std::vector<QueuedChange> changes;
   std::vector<Any> delta;
@@ -622,6 +628,9 @@ struct DocRuntime {
   std::atomic<std::thread::id> callback_thread{};
   // The thread currently delivering this document's queued events, empty when there is none.
   std::thread::id draining{};
+  // The origin of the event being delivered, read by the Python transaction an observer exposes.
+  std::int64_t event_origin = 0;
+  bool event_origin_absent = true;
 };
 
 class LowDoc;
@@ -712,6 +721,9 @@ public:
       forget_owner(entry->id);
       entry->connection.disconnect();
     }
+    // A block that never ended would keep the document's transaction open for ever: no later write
+    // would commit. Drop the guards here, under the lock their finish_local needs.
+    guards_.clear();
     forget_runtime(doc_.get(), runtime_);
   }
 
@@ -1026,11 +1038,13 @@ public:
   void set_local_origin(nb::handle origin);
 
   // A Python transaction block opens one native transaction that every call inside the block joins,
-  // so the block becomes one update and one event batch, as Yjs transact.
-  void begin_transaction();
+  // so the block becomes one update and one event batch, as Yjs transact. The token names that
+  // guard, so end_transaction commits exactly the block it belongs to.
+  std::uint64_t begin_transaction();
 
-  // Commits the native transaction the outermost begin opened, then delivers its queued events.
-  void end_transaction();
+  // Commits the native transaction `token` names, if it is still open, then delivers its queued
+  // events. A token that never opened or already closed commits nothing.
+  void end_transaction(std::uint64_t token);
 
   // The document's snapshot, copied out of the document's own buffers so it outlives it.
   LowSnapshot snapshot_copy();
@@ -1152,28 +1166,40 @@ public:
   // Hands one queued event to its observer, whichever handle on this document registered it: every
   // handle shares the queue, so the one that drains finds events that are not its own.
   void deliver(const QueuedEvent& event) {
-    ObserverEntry* entry = find_entry(event.observer);
-    if (entry == nullptr) {
-      LowDoc* owner = owner_of(event.observer);
-      if (owner == nullptr || owner == this) {
-        return;
-      }
-      entry = owner->find_entry(event.observer);
+    nb::object callback;
+    std::vector<byte> before;
+    std::vector<byte> after;
+    {
+      // Another thread can unobserve between looking the entry up and calling it: the lookup and the
+      // copy of the callback that keeps it alive both happen under the document lock.
+      const DocLock guard(mutex_);
+      ObserverEntry* entry = resolve_entry(event.observer);
       if (entry == nullptr) {
         return;
       }
-    }
-    const nb::object callback = entry->callback;
-    std::vector<byte> before;
-    std::vector<byte> after;
-    if (event.kind == Kind::document) {
-      DocLock guard(mutex_);
-      before = pending_before_;
-      after = encode_state();
+      callback = entry->callback;
+      if (event.kind == Kind::document) {
+        before = pending_before_;
+        after = encode_state();
+      }
+      runtime_->event_origin = event.origin;
+      runtime_->event_origin_absent = event.origin_absent;
     }
     // An observer that leaves through an exception must not leave the document read-only.
     const CallbackScope scope(callback_thread_);
     invoke(event, callback, before, after);
+  }
+
+  // Called with the document lock held. Observer ids are unique across every handle, so an event
+  // queued by a subdocument handle may name an entry another handle owns: every handle of one
+  // document shares the same lock, so its entry list is safe to read here.
+  ObserverEntry* resolve_entry(int id) {
+    ObserverEntry* entry = find_entry(id);
+    if (entry != nullptr) {
+      return entry;
+    }
+    LowDoc* owner = owner_of(id);
+    return owner == nullptr ? nullptr : owner->find_entry(id);
   }
 
   // The thread that delivers a document's callbacks; empty when no thread does.
@@ -1196,12 +1222,17 @@ public:
   // Queues one event, remembering whose transaction it came from: the observer it reaches runs
   // after that transaction has ended, so the origin cannot be read off the document then.
   void enqueue(QueuedEvent event) {
-    const Any& origin = doc_->origin();
-    event_origin_absent_ = origin.kind() != AnyKind::integer;
-    if (!event_origin_absent_) {
-      event_origin_ = origin.as_integer();
-    }
+    capture_origin(event);
     queue_.push_back(std::move(event));
+  }
+
+  // Called with the document lock held, while the transaction being dispatched is still open.
+  void capture_origin(QueuedEvent& event) {
+    const Any& origin = doc_->origin();
+    event.origin_absent = origin.kind() != AnyKind::integer;
+    if (!event.origin_absent) {
+      event.origin = origin.as_integer();
+    }
   }
 
   void queue_doc_event(int id, std::span<const byte> update) {
@@ -1385,6 +1416,7 @@ public:
       }
       queued.nested.push_back(std::move(nested));
     }
+    capture_origin(queued);
     queue_.push_back(std::move(queued));
   }
 
@@ -1669,13 +1701,12 @@ private:
   std::shared_ptr<Doc> doc_;
   std::shared_ptr<DocRuntime> runtime_;
   std::vector<std::unique_ptr<ObserverEntry>> observers_;
-  // The native transactions open Python blocks opened on this handle, oldest first. Committing the
-  // oldest commits the whole group; the inner ones joined it.
-  std::vector<Doc::TransactionGuard> guards_;
-  // The origin of the transaction that queued the newest event, read by the Python transaction the
-  // event exposes (its observers run after the transaction ended).
-  std::int64_t event_origin_ = 0;
-  bool event_origin_absent_ = true;
+  // The native transactions open Python blocks opened on this handle, each under the token
+  // begin_transaction returned: end_transaction commits exactly the one it names, so an unbalanced
+  // end can never commit another block's guard. A block dropped without its exit is committed by
+  // the Transaction's finalizer, or here when the handle dies first.
+  std::unordered_map<std::uint64_t, Doc::TransactionGuard> guards_;
+  std::uint64_t next_guard_ = 0;
   DocMutex& mutex_;
   std::deque<QueuedEvent>& queue_;
   std::vector<byte>& pending_before_;
@@ -2771,6 +2802,32 @@ nb::list LowText::to_delta() const {
   return items;
 }
 
+nb::list LowText::delta() const {
+  std::vector<ycpp::TextRun> runs;
+  {
+    const Work work(doc_->mutex_);
+    runs = ref_.runs();
+  }
+  nb::list items;
+  for (const ycpp::TextRun& run : runs) {
+    nb::dict operation;
+    if (!run.text.empty()) {
+      operation["insert"] = nb::str(run.text.data(), run.text.size());
+    } else if (run.type.has_value()) {
+      operation["insert"] = type_object(*doc_, *run.type, run.type_ref);
+    } else if (run.insert.has_value()) {
+      operation["insert"] = from_any(*run.insert);
+    } else {
+      continue;
+    }
+    if (!run.attributes.entries.empty()) {
+      operation["attributes"] = attributes_dict(run.attributes);
+    }
+    items.append(operation);
+  }
+  return items;
+}
+
 void LowText::insert(std::size_t index, nb::handle value, nb::handle attributes) {
   doc_->check_writable();
   const std::string_view text = utf8(value);
@@ -3061,7 +3118,9 @@ private:
 // The Python timestamp callable, called from inside the document's transaction cleanup with the
 // document locked: the GIL is taken only for the call itself, and nothing else in this binding calls
 // Python while holding that lock. A callable that reaches back into the same document is refused
-// rather than deadlocking (see Work).
+// rather than deadlocking (see Work); one that reaches into another document takes that document's
+// lock while this one is held, so two documents whose callables do that can deadlock. It should
+// read a clock and nothing else.
 struct TimestampClock {
   nb::object callable;
 #if defined(NB_FREE_THREADED)
@@ -3245,19 +3304,22 @@ void LowDoc::set_local_origin(nb::handle origin) {
   doc_->set_local_origin(value);
 }
 
-void LowDoc::begin_transaction() {
+std::uint64_t LowDoc::begin_transaction() {
   const Work work(mutex_);
-  guards_.push_back(doc_->transact(ycpp::Any{std::nullptr_t{}}));
+  const std::uint64_t token = ++next_guard_;
+  guards_.emplace(token, doc_->transact(ycpp::Any{std::nullptr_t{}}));
+  return token;
 }
 
-void LowDoc::end_transaction() {
+void LowDoc::end_transaction(std::uint64_t token) {
   {
     const Work work(mutex_);
-    if (guards_.empty()) {
+    const auto found = guards_.find(token);
+    if (found == guards_.end()) {
       return;
     }
-    Doc::TransactionGuard guard = std::move(guards_.back());
-    guards_.pop_back();
+    Doc::TransactionGuard guard = std::move(found->second);
+    guards_.erase(found);
     guard.commit();
   }
   drain();
@@ -3275,10 +3337,10 @@ LowSnapshot LowDoc::snapshot_copy() {
 
 nb::object LowDoc::event_origin() const {
   const DocLock guard(mutex_);
-  if (event_origin_absent_) {
+  if (runtime_->event_origin_absent) {
     return nb::none();
   }
-  return nb::int_(event_origin_);
+  return nb::int_(runtime_->event_origin);
 }
 
 std::unique_ptr<LowDoc> LowDoc::restore_snapshot(LowSnapshot& snapshot) {
@@ -3394,7 +3456,7 @@ NB_MODULE(_ycpp, module) {
       .def("sticky_offset", &LowDoc::sticky_offset, "data"_a)
       .def("set_local_origin", &LowDoc::set_local_origin, "origin"_a.none())
       .def("begin_transaction", &LowDoc::begin_transaction)
-      .def("end_transaction", &LowDoc::end_transaction)
+      .def("end_transaction", &LowDoc::end_transaction, "token"_a)
       .def("snapshot", &LowDoc::snapshot_copy)
       .def("event_origin", &LowDoc::event_origin)
       .def_static(
@@ -3462,6 +3524,7 @@ NB_MODULE(_ycpp, module) {
       .def("__str__", &LowText::to_string)
       .def("to_string", &LowText::to_string)
       .def("to_delta", &LowText::to_delta)
+      .def("delta", &LowText::delta)
       .def("insert", &LowText::insert, "index"_a, "value"_a, "attributes"_a.none() = nb::none())
       .def("insert_embed", &LowText::insert_embed, "index"_a, "value"_a,
            "attributes"_a.none() = nb::none())

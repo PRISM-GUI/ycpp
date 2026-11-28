@@ -156,7 +156,6 @@ class Doc(Generic[T]):
         for key, value in (init or {}).items():
             self[key] = value
         self._Model = Model
-        self._twin_doc = self._copy_doc() if Model is not None else None
 
     def _setup(self, low, guid, allow_multithreading=False) -> None:
         self._doc = low
@@ -168,7 +167,6 @@ class Doc(Generic[T]):
         self._subscriptions = []
         self._roots = {}
         self._Model = None
-        self._twin_doc = None
         self._dispatcher = _Dispatcher(self)
         # One token per distinct origin value: two origins compare with == and never share a token,
         # whatever their hashes are. A transaction carries the token natively, so an undo manager
@@ -183,8 +181,10 @@ class Doc(Generic[T]):
         self._allow_multithreading = allow_multithreading
         self._txn_lock = threading.Lock()
         self._txn_async_lock = AsyncLock()
-        # The transaction open on this document, as pycrdt's Doc._txn: a second block joins it.
-        self._txn = None
+        # A document that does not allow multithreading runs one transaction at a time across every
+        # thread: this counts the natively open ones, whichever thread opened each.
+        self._txn_count_lock = threading.Lock()
+        self._open_transactions = 0
         # A handle onto a subdocument inside another one: every root it has was started before it
         # was nested, so none of them reads as None the way a root only seen in an update does.
         self._subdoc = False
@@ -257,8 +257,22 @@ class Doc(Generic[T]):
         return token
 
     def _current_transaction(self):
+        return self._txn
+
+    @property
+    def _txn(self):
+        """The transaction open on this thread, as pycrdt's Doc._txn: a second block joins it.
+
+        The stack holds weak references, so a Transaction dropped without leaving its block can be
+        committed by its finalizer instead of staying open until the document dies.
+        """
         stack = self._stack()
-        return stack[-1] if stack else None
+        while stack:
+            current = stack[-1]()
+            if current is not None:
+                return current
+            stack.pop()
+        return None
 
     def transaction(self, origin=None) -> Transaction:
         current = self._txn
@@ -276,18 +290,35 @@ class Doc(Generic[T]):
     def _read_transaction(self, transaction) -> ReadTransaction:
         return ReadTransaction(self, transaction.origin)
 
-    def _begin_transaction(self, origin) -> None:
+    def _begin_transaction(self, origin) -> int:
         # A document that does not allow multithreading refuses a transaction opened while another
-        # one is still running in a different thread, as Yrs does; the caller gets a plain error.
-        if not self._allow_multithreading and self._txn is not None:
-            raise RuntimeError("Already in a transaction")
-        self._doc.set_local_origin(
-            None if origin is None else self._origin_token(origin)
-        )
-        self._doc.begin_transaction()
+        # one is still running, in any thread, as Yrs does; the caller gets a plain error.
+        counted = False
+        if not self._allow_multithreading:
+            with self._txn_count_lock:
+                if self._open_transactions:
+                    raise RuntimeError("Already in a transaction")
+                self._open_transactions += 1
+            counted = True
+        try:
+            self._doc.set_local_origin(
+                None if origin is None else self._origin_token(origin)
+            )
+            return self._doc.begin_transaction()
+        except BaseException:
+            if counted:
+                self._release_transaction_slot()
+            raise
 
-    def _end_transaction(self) -> None:
-        self._doc.end_transaction()
+    def _end_transaction(self, token) -> None:
+        self._doc.end_transaction(token)
+        if not self._allow_multithreading:
+            self._release_transaction_slot()
+
+    def _release_transaction_slot(self) -> None:
+        with self._txn_count_lock:
+            if self._open_transactions:
+                self._open_transactions -= 1
 
     def _errors(self) -> list:
         errors = getattr(self._local, "errors", None)
@@ -470,24 +501,21 @@ class Doc(Generic[T]):
         return self._doc.update(state)
 
     def _copy_doc(self) -> "Doc":
-        """A fresh twin with the same root names and kinds."""
+        """A fresh document with the same root names and kinds."""
         return Doc({key: _empty_root(root) for key, root in self._roots.items()})
 
-    def _validate(self) -> None:
-        values = {
-            name: self._twin_doc[name].to_py() for name in self._Model.model_fields
-        }
+    def _validate(self, candidate) -> None:
+        values = {name: candidate[name].to_py() for name in self._Model.model_fields}
         self._Model(**values)
 
     def apply_update(self, update) -> None:
         if self._Model is not None:
-            # The twin applies first: a rejected update never reaches the real document.
-            self._twin_doc.apply_update(update)
-            try:
-                self._validate()
-            except Exception:
-                self._twin_doc = self._copy_doc()
-                raise
+            # Validation runs on the state the document would have: its own, local writes included,
+            # plus this update. A rejected update or a failed decode never reaches the real document.
+            candidate = self._copy_doc()
+            candidate.apply_update(self.get_update())
+            candidate.apply_update(update)
+            self._validate(candidate)
         self._doc.apply_update(update)
 
     def _root(self, key: str) -> Map:

@@ -28,6 +28,7 @@ struct TextRun {
   std::string text;
   std::optional<Any> insert;
   std::optional<ID> type;
+  std::uint32_t type_ref = 0;
   AnyMap attributes;
 };
 

@@ -30,6 +30,11 @@ _TAG_STRING = 119
 _TAG_MAP = 118
 _TAG_ARRAY = 117
 
+# The C++ Any decoder's max_any_depth: nesting past it is malformed input, not data to buffer.
+_MAX_DEPTH = 32
+# lib0 counts in JavaScript numbers: nothing beyond the safe integer range is a valid count.
+_MAX_SAFE_INTEGER = 2**53 - 1
+
 
 def _js_number(value: int) -> int | float:
     return float(value) if -_SAFE_INT < value < _SAFE_INT else value
@@ -132,10 +137,12 @@ class _Reader:
 
     def var_uint(self) -> int:
         value = 0
-        for shift in range(0, 70, 7):
+        for index in range(8):
             byte = self.byte()
-            value |= (byte & 127) << shift
+            value |= (byte & 127) << (7 * index)
             if byte < 128:
+                if value > _MAX_SAFE_INTEGER:
+                    raise ValueError("malformed IdMap")
                 return value
         raise ValueError("malformed IdMap")
 
@@ -153,13 +160,21 @@ class _Reader:
         negative = bool(byte & 0x40)
         value = byte & 0x3F
         shift = 6
+        count = 1
         while byte & 0x80:
+            if count == 8:
+                raise ValueError("malformed IdMap")
             byte = self.byte()
             value |= (byte & 0x7F) << shift
             shift += 7
+            count += 1
+        if value > _MAX_SAFE_INTEGER:
+            raise ValueError("malformed IdMap")
         return -value if negative else value
 
-    def value(self):
+    def value(self, depth: int = 0):
+        if depth > _MAX_DEPTH:
+            raise ValueError("malformed IdMap")
         tag = self.byte()
         if tag == _TAG_UNDEFINED or tag == _TAG_NULL:
             return None
@@ -178,9 +193,11 @@ class _Reader:
         if tag == _TAG_INTEGER:
             return _js_number(self.var_int())
         if tag == _TAG_ARRAY:
-            return [self.value() for _ in range(self.var_uint())]
+            return [self.value(depth + 1) for _ in range(self.var_uint())]
         if tag == _TAG_MAP:
-            return {self.string(): self.value() for _ in range(self.var_uint())}
+            return {
+                self.string(): self.value(depth + 1) for _ in range(self.var_uint())
+            }
         raise ValueError("malformed IdMap")
 
     def take(self, length: int) -> bytes:
@@ -534,7 +551,13 @@ class IdMap:
                         attributes.append(attribute)
                     _set(clients, client, start, span, attributes)
             return cls(clients)
-        except (struct.error, UnicodeDecodeError) as error:
+        except (
+            struct.error,
+            UnicodeDecodeError,
+            RecursionError,
+            TypeError,
+            IndexError,
+        ) as error:
             raise ValueError("malformed IdMap") from error
 
     def __eq__(self, other) -> bool:
