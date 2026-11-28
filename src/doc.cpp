@@ -1042,6 +1042,19 @@ ID last_id(const Item& item) {
   return ID{item.id.client, item.id.clock + content_length(item.content) - 1};
 }
 
+// Transaction.js runs the cleanup in a `finally`: an observer that throws must not leave the doc
+// marked as dispatching, nor skip the garbage collection and the update event.
+template <typename Exit>
+struct ScopeExit {
+  Exit exit;
+  ~ScopeExit() { exit(); }
+};
+
+template <typename Exit>
+ScopeExit<Exit> on_scope_exit(Exit exit) {
+  return ScopeExit<Exit>{std::move(exit)};
+}
+
 }
 
 void Doc::run_cleanup(TransactionState& state) {
@@ -1059,22 +1072,24 @@ void Doc::run_cleanup(TransactionState& state) {
   if (!changed) {
     return;
   }
-  // Encoding the transaction's update is only worth it for an observer: a document nobody listens
-  // to still runs the cleanup below.
-  std::vector<byte> update;
-  if (!observers_.empty()) {
-    Encoder encoder(memory_);
-    // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
-    // transaction's own delete set, never the store's.
-    write_state_as_update(encoder, store_, state.deletes, state.before);
-    update.assign(encoder.bytes().begin(), encoder.bytes().end());
-  }
   dispatching_ = true;
   // Observers ask origin() for what the caller of transact() passed.
   active_origin_ = &state.origin;
   // A callback may destroy the document; the control block outlives it, so the checks below can ask
   // whether `this` is still a document before touching it again.
   const std::shared_ptr<DocLifetime> guard = lifetime_;
+  // Declared before the cleanup below, so it runs after it: the flags are the last thing restored.
+  const auto restore_flags = on_scope_exit([this, guard] {
+    if (guard->doc != nullptr) {
+      dispatching_ = false;
+      active_origin_ = nullptr;
+    }
+  });
+  const auto finish = on_scope_exit([this, guard, &state] {
+    if (guard->doc != nullptr) {
+      finish_cleanup(state);
+    }
+  });
   // Observers see the transaction before cleanup throws content away, as Yjs fires them.
   dispatch_map_changes(state);
   if (guard->doc == nullptr) {
@@ -1126,8 +1141,18 @@ void Doc::run_cleanup(TransactionState& state) {
     cleanup_text_after_transaction(state);
     dispatching_ = true;
   }
-  if (guard->doc == nullptr) {
-    return;
+}
+
+void Doc::finish_cleanup(TransactionState& state) {
+  // Encoded after the dispatch, so an observer registered while it ran still gets the bytes, and
+  // before the garbage collection, which would rewrite the structs the encoder walks.
+  std::vector<byte> update;
+  if (!observers_.empty()) {
+    Encoder encoder(memory_);
+    // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
+    // transaction's own delete set, never the store's.
+    write_state_as_update(encoder, store_, state.deletes, state.before);
+    update.assign(encoder.bytes().begin(), encoder.bytes().end());
   }
   // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
   if (gc_) {
@@ -1135,11 +1160,6 @@ void Doc::run_cleanup(TransactionState& state) {
   }
   merge_structs(state);
   notify(update);
-  if (guard->doc == nullptr) {
-    return;
-  }
-  dispatching_ = false;
-  active_origin_ = nullptr;
 }
 
 bool Doc::local_set(std::optional<ID> parent, std::string_view name, std::string_view key,
@@ -1623,16 +1643,26 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
                                                     memory_);
   // Holding the control block keeps it valid if a callback destroys the document.
   const std::shared_ptr<DocLifetime> lifetime = lifetime_;
-  for (const MapObserverEntry& observer : snapshot) {
-    if (observer.handler == nullptr) {
-      continue;
+  // Transaction.js iterates transaction.changed: a type is reported once, in the order the
+  // transaction first touched it, and one whose item this transaction deleted is skipped.
+  for (const TypeRef& type : state.changed_types) {
+    if (type.parent.has_value()) {
+      const Item* item = store_.item_at(*type.parent);
+      if (item == nullptr || item->deleted) {
+        continue;
+      }
     }
-    const std::pmr::vector<MapChange> changes =
-        map_changes(state, observer.parent, observer.name);
-    if (!changes.empty()) {
-      observer.handler(observer.context, changes);
-      if (lifetime->doc == nullptr) {
-        return;
+    for (const MapObserverEntry& observer : snapshot) {
+      if (observer.handler == nullptr || observer.parent != type.parent ||
+          (!type.parent.has_value() && observer.name != type.name)) {
+        continue;
+      }
+      const std::pmr::vector<MapChange> changes = map_changes(state, type.parent, type.name);
+      if (!changes.empty()) {
+        observer.handler(observer.context, changes);
+        if (lifetime->doc == nullptr) {
+          return;
+        }
       }
     }
   }

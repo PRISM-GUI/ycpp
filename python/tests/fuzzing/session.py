@@ -31,7 +31,9 @@ def normalise_delta(delta):
         if isinstance(operation, tuple):
             value, attributes = operation
         else:
-            assert "insert" in operation, f"to_delta returned a non-insert op: {operation}"
+            assert "insert" in operation, (
+                f"to_delta returned a non-insert op: {operation}"
+            )
             value, attributes = operation["insert"], operation.get("attributes")
         if (
             chunks
@@ -49,6 +51,7 @@ def normalise_delta(delta):
 
 def state_vector_clients(encoded: bytes) -> set[int]:
     """Clients named in an encoded state vector (varint client id, varint clock pairs)."""
+
     def varint(position: int) -> tuple[int, int]:
         value = 0
         shift = 0
@@ -88,7 +91,9 @@ def normalise_value(value):
 class Session:
     """The documents a fuzzing run drives, plus the oracles their state is compared against."""
 
-    def __init__(self, peers: int, gc: bool, oracle: YjsOracle, client_base: int = 900) -> None:
+    def __init__(
+        self, peers: int, gc: bool, oracle: YjsOracle, client_base: int = 900
+    ) -> None:
         self.gc = gc
         self.oracle = oracle
         self.client_base = client_base
@@ -98,6 +103,7 @@ class Session:
         self.arrays: list[ycpp.Array] = []
         self.mirrors: list[pycrdt.Doc] = []
         self.write_backs: list = []
+        self.pending_write_backs: list[tuple[int, str, str]] = []
         # pycrdt and the node oracle are single-threaded, so replication is serialised; the free
         # threading variant drives the same session from several threads.
         self.lock = threading.RLock()
@@ -199,6 +205,13 @@ class Session:
             self.texts[index].insert_embed(position, value, attributes)
             self.oracle.insert_embed(index, position, value, attributes)
 
+    def flush_write_backs(self) -> None:
+        """Apply what the write-back observers collected, outside the transaction they ran in."""
+        pending, self.pending_write_backs = self.pending_write_backs, []
+        with self.lock:
+            for peer, key, action in pending:
+                self.maps[peer]["observed-" + key] = action
+
     def exchange(self) -> None:
         """Exchange full states until nothing changes, then assert the peers agree.
 
@@ -214,7 +227,9 @@ class Session:
                 break
         assert self._contents_agree(), "peers disagree after a full exchange"
         states = [doc.get_update() for doc in self.docs]
-        assert len(set(states)) == 1, "peers encode different states after a full exchange"
+        assert len(set(states)) == 1, (
+            "peers encode different states after a full exchange"
+        )
 
     def close(self) -> None:
         self.oracle.close()
@@ -233,7 +248,9 @@ class Session:
 
     def check_self_consistency(self) -> None:
         for index, doc in enumerate(self.docs):
-            fresh = ycpp.Doc(client_id=self.client_base + 50 + index, skip_gc=not self.gc)
+            fresh = ycpp.Doc(
+                client_id=self.client_base + 50 + index, skip_gc=not self.gc
+            )
             fresh.apply_update(doc.get_update())
             fresh_map = fresh.get("root", type=ycpp.Map)
             fresh_text = fresh.get("text", type=ycpp.Text)
@@ -280,22 +297,30 @@ class Session:
             if self.insert_after_format:
                 # The inherited-attributes class also changes lengths once a format touches the
                 # run, so text is counted for those sessions (see known-differences.md).
-                KNOWN_DIFFERENCES["text after a plain insert that follows formatting"] += (
-                    0 if str(text) == expected["text"] else 1
-                )
-                KNOWN_DIFFERENCES["length after a plain insert that follows formatting"] += (
-                    0 if len(text) == expected["length"] else 1
-                )
+                KNOWN_DIFFERENCES[
+                    "text after a plain insert that follows formatting"
+                ] += 0 if str(text) == expected["text"] else 1
+                KNOWN_DIFFERENCES[
+                    "length after a plain insert that follows formatting"
+                ] += 0 if len(text) == expected["length"] else 1
             else:
-                assert str(text) == expected["text"], f"doc {index} text differs from yjs"
-                assert len(text) == expected["length"], f"doc {index} text length differs from yjs"
-            delta_matches = normalise_delta(text.diff()) == normalise_delta(expected["delta"])
+                assert str(text) == expected["text"], (
+                    f"doc {index} text differs from yjs"
+                )
+                assert len(text) == expected["length"], (
+                    f"doc {index} text length differs from yjs"
+                )
+            delta_matches = normalise_delta(text.diff()) == normalise_delta(
+                expected["delta"]
+            )
             vector_matches = self.docs[index].get_state() == expected["sv"]
             state_matches = self.docs[index].get_update() == expected["state"]
             # An insert after a formatted one inherits the attributes in ycpp's delta (yjs does not);
             # the shrunk case is pinned in python/tests/test_fuzz_regressions.py.
             if self.uses_embed or self.uses_attributes:
-                KNOWN_DIFFERENCES["delta after a formatted run"] += 0 if delta_matches else 1
+                KNOWN_DIFFERENCES["delta after a formatted run"] += (
+                    0 if delta_matches else 1
+                )
             else:
                 assert delta_matches, f"doc {index} delta differs from yjs"
             stray = state_vector_clients(expected["sv"]) - set(
@@ -316,9 +341,9 @@ class Session:
                     0 if vector_matches and state_matches else 1
                 )
             elif self.insert_after_format:
-                KNOWN_DIFFERENCES["state after a plain insert that follows formatting"] += (
-                    0 if vector_matches and state_matches else 1
-                )
+                KNOWN_DIFFERENCES[
+                    "state after a plain insert that follows formatting"
+                ] += 0 if vector_matches and state_matches else 1
             else:
                 assert vector_matches, f"doc {index} state vector differs from yjs"
                 assert state_matches, f"doc {index} state differs from yjs"

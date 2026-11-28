@@ -114,7 +114,9 @@ def map_transaction(self, peer: int, key: str, value, origin) -> None:
 def text_insert(self, peer: int, position: int, value: str, attributes) -> None:
     if value == "":
         return
-    self.session.text_insert(peer, _clamp(position, len(self.session.texts[peer])), value, attributes)
+    self.session.text_insert(
+        peer, _clamp(position, len(self.session.texts[peer])), value, attributes
+    )
 
 
 @registry.register
@@ -149,7 +151,9 @@ def text_format(self, peer: int, position: int, span: int, attributes) -> None:
 @doc_action(
     narrate="array append",
     bundles={"peer": "peers"},
-    strategies={"value": st.one_of(st.integers(-100, 100), st.text(max_size=4), st.booleans())},
+    strategies={
+        "value": st.one_of(st.integers(-100, 100), st.text(max_size=4), st.booleans())
+    },
 )
 def array_append(self, peer: int, value) -> None:
     self.session.array_insert(peer, len(self.session.arrays[peer]), [value])
@@ -169,7 +173,9 @@ def array_append(self, peer: int, value) -> None:
     },
 )
 def array_insert(self, peer: int, position: int, values) -> None:
-    self.session.array_insert(peer, min(position, len(self.session.arrays[peer])), values)
+    self.session.array_insert(
+        peer, min(position, len(self.session.arrays[peer])), values
+    )
 
 
 @registry.register
@@ -191,13 +197,15 @@ def array_delete(self, peer: int, position: int, span: int) -> None:
 def map_observe_write_back(self, peer: int) -> None:
     root = self.session.maps[peer]
 
-    def write_back(event) -> None:
+    def collect(event) -> None:
+        # Neither pycrdt nor ycpp lets an observer write: the change is applied once the transaction
+        # that produced it has returned, which is what the next action's flush does.
         if len(root) > 30:
             return
         for key, change in event.keys.items():
             if key.startswith("observed-") or not isinstance(key, str):
                 continue
             if change.get("action") != "delete":
-                root["observed-" + key] = change["action"]
+                self.session.pending_write_backs.append((peer, key, change["action"]))
 
-    self.session.write_backs.append(root.observe(write_back))
+    self.session.write_backs.append(root.observe(collect))

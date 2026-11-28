@@ -382,6 +382,45 @@ TEST_CASE("on_update fires once per update that changed something") {
   CHECK_EQ(received.size(), test.updates.size());
 }
 
+namespace {
+
+// Registers an update observer from inside a map observer, i.e. while the transaction dispatches.
+struct LateWatcher {
+  Doc* doc = nullptr;
+  std::vector<byte> received;
+  Connection connection;
+};
+
+void late_watch_callback(void* context, std::span<const byte> update) {
+  auto& watcher = *static_cast<LateWatcher*>(context);
+  watcher.received.assign(update.begin(), update.end());
+}
+
+void late_register_callback(void* context, std::span<const MapChange> changes) {
+  auto& watcher = *static_cast<LateWatcher*>(context);
+  if (!changes.empty() && !watcher.connection.connected()) {
+    watcher.connection = watcher.doc->on_update(late_watch_callback, &watcher);
+  }
+}
+
+}  // namespace
+
+// Transaction.js checks for an `update` observer when it emits, after the observers have run, so a
+// listener added during the dispatch still receives this transaction's update.
+TEST_CASE("an update observer added during dispatch still receives the update") {
+  Doc doc(1);
+  MapRef root = doc.map("root");
+  LateWatcher watcher{&doc, {}, {}};
+  Connection connection = root.observe(late_register_callback, &watcher);
+  REQUIRE(root.set("a", 1).has_value());
+
+  REQUIRE(watcher.connection.connected());
+  REQUIRE_FALSE(watcher.received.empty());
+  Doc fresh(2);
+  CHECK(fresh.apply_update(watcher.received).has_value());
+  CHECK_EQ(fresh.map("root").to_json(), "{\"a\":1}");
+}
+
 TEST_CASE("encode_state_as_update slices the first struct at the peer clock") {
   const auto cases = load_partials();
   REQUIRE(!cases.empty());

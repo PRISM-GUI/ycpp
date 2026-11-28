@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from inspect import iscoroutinefunction, signature
 
 
@@ -143,12 +142,15 @@ def arg_count(callback) -> int:
 
 
 def _call(doc, callback, *args) -> None:
-    """Run one observer callback: a coroutine function is started as a task of the async transaction."""
+    """Run one observer callback: a coroutine function joins the async transaction's task group.
+
+    anyio rather than asyncio, so the same code runs under trio as pycrdt's does.
+    """
     if iscoroutinefunction(callback):
-        transaction = doc._current_transaction()
-        if transaction is None or getattr(transaction, "_tasks", None) is None:
+        task_group = doc._task_group
+        if task_group is None:
             raise RuntimeError("Async callback in non-async transaction")
-        transaction._tasks.append(asyncio.ensure_future(callback(*args)))
+        task_group.start_soon(callback, *args)
         return
     callback(*args)
 

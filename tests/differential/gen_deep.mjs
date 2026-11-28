@@ -245,6 +245,68 @@ const scenarios = [
       { do: 'sync', from: 0, to: 1 },
       { do: 'map_set', peer: 1, target: 'root', key: 'from-peer-1', value: 3 }
     ]
+  },
+  {
+    // addChangedTypeToTransaction reports a type only when its item predates the transaction: the
+    // child created and written in one group is reported through its parent alone, and observers
+    // registered on it while it is being created stay silent.
+    name: 'a type created in its own transaction is not reported',
+    gc: false,
+    peers: 1,
+    ops: [
+      { do: 'observe', peer: 0, label: 'p0-root-deep', deep: true, kind: 'map', target: 'root' },
+      { do: 'observe', peer: 0, label: 'p0-root-shallow', deep: false, kind: 'map', target: 'root' },
+      {
+        do: 'group',
+        peer: 0,
+        ops: [
+          { do: 'map_create', peer: 0, target: 'root', key: 'inner', kind: 'map' },
+          { do: 'observe', peer: 0, label: 'p0-inner-deep', deep: true, kind: 'map', target: { root: 'root', key: 'inner' } },
+          { do: 'observe', peer: 0, label: 'p0-inner-shallow', deep: false, kind: 'map', target: { root: 'root', key: 'inner' } },
+          { do: 'map_set', peer: 0, target: { root: 'root', key: 'inner' }, key: 'a', value: 1 }
+        ]
+      }
+    ]
+  },
+  {
+    // A type touched and then deleted by the same transaction keeps its registration but its
+    // shallow observer is not called: Transaction.js skips a type whose item is deleted.
+    name: 'a type deleted in its own transaction is not reported',
+    gc: false,
+    peers: 1,
+    ops: [
+      { do: 'map_create', peer: 0, target: 'root', key: 'child', kind: 'map' },
+      { do: 'observe', peer: 0, label: 'p0-child-shallow', deep: false, kind: 'map', target: { root: 'root', key: 'child' } },
+      { do: 'observe', peer: 0, label: 'p0-root-deep', deep: true, kind: 'map', target: 'root' },
+      { do: 'observe', peer: 0, label: 'p0-root-shallow', deep: false, kind: 'map', target: 'root' },
+      {
+        do: 'group',
+        peer: 0,
+        ops: [
+          { do: 'map_set', peer: 0, target: { root: 'root', key: 'child' }, key: 'k', value: 1 },
+          { do: 'map_delete', peer: 0, target: 'root', key: 'child' }
+        ]
+      }
+    ]
+  },
+  {
+    // Shallow observers are called in transaction.changed order, the order the types were first
+    // touched, not in the order they were registered: 'first' is registered second and called first.
+    name: 'shallow observers run in first-touch order',
+    gc: false,
+    peers: 1,
+    ops: [
+      { do: 'observe', peer: 0, label: 'p0-second', deep: false, kind: 'map', target: 'second' },
+      { do: 'observe', peer: 0, label: 'p0-first', deep: false, kind: 'map', target: 'first' },
+      {
+        do: 'group',
+        peer: 0,
+        ops: [
+          { do: 'map_set', peer: 0, target: 'first', key: 'a', value: 1 },
+          { do: 'map_set', peer: 0, target: 'second', key: 'b', value: 2 }
+        ]
+      }
+    ]
   }
 ]
 

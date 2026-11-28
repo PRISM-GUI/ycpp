@@ -13,6 +13,7 @@
 #include <ycpp/text.hpp>
 #include <ycpp/xml.hpp>
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -23,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -308,6 +310,18 @@ public:
   explicit Work(DocMutex&) {}
 };
 #endif
+
+// Whatever an exit guard needs to run, run when the scope is left, exception or not.
+template <typename Exit>
+struct ScopeExit {
+  Exit exit;
+  ~ScopeExit() { exit(); }
+};
+
+template <typename Exit>
+ScopeExit<Exit> on_scope_exit(Exit exit) {
+  return ScopeExit<Exit>{std::move(exit)};
+}
 
 class LowMap {
 public:
@@ -615,6 +629,7 @@ public:
   }
 
   void apply_update(nb::handle update) {
+    check_writable();
     const Buffer buffer(update);
     std::optional<Error> failure;
     {
@@ -872,9 +887,10 @@ public:
   }
 
   // A pycrdt observer runs inside a read-only transaction: the document may not be written until
-  // the callback has returned.
+  // the callback has returned, on the thread running it. A callback another thread is running does
+  // not make this thread's writes read-only.
   void check_writable() const {
-    if (in_callback_) {
+    if (callback_thread_.load(std::memory_order_relaxed) == std::this_thread::get_id()) {
       throw std::runtime_error(
           "Read-only transaction cannot be used to modify document structure");
     }
@@ -911,7 +927,32 @@ public:
     }
   }
 
+  // Marks the current thread as running an observer callback of this document, and clears the mark
+  // on the way out, including when payload construction or the callback throws.
+  struct CallbackScope {
+    explicit CallbackScope(std::atomic<std::thread::id>& thread) : thread_(thread) {
+      thread_.store(std::this_thread::get_id());
+    }
+    CallbackScope(const CallbackScope&) = delete;
+    CallbackScope& operator=(const CallbackScope&) = delete;
+    ~CallbackScope() { thread_.store(std::thread::id{}); }
+
+  private:
+    std::atomic<std::thread::id>& thread_;
+  };
+
   void drain() {
+    if (!begin_delivery()) {
+      // Another thread, or an enclosing drain on this one, owns the queue: it delivers the events
+      // just queued, in enqueue order, so one document never runs two observers at the same time.
+      return;
+    }
+    const auto end_delivery = on_scope_exit([this] {
+      DocLock guard(mutex_);
+      if (draining_ == std::this_thread::get_id()) {
+        draining_ = std::thread::id{};
+      }
+    });
     for (;;) {
       QueuedEvent event;
       nb::object callback;
@@ -920,6 +961,9 @@ public:
       {
         DocLock guard(mutex_);
         if (queue_.empty()) {
+          // Released here, in the same critical section as the emptiness check: a writer that
+          // queues after this point takes over the delivery itself.
+          draining_ = std::thread::id{};
           return;
         }
         event = std::move(queue_.front());
@@ -934,10 +978,20 @@ public:
           after = encode_state();
         }
       }
-      in_callback_ = true;
+      // An observer that leaves through an exception must not leave the document read-only.
+      const CallbackScope scope(callback_thread_);
       invoke(event, callback, before, after);
-      in_callback_ = false;
     }
+  }
+
+  // The thread that delivers a document's callbacks; empty when no thread does.
+  bool begin_delivery() {
+    DocLock guard(mutex_);
+    if (draining_ != std::thread::id{}) {
+      return false;
+    }
+    draining_ = std::this_thread::get_id();
+    return true;
   }
 
   // Mutation helpers, called with the mutex held.
@@ -1418,8 +1472,11 @@ private:
   std::deque<QueuedEvent> queue_;
   std::vector<byte> pending_before_;
   int last_observer_ = 0;
-  // Set while a Python observer callback runs: pycrdt forbids writing from one.
-  bool in_callback_ = false;
+  // Set while a Python observer callback of this document runs on the current thread: pycrdt
+  // forbids writing from one. One thread delivers at a time, so an id is enough.
+  std::atomic<std::thread::id> callback_thread_{};
+  // The thread currently delivering this document's queued events, empty when there is none.
+  std::thread::id draining_{};
 };
 
 nb::object xml_wrapper(LowDoc* doc, const XmlNodeRef& node) {

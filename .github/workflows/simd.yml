@@ -77,7 +77,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-14
-          python -m pip install --upgrade pip meson ninja pytest hypothesis pycrdt
+          python -m pip install --upgrade pip meson ninja pytest hypothesis pycrdt anyio trio
       - name: Configure
         # What the wheels build: the extension compiled with the SSE4.2 kernels.
         run: >-
@@ -93,3 +93,11 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/stage/lib/python3.12/site-packages
         run: python -m pytest python/tests -q
+      # The vendored pycrdt suite aliases sys.modules["pycrdt"] to ycpp, so it runs on its own and
+      # the run above excludes it (norecursedirs in pyproject.toml). Non-blocking until every file of
+      # it imports (docs/superpowers/plans/2026-11-28-parity.md); then drop continue-on-error.
+      - name: Vendored pycrdt suite
+        continue-on-error: true
+        env:
+          PYTHONPATH: ${{ github.workspace }}/stage/lib/python3.12/site-packages
+        run: python -m pytest python/tests/pycrdt_suite -q --continue-on-collection-errors

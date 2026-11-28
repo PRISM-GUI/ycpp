@@ -13,7 +13,6 @@ class Transaction:
         self._doc = doc
         self._origin = origin
         self._leases = 0
-        self._tasks = None
 
     @property
     def origin(self):
@@ -39,14 +38,20 @@ class Transaction:
         pass
 
     async def __aenter__(self) -> "Transaction":
-        self._tasks = []
+        if self._leases == 0:
+            from anyio import create_task_group  # only an async transaction needs anyio
+
+            self._doc._task_group = await create_task_group().__aenter__()
+        elif self._doc._task_group is None:
+            raise RuntimeError("Already in a non-async transaction")
         return self.__enter__()
 
     async def __aexit__(self, exc_type, exc_value, traceback) -> bool:
-        for task in self._tasks:
-            await task
-        self._tasks = None
-        return self.__exit__(exc_type, exc_value, traceback)
+        result = self.__exit__(exc_type, exc_value, traceback)
+        if self._leases == 0 and self._doc._task_group is not None:
+            task_group, self._doc._task_group = self._doc._task_group, None
+            await task_group.__aexit__(exc_type, exc_value, traceback)
+        return result
 
     def drop(self) -> None:
         pass

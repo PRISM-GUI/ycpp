@@ -103,6 +103,7 @@ class ActionRegistry:
 
             def make_rule(function):
                 def rule_method(self, **kwargs):
+                    self.session.flush_write_backs()
                     return function(self, **kwargs)
 
                 return rule_method
@@ -112,7 +113,9 @@ class ActionRegistry:
             method.__doc__ = meta.narrate
             method = rule(**rule_kwargs)(method)
             if meta.precondition is not None:
-                method = precondition(lambda self: meta.precondition(self.session))(method)
+                method = precondition(lambda self: meta.precondition(self.session))(
+                    method
+                )
             class_dict[action.__name__] = method
 
         machine = type(name, (RuleBasedStateMachine,), class_dict)

@@ -599,6 +599,7 @@ private:
   void finish_local();
   void cancel_local();
   void run_cleanup(TransactionState& state);
+  void finish_cleanup(TransactionState& state);
   StatePointer take_state();
   void recycle(StatePointer state);
   DeleteSet& current_deletes();

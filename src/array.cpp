@@ -292,6 +292,13 @@ XmlFragmentRef ArrayRef::child_xml_fragment(std::size_t index) const {
 
 void Doc::dispatch_array_changes(const TransactionState& state) {
   for (const ListChange& change : state.changed_lists) {
+    // Transaction.js skips a type whose item this transaction deleted.
+    if (change.parent.has_value()) {
+      const Item* item = store_.item_at(*change.parent);
+      if (item == nullptr || item->deleted) {
+        continue;
+      }
+    }
     const Container* box = change.parent.has_value() ? find_container(change.parent, {})
                                                      : find_root(change.name);
     if (box == nullptr) {

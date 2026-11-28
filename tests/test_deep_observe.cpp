@@ -421,7 +421,7 @@ TEST_CASE("yjs deep events replay to the same paths, changes and order") {
     }
     ++scenarios;
   }
-  CHECK_EQ(scenarios, 5u);
+  CHECK_EQ(scenarios, 8u);
   MESSAGE(calls << " observer calls match yjs");
 }
 

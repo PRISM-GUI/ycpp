@@ -119,6 +119,9 @@ class Doc:
         self._subscriptions = []
         self._roots = {}
         self._dispatcher = _Dispatcher(self)
+        # The anyio task group an async transaction runs its observer coroutines in, shared with the
+        # event callbacks like pycrdt's Doc._task_group.
+        self._task_group = None
         self._doc_observers = {}
         self._map_observers = {}
         self._text_observers = {}
