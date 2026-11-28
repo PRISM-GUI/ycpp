@@ -39,7 +39,6 @@ RUST_ONLY = {
 # test_threads.py passes fully today, hence absent.
 NOT_YET = {
     "test_awareness.py",
-    "test_doc.py",
     "test_event_lifetime.py",
     "test_event_stream.py",
     "test_id_map.py",
@@ -54,7 +53,6 @@ NOT_YET = {
     "test_types.py",
     "test_undo.py",
     "test_update.py",
-    "test_xml.py",
 }
 
 # A file may leave NOT_YET while individual tests still wait for a feature that belongs to another
@@ -66,6 +64,25 @@ LATER = {
         "test_array": "list + Array concatenation",
         "test_api": "Array.pop",
     },
+    "test_doc.py": {
+        "test_api": "Doc.__init__ shapes and doc.get(doc_id)",
+        "test_doc_in_event": "Doc values reported inside events",
+        "test_transaction_event": "TransactionEvent on every observe",
+        "test_client_id": "client id argument shapes",
+        "test_invalid_client_id": "client id validation messages",
+        "test_client_id_53_bit_overflow": "client id validation messages",
+        "test_invalid_skip_gc": "skip_gc validation messages",
+        "test_invalid_guid": "guid validation messages",
+        "test_roots": "Doc.keys/values/items over multiple roots",
+        "test_get_update_exception": "Doc.get_update without a state",
+        "test_apply_update_exception": "Doc.apply_update error messages",
+        "test_iterate_events": "needs the async events() iterator",
+        "test_iterate_events_with_async_transactions": "needs the async events() iterator",
+        "test_observer_exceptions": "ExceptionGroup from a sync observer",
+        "test_async_observer_exceptions": "ExceptionGroup from an async observer",
+        "test_load_docs_event": "the isLoaded/whenLoaded provider state",
+        "test_sync_docs_event": "the isSynced/whenSynced provider state",
+    },
     "test_map.py": {
         "test_iterate_events": "needs the async events() iterator",
         "test_api": "a nested Doc stored in a map",
@@ -75,6 +92,10 @@ LATER = {
         "test_api": "Text.__contains__",
         "test_formatting": "Text.diff() int attributes and trailing newline",
         "test_insert_embed_shared_types": "insert_embed with a shared type",
+    },
+    "test_xml.py": {
+        "test_deleted_child_identity": "child wrapper identity across a deletion",
+        "test_observe": "read-only transactions and XmlEvent.delta",
     },
 }
 

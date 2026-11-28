@@ -13,6 +13,7 @@ class Transaction:
         self._doc = doc
         self._origin = origin
         self._leases = 0
+        self._tasks = None
 
     @property
     def origin(self):
@@ -36,6 +37,16 @@ class Transaction:
 
     def commit(self) -> None:
         pass
+
+    async def __aenter__(self) -> "Transaction":
+        self._tasks = []
+        return self.__enter__()
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> bool:
+        for task in self._tasks:
+            await task
+        self._tasks = None
+        return self.__exit__(exc_type, exc_value, traceback)
 
     def drop(self) -> None:
         pass

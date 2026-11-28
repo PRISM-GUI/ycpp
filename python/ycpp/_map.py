@@ -3,8 +3,14 @@ from __future__ import annotations
 from . import _ycpp
 from ._event import Subscription, arg_count
 
-_MISSING, _VALUE, _MAP, _TEXT, _ARRAY = range(5)
+_MISSING, _VALUE, _MAP, _TEXT, _ARRAY, _DOC = range(6)
 _NESTED = None
+
+
+def _subdoc_class():
+    from ._doc import Doc
+
+    return Doc
 
 
 def nested_types():
@@ -45,12 +51,25 @@ class Map:
                 self._set(key, item)
 
     def _set(self, key, value) -> None:
+        ref = self._ref
+        from ._xml import _is_fragment
+
+        if isinstance(value, _subdoc_class()):
+            if ref.contains(key):
+                ref.erase(key)
+            ref.set_doc(key, value._doc)
+            return
+        if _is_fragment(value):
+            if ref.contains(key):
+                ref.erase(key)
+            value._integrate(self._doc, ref.make_xml_fragment(key))
+            value._init()
+            return
         types = _NESTED or nested_types()
         if not isinstance(value, types):
-            self._ref.set(key, value)
+            ref.set(key, value)
             return
         _, text_type, array_type = types
-        ref = self._ref
         if ref.contains(key):
             ref.erase(key)
         if isinstance(value, text_type):
@@ -130,11 +149,18 @@ class Map:
         ref = self._ref
         if ref is None:
             raise RuntimeError("Not integrated in a document yet")
+        from ._xml import XmlFragment
+
+        fragment = ref.child_xml_fragment(key)
+        if fragment.connected():
+            return XmlFragment(_doc=self._doc, _integrated=fragment)
         kind, value = ref.lookup(key)
         if kind == _VALUE:
             return value
         if kind == _MISSING:
             raise KeyError(key)
+        if kind == _DOC:
+            return _subdoc_class()._wrapped(value)
         if kind == _MAP:
             return Map(_doc=self._doc, _integrated=value)
         _, text_type, array_type = _NESTED or nested_types()
@@ -150,7 +176,13 @@ class Map:
             raise RuntimeError("Not integrated in a document yet")
         doc = self._doc
         try:
-            if isinstance(value, _NESTED or nested_types()):
+            from ._xml import _is_fragment
+
+            if (
+                isinstance(value, _NESTED or nested_types())
+                or isinstance(value, _subdoc_class())
+                or _is_fragment(value)
+            ):
                 self._set(key, value)
             else:
                 ref.set(key, value)

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <memory>
 #include <memory_resource>
 #include <optional>
 #include <span>
@@ -17,6 +18,9 @@
 #include <vector>
 
 #include "ycpp/content.hpp"
+#if YCPP_FEATURE_SUBDOC
+#include "ycpp/doc.hpp"
+#endif
 #include "ycpp/delete_set.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
@@ -101,6 +105,36 @@ struct TextUnits {
   std::size_t next = 0;
   bool record = false;
 };
+
+#if YCPP_FEATURE_SUBDOC
+// Yjs createDocFromOpts. ycpp has no random source, so a document read off the wire gets a client id
+// derived from its guid; the parent replaces it on add whenever the subdocument still has no structs,
+// which is the usual case (Transaction cleanup sets subdoc.clientID = doc.clientID).
+inline std::shared_ptr<Doc> make_wire_subdoc(std::string_view guid, const Any& options,
+                                             std::pmr::memory_resource* memory) {
+  bool gc = true;
+  bool auto_load = false;
+  if (options.kind() == AnyKind::map) {
+    for (const auto& [key, value] : options.as_map().entries) {
+      if (key == "gc" && value.kind() == AnyKind::boolean) {
+        gc = value.as_bool();
+      } else if (key == "autoLoad" && value.kind() == AnyKind::boolean) {
+        auto_load = value.as_bool();
+      }
+    }
+  }
+  std::uint64_t hash = 1469598103934665603ull;
+  for (const char byte : guid) {
+    hash = (hash ^ static_cast<unsigned char>(byte)) * 1099511628211ull;
+  }
+  const std::uint64_t folded = hash & ((std::uint64_t{1} << 53) - 1);
+  std::shared_ptr<Doc> doc = std::make_shared<Doc>(folded == 0 ? 1 : folded, gc, memory);
+  doc->set_guid(guid);
+  doc->set_auto_load(auto_load);
+  doc->set_should_load(auto_load);
+  return doc;
+}
+#endif
 
 template <class Codec>
 std::expected<Content, Error> read_content(Codec& codec, std::uint8_t kind,
@@ -243,8 +277,14 @@ std::expected<Content, Error> read_content(Codec& codec, std::uint8_t kind,
       if (!options) {
         return std::unexpected(options.error());
       }
-      return Content{Boxed<ContentDoc>(ContentDoc{std::move(*guid), std::move(*options)},
-                                      codec.memory())};
+#if YCPP_FEATURE_SUBDOC
+      std::shared_ptr<Doc> doc = make_wire_subdoc(*guid, *options, codec.memory());
+      return Content{Boxed<ContentDoc>(
+          ContentDoc{std::move(*guid), std::move(*options), std::move(doc)}, codec.memory())};
+#else
+      return Content{Boxed<ContentDoc>(
+          ContentDoc{std::move(*guid), std::move(*options), nullptr}, codec.memory())};
+#endif
     }
     default:
       return std::unexpected(Error::malformed);

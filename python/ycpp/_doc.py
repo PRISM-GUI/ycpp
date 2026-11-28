@@ -9,6 +9,7 @@ from . import _ycpp
 from ._event import (
     ArrayEvent,
     MapEvent,
+    SubdocsEvent,
     Subscription,
     TextEvent,
     TransactionEvent,
@@ -20,6 +21,7 @@ from ._array import Array
 from ._map import Map
 from ._text import Text
 from ._transaction import Transaction
+from ._xml import XmlElement, XmlEvent, XmlFragment, XmlText
 
 
 def _new_client_id() -> int:
@@ -66,6 +68,16 @@ class _Dispatcher:
         if doc is not None:
             doc._dispatch_deep(observer, payloads)
 
+    def xml_event(self, observer: int, payload: dict) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_xml(observer, payload)
+
+    def subdocs_event(self, observer: int, payload: dict) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_subdocs(observer, payload)
+
 
 class Doc:
     """A shared document, shaped like pycrdt's Doc."""
@@ -83,9 +95,22 @@ class Doc:
     ) -> None:
         if doc is not None:
             raise TypeError("wrapping an existing document is not supported by ycpp")
-        self._doc = _ycpp.Doc(
+        if guid is not None and not isinstance(guid, str):
+            raise ValueError("guid must be a string")
+        # Generated eagerly: a subdocument's guid is read from the native document when a parent
+        # commits, before anyone asks the Python wrapper for it.
+        if guid is None:
+            guid = str(uuid.uuid4())
+        low = _ycpp.Doc(
             _new_client_id() if client_id is None else client_id, not bool(skip_gc)
         )
+        low.set_guid(guid)
+        self._setup(low, guid)
+        for key, value in (init or {}).items():
+            self[key] = value
+
+    def _setup(self, low, guid) -> None:
+        self._doc = low
         self._guid = guid
         self._local = threading.local()
         # Present from the start: reading a threading.local attribute that does not exist costs an
@@ -99,8 +124,15 @@ class Doc:
         self._text_observers = {}
         self._array_observers = {}
         self._deep_observers = {}
-        for key, value in (init or {}).items():
-            self[key] = value
+        self._xml_observers = {}
+        self._subdoc_observers = {}
+
+    @classmethod
+    def _wrapped(cls, low) -> "Doc":
+        """A subdocument handle: the binding owns the document, this wrapper carries the same one."""
+        wrapped = cls.__new__(cls)
+        wrapped._setup(low, low.guid())
+        return wrapped
 
     @property
     def client_id(self) -> int:
@@ -162,6 +194,8 @@ class Doc:
         self._text_observers.pop(observer, None)
         self._array_observers.pop(observer, None)
         self._deep_observers.pop(observer, None)
+        self._xml_observers.pop(observer, None)
+        self._subdoc_observers.pop(observer, None)
         self._doc.unobserve(observer)
 
     def _observe_map(self, ref) -> int:
@@ -222,6 +256,12 @@ class Doc:
             return Map(_doc=self, _integrated=target)
         if isinstance(target, _ycpp.TextRef):
             return Text(_doc=self, _integrated=target)
+        if isinstance(target, _ycpp.XmlFragmentRef):
+            return XmlFragment(_doc=self, _integrated=target)
+        if isinstance(target, _ycpp.XmlElementRef):
+            return XmlElement(_doc=self, _integrated=target)
+        if isinstance(target, _ycpp.XmlTextRef):
+            return XmlText(_doc=self, _integrated=target)
         return Array(_doc=self, _integrated=target)
 
     def _dispatch_deep(self, observer: int, payloads: list) -> None:
@@ -239,9 +279,34 @@ class Doc:
                 )
             elif payload["kind"] == "text":
                 events.append(TextEvent(target, payload["delta"], self, path))
+            elif payload["kind"] == "xml":
+                events.append(
+                    XmlEvent(
+                        target,
+                        payload["children_changed"],
+                        self._wrap_map_values(payload["keys"]),
+                        payload["delta"],
+                        self,
+                        path,
+                    )
+                )
             else:
                 events.append(ArrayEvent(target, payload["delta"], self, path))
         invoke_deep(self, callback, argc, events)
+
+    def _dispatch_xml(self, observer: int, payload: dict) -> None:
+        entry = self._xml_observers.get(observer)
+        if entry is None:
+            return
+        node, callback, argc = entry
+        event = XmlEvent(
+            node,
+            payload["children_changed"],
+            self._wrap_map_values(payload["keys"]),
+            payload["delta"],
+            self,
+        )
+        invoke(self, callback, argc, event)
 
     def _wrap_map_values(self, payload: dict) -> dict:
         for change in payload.values():
@@ -249,6 +314,19 @@ class Doc:
             if isinstance(value, _ycpp.MapRef):
                 change["newValue"] = Map(_doc=self, _integrated=value)
         return payload
+
+    def _dispatch_subdocs(self, observer: int, payload: dict) -> None:
+        entry = self._subdoc_observers.get(observer)
+        if entry is None:
+            return
+        callback, argc = entry
+        event = SubdocsEvent(
+            list(payload["added"]),
+            list(payload["removed"]),
+            list(payload["loaded"]),
+            self,
+        )
+        invoke(self, callback, argc, event)
 
     def get_state(self) -> bytes:
         return self._doc.state()
@@ -290,7 +368,15 @@ class Doc:
         elif isinstance(value, Map):
             value._integrate(self, self._doc.get_map(key))
         else:
-            raise TypeError("ycpp supports Map, Text and Array root types only")
+            from ._xml import _XmlBase
+
+            if not isinstance(value, _XmlBase):
+                raise TypeError(
+                    "ycpp supports Map, Text, Array and XmlFragment root types only"
+                )
+            # XmlText and XmlElement refuse this with a ValueError, as pycrdt does.
+            value._get_or_insert(self, key)
+            value._init()
         self._roots[key] = value
 
     def __getitem__(self, key):
@@ -328,6 +414,19 @@ class Doc:
         subscription = Subscription(self, observer)
         self._subscriptions.append(subscription)
         return subscription
+
+    def observe_subdocs(self, callback) -> Subscription:
+        observer = self._doc.observe_subdocs(self._dispatcher.subdocs_event)
+        self._subdoc_observers[observer] = (callback, arg_count(callback))
+        subscription = Subscription(self, observer)
+        self._subscriptions.append(subscription)
+        return subscription
+
+    def _observe_xml(self, ref) -> int:
+        return self._doc.observe_xml(ref, self._dispatcher.xml_event)
+
+    def _observe_deep_xml(self, ref) -> int:
+        return self._doc.observe_deep_xml(ref, self._dispatcher.deep_event)
 
     def unobserve(self, subscription) -> None:
         self._subscriptions.remove(subscription)

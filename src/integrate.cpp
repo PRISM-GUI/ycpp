@@ -594,6 +594,22 @@ Slot Doc::integrate(Item item) {
   if (parent_deleted || not_key_value || already_deleted) {
     delete_range(inserted, length);
   }
+#if YCPP_FEATURE_SUBDOC
+  // ContentDoc.integrate: the document learns which item holds it and reports itself to the
+  // transaction that added it.
+  if (const Item* stored = store_.item_at_slot(slot); stored != nullptr) {
+    if (const ContentDoc* content = as_doc(stored->content);
+        content != nullptr && content->doc != nullptr) {
+      const std::shared_ptr<Doc> subdoc = content->doc;
+      subdoc->parent_item_ = inserted;
+      subdoc->parent_lifetime_ = lifetime_;
+      note_subdoc_added(subdoc);
+      if (subdoc->should_load_) {
+        note_subdoc_loaded(subdoc);
+      }
+    }
+  }
+#endif
   return slot;
 }
 

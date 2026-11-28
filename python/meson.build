@@ -24,5 +24,6 @@ py.install_sources(
   'ycpp/_sticky_index.py',
   'ycpp/_text.py',
   'ycpp/_transaction.py',
+  'ycpp/_xml.py',
   subdir: 'ycpp',
 )

@@ -18,10 +18,14 @@ ycpp_include = include_directories('include')
 # consumer that looks at <ycpp/config.hpp> sees the configuration the library was built with.
 text_enabled = get_option('text').enabled()
 array_enabled = get_option('array').enabled()
+xml_enabled = get_option('xml').enabled()
+subdoc_enabled = get_option('subdoc').enabled()
 observe_deep_enabled = get_option('observe_deep').enabled()
 ycpp_config = configuration_data()
 ycpp_config.set10('YCPP_FEATURE_TEXT', text_enabled)
 ycpp_config.set10('YCPP_FEATURE_ARRAY', array_enabled)
+ycpp_config.set10('YCPP_FEATURE_XML', xml_enabled)
+ycpp_config.set10('YCPP_FEATURE_SUBDOC', subdoc_enabled)
 ycpp_config.set10('YCPP_FEATURE_DEEP_OBSERVE', observe_deep_enabled)
 # Generated into <builddir>/include/ycpp/config.hpp, which include_directories('include') covers.
 subdir('include/ycpp')
@@ -65,6 +69,14 @@ endif
 # not pay for the walk or for the JSON form.
 if text_enabled or array_enabled
   ycpp_sources += files('src/relative_position.cpp')
+endif
+
+if xml_enabled
+  ycpp_sources += files('src/xml.cpp')
+endif
+
+if subdoc_enabled
+  ycpp_sources += files('src/subdoc.cpp')
 endif
 
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))

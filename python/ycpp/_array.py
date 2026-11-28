@@ -2,23 +2,34 @@ from __future__ import annotations
 
 from . import _ycpp
 from ._event import Subscription, arg_count
-from ._map import _ARRAY, _MAP, _MISSING, _TEXT, _VALUE, Map
+from ._map import _ARRAY, _DOC, _MAP, _MISSING, _TEXT, _VALUE, Map, _subdoc_class
 from ._sticky_index import Assoc, StickyIndex
 from ._text import Text
+from ._xml import XmlFragment, _is_fragment
 
 
 def _nested(value) -> bool:
     return isinstance(value, (Map, Text, Array))
 
 
+def _container(value) -> bool:
+    """A value the list stores as one element of its own, not as a plain value."""
+    return _nested(value) or _is_fragment(value) or isinstance(value, _subdoc_class())
+
+
 def _replay(doc, ref, item, index: int) -> bool:
-    """Insert one preliminary container as a nested type; False when the item is a plain value."""
+    """Insert one preliminary container or subdocument; False when the item is a plain value."""
     if isinstance(item, Map):
         item._integrate(doc, ref.insert_map(index))
     elif isinstance(item, Text):
         item._integrate(doc, ref.insert_text(index))
     elif isinstance(item, Array):
         item._integrate(doc, ref.insert_array(index))
+    elif _is_fragment(item):
+        item._integrate(doc, ref.insert_xml_fragment(index))
+        item._init()
+    elif isinstance(item, _subdoc_class()):
+        ref.insert_doc(index, item._doc)
     else:
         return False
     return True
@@ -74,6 +85,9 @@ class Array:
 
     def _value_at(self, index: int):
         """The element at ``index``: a plain value, or a live wrapper for a nested type."""
+        fragment = self.integrated.child_xml_fragment(index)
+        if fragment.connected():
+            return XmlFragment(_doc=self._doc, _integrated=fragment)
         kind, value = self.integrated.lookup(index)
         if kind == _VALUE:
             return value
@@ -83,6 +97,8 @@ class Array:
             return Map(_doc=self._doc, _integrated=value)
         if kind == _TEXT:
             return Text(_doc=self._doc, _integrated=value)
+        if kind == _DOC:
+            return _subdoc_class()._wrapped(value)
         return Array(_doc=self._doc, _integrated=value)
 
     def _child(self, index: int):
@@ -107,9 +123,9 @@ class Array:
         """Insert one item, like pycrdt: `insert(i, [1, 2])` stores a list as one element."""
         doc = self.doc
         try:
-            if _nested(value):
+            if _container(value):
                 doc_ref = self._ref
-                if value.is_integrated:
+                if _nested(value) and value.is_integrated:
                     raise ValueError(
                         "cannot insert a container that is already in a document"
                     )
@@ -120,7 +136,7 @@ class Array:
             doc._raise_observer_errors()
 
     def append(self, value) -> None:
-        if _nested(value):
+        if _container(value):
             self.insert(len(self), value)
             return
         doc = self.doc
@@ -135,7 +151,7 @@ class Array:
         try:
             if not items:
                 return
-            if any(_nested(item) for item in items):
+            if any(_container(item) for item in items):
                 for offset, item in enumerate(items):
                     self.insert(len(self) + offset, item)
             else:

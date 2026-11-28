@@ -53,6 +53,20 @@ open item would remove a workaround; the last two are correctness issues.
    carries one extra struct (see `test_text_matches_pycrdt`, which compares only
    the leading state-vector byte because of it).
 
+9. **Xml and subdocument bindings.** `python/ycpp/_xml.py`, `_doc.py`,
+   `_map.py` and `_array.py` are written against a binding that does not exist
+   yet; every call they make is one item of this list:
+   `LowDoc.guid()/set_guid()`, `LowDoc.observe_subdocs()`, `Doc._wrapped()`
+   needs a `LowDoc` that owns a `std::shared_ptr<Doc>`, `LowDoc.observe_xml()`,
+   `LowDoc.get_or_insert_xml_fragment(name)`, `LowXmlFragment` and
+   `LowXmlElement` (`kind()`, `get()`, `len()`, `parent()`, `get_string()`,
+   `insert_element()`, `insert_str()`, `remove_range()`, `tag()`, `attribute()`,
+   `insert_attribute()`, `remove_attribute()`, `attributes()`), and a subdoc
+   lookup kind from `LowMap.lookup(key)`/`LowArray.lookup(index)` plus
+   `LowMap.set_doc(key, low_doc)` and `LowArray.insert_doc(index, low_doc)`.
+   The `Doc` values a subdoc lookup returns have to be the same wrapper the
+   parent hands out, which is what `Doc._wrapped` is for.
+
 ## Investigated and closed
 
 ### Encoded client ordering: ycpp matches Yjs, Yrs does not

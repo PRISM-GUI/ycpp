@@ -1,0 +1,1428 @@
+{
+ "yjs": "13.6.33",
+ "scenarios": [
+  {
+   "name": "elements-and-attributes",
+   "client": 9001,
+   "steps": [
+    {
+     "op": {
+      "op": "insert_element",
+      "index": 0,
+      "name": "p"
+     },
+     "str": "<p></p>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p></p>"
+      }
+     ],
+     "v1": "0101a946000701046672616703017000",
+     "v2": "00010003a98c0100000107080566726167700401010101030001010000",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "insert_text",
+      "index": 1
+     },
+     "str": "<p></p>",
+     "length": 2,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p></p>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": ""
+      }
+     ],
+     "v1": "0102a946000701046672616703017087a946000600",
+     "v2": "00010004e98c01000100000307008708056672616770040101010203060001020000",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1
+        },
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_insert",
+      "target": {
+       "path": [
+        1
+       ]
+      },
+      "at": 0,
+      "text": "Hello"
+     },
+     "str": "<p></p>Hello",
+     "length": 2,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p></p>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "Hello"
+      }
+     ],
+     "v1": "0103a946000701046672616703017087a94600060400a946010548656c6c6f00",
+     "v2": "00010004e98c0101020002000507008700040e0a667261677048656c6c6f040105030100000203060001030000",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": "Hello"
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         1
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "insert": "Hello"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "set_attribute",
+      "target": {
+       "path": [
+        0
+       ]
+      },
+      "key": "class",
+      "value": "bold"
+     },
+     "str": "<p class=\"bold\"></p>Hello",
+     "length": 2,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p class=\"bold\"></p>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "Hello"
+      }
+     ],
+     "v1": "0104a946000701046672616703017087a94600060400a946010548656c6c6f2800a9460005636c617373017704626f6c6400",
+     "v2": "00010004e98c010203000242000707008700040028140f667261677048656c6c6f636c617373040145000301000002030601010104007704626f6c6400",
+     "events": [
+      {
+       "target": "element",
+       "name": "p",
+       "childList": false,
+       "attributes": [
+        "class"
+       ],
+       "keys": [
+        [
+         "class",
+         "add",
+         null
+        ]
+       ],
+       "delta": []
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "p",
+        "path": [
+         0
+        ],
+        "keys": [
+         [
+          "class",
+          "add",
+          null
+         ]
+        ],
+        "delta": []
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "set_attribute",
+      "target": {
+       "path": [
+        0
+       ]
+      },
+      "key": "id",
+      "value": "first"
+     },
+     "str": "<p class=\"bold\" id=\"first\"></p>Hello",
+     "length": 2,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p class=\"bold\" id=\"first\"></p>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "Hello"
+      }
+     ],
+     "v1": "0105a946000701046672616703017087a94600060400a946010548656c6c6f2800a9460005636c617373017704626f6c642800a94600026964017705666972737400",
+     "v2": "00010004e98c010304000242000007070087000400281711667261677048656c6c6f636c61737369640401450002030100000203060241000105007704626f6c647705666972737400",
+     "events": [
+      {
+       "target": "element",
+       "name": "p",
+       "childList": false,
+       "attributes": [
+        "id"
+       ],
+       "keys": [
+        [
+         "id",
+         "add",
+         null
+        ]
+       ],
+       "delta": []
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "p",
+        "path": [
+         0
+        ],
+        "keys": [
+         [
+          "id",
+          "add",
+          null
+         ]
+        ],
+        "delta": []
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "remove_attribute",
+      "target": {
+       "path": [
+        0
+       ]
+      },
+      "key": "id"
+     },
+     "str": "<p class=\"bold\"></p>Hello",
+     "length": 2,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p class=\"bold\"></p>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "Hello"
+      }
+     ],
+     "v1": "0105a946000701046672616703017087a94600060400a946010548656c6c6f2800a9460005636c617373017704626f6c642100a946000269640101a946010801",
+     "v2": "00010004e98c0103040002420000090700870004002800211711667261677048656c6c6f636c61737369640401450002030100000203060241000105007704626f6c6401a946010800",
+     "events": [
+      {
+       "target": "element",
+       "name": "p",
+       "childList": false,
+       "attributes": [
+        "id"
+       ],
+       "keys": [
+        [
+         "id",
+         "delete",
+         "first"
+        ]
+       ],
+       "delta": []
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "p",
+        "path": [
+         0
+        ],
+        "keys": [
+         [
+          "id",
+          "delete",
+          "first"
+         ]
+        ],
+        "delta": []
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "insert_element_after",
+      "ref": 0,
+      "name": "br"
+     },
+     "str": "<p class=\"bold\"></p><br></br>Hello",
+     "length": 3,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p class=\"bold\"></p>"
+      },
+      {
+       "kind": "element",
+       "name": "br",
+       "str": "<br></br>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "Hello"
+      }
+     ],
+     "v1": "0106a946000701046672616703017087a94600060400a946010548656c6c6f2800a9460005636c617373017704626f6c642100a9460002696401c7a94600a946010302627201a946010801",
+     "v2": "0002000204e98c010505000242010001020b07008700040028002100c71a13667261677048656c6c6f636c6173736964627204014500420003010000030306030241000106007704626f6c6401a946010800",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1
+        },
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "element_insert_text",
+      "target": {
+       "path": [
+        1
+       ]
+      },
+      "index": 0
+     },
+     "str": "<p class=\"bold\"></p><br></br>Hello",
+     "length": 3,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p class=\"bold\"></p>"
+      },
+      {
+       "kind": "element",
+       "name": "br",
+       "str": "<br></br>"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "Hello"
+      }
+     ],
+     "v1": "0107a946000701046672616703017087a94600060400a946010548656c6c6f2800a9460005636c617373017704626f6c642100a9460002696401c7a94600a94601030262720700a946090601a946010801",
+     "v2": "0002000204e98c01060600024201001201020d07008700040028002100c700071a13667261677048656c6c6f636c617373696462720401450042000301000004030603060241000107007704626f6c6401a946010800",
+     "events": [
+      {
+       "target": "element",
+       "name": "br",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "br",
+        "path": [
+         1
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "delete",
+      "index": 2
+     },
+     "str": "<p class=\"bold\"></p><br></br>",
+     "length": 2,
+     "children": [
+      {
+       "kind": "element",
+       "name": "p",
+       "str": "<p class=\"bold\"></p>"
+      },
+      {
+       "kind": "element",
+       "name": "br",
+       "str": "<br></br>"
+      }
+     ],
+     "v1": "0107a946000701046672616703017081a946000100052800a9460005636c617373017704626f6c642100a9460002696401c7a94600a94601030262720700a946090601a9460201060801",
+     "v2": "0002000204e98c01050301021201020d07008100000028002100c70007140e6672616770636c617373696462720401054200030100000343000604010541000107007704626f6c6401a9460201050100",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 2
+        },
+        {
+         "delete": 1
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 2
+         },
+         {
+          "delete": 1
+         }
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "nested-formatting",
+   "client": 9002,
+   "steps": [
+    {
+     "op": {
+      "op": "insert_element",
+      "index": 0,
+      "name": "div"
+     },
+     "str": "<div></div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div></div>"
+      }
+     ],
+     "v1": "0101aa460007010466726167030364697600",
+     "v2": "00010003aa8c01000001070a07667261676469760403010101030001010000",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "element_insert_text",
+      "target": {
+       "path": [
+        0
+       ]
+      },
+      "index": 0
+     },
+     "str": "<div></div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div></div>"
+      }
+     ],
+     "v1": "0102aa46000701046672616703036469760700aa46000600",
+     "v2": "00010004ea8c010001000001070a07667261676469760403030100000203060001020000",
+     "events": [
+      {
+       "target": "element",
+       "name": "div",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "div",
+        "path": [
+         0
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_insert",
+      "target": {
+       "path": [
+        0,
+        0
+       ]
+      },
+      "at": 0,
+      "text": "A"
+     },
+     "str": "<div>A</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div>A</div>"
+      }
+     ],
+     "v1": "0103aa46000701046672616703036469760700aa4600060400aa4601014100",
+     "v2": "00010004ea8c010102000200030701040c086672616764697641040301030100000203060001030000",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": "A"
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         0,
+         0
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "insert": "A"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "element_insert_text",
+      "target": {
+       "path": [
+        0
+       ]
+      },
+      "index": 1
+     },
+     "str": "<div>A</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div>A</div>"
+      }
+     ],
+     "v1": "0104aa46000701046672616703036469760700aa4600060400aa4601014187aa46010600",
+     "v2": "00010004ea8c010203000200000507010400870c08667261676469764104030103010000030346000001040000",
+     "events": [
+      {
+       "target": "element",
+       "name": "div",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1
+        },
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "div",
+        "path": [
+         0
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_insert",
+      "target": {
+       "path": [
+        0,
+        1
+       ]
+      },
+      "at": 0,
+      "text": "B"
+     },
+     "str": "<div>AB</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div>AB</div>"
+      }
+     ],
+     "v1": "0105aa46000701046672616703036469760700aa4600060400aa4601014187aa4601060400aa4603014200",
+     "v2": "00010004ea8c010304000200040007070104008700040e096672616764697641420403410003010000030346000001050000",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": "B"
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         0,
+         1
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "insert": "B"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "element_insert_text",
+      "target": {
+       "path": [
+        0
+       ]
+      },
+      "index": 2
+     },
+     "str": "<div>AB</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div>AB</div>"
+      }
+     ],
+     "v1": "0106aa46000701046672616703036469760700aa4600060400aa4601014187aa4601060400aa4603014287aa46030600",
+     "v2": "00010004ea8c010405000200040000090701040087000400870e096672616764697641420403410003010000030346010001060000",
+     "events": [
+      {
+       "target": "element",
+       "name": "div",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 2
+        },
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "element",
+        "name": "div",
+        "path": [
+         0
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 2
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_insert",
+      "target": {
+       "path": [
+        0,
+        2
+       ]
+      },
+      "at": 0,
+      "text": "C"
+     },
+     "str": "<div>ABC</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div>ABC</div>"
+      }
+     ],
+     "v1": "0107aa46000701046672616703036469760700aa4600060400aa4601014187aa4601060400aa4603014287aa4603060400aa4605014300",
+     "v2": "00010004ea8c010506000200040004000b07010400870004008700040f0a667261676469764142430403410103010000030346010001070000",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": "C"
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         0,
+         2
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "insert": "C"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_format",
+      "target": {
+       "path": [
+        0,
+        0
+       ]
+      },
+      "start": 0,
+      "length": 1,
+      "attributes": {
+       "em": {
+        "strong": true
+       }
+      }
+     },
+     "str": "<div><em strong=\"true\">A</em>BC</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div><em strong=\"true\">A</em>BC</div>"
+      }
+     ],
+     "v1": "0109aa46000701046672616703036469760700aa4600060400aa4601014187aa4601060400aa4603014287aa4603060400aa4605014346aa460202656d0f7b227374726f6e67223a747275657d86aa460202656d046e756c6c00",
+     "v2": "000300030004ea8c0107070002000400044601040f070104008700040087000400460086150e66726167646976414243656d656d0403410142000301000003034601000109007601067374726f6e67787e00",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1,
+         "attributes": {
+          "em": {
+           "strong": true
+          }
+         }
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         0,
+         0
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1,
+          "attributes": {
+           "em": {
+            "strong": true
+           }
+          }
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_format",
+      "target": {
+       "path": [
+        0,
+        1
+       ]
+      },
+      "start": 0,
+      "length": 1,
+      "attributes": {
+       "em": {
+        "strong": false
+       },
+       "strong": true
+      }
+     },
+     "str": "<div><em strong=\"true\">A</em><em strong=\"false\"><strong>B</strong></em>C</div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div><em strong=\"true\">A</em><em strong=\"false\"><strong>B</strong></em>C</div>"
+      }
+     ],
+     "v1": "010daa46000701046672616703036469760700aa4600060400aa4601014187aa4601060400aa4603014287aa4603060400aa4605014346aa460202656d0f7b227374726f6e67223a747275657d86aa460202656d046e756c6c46aa460402656d107b227374726f6e67223a66616c73657dc6aa4609aa4604067374726f6e67047472756586aa460402656d046e756c6c86aa460b067374726f6e67046e756c6c00",
+     "v2": "000300030404ea8c010c0a000200040004460e4a0e0305000015070104008700040087000400460086004600c60086281e66726167646976414243656d656d656d7374726f6e67656d7374726f6e67040341014201060206030100000303460100010d007601067374726f6e67787e7601067374726f6e6779787e7e00",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1,
+         "attributes": {
+          "em": {
+           "strong": false
+          },
+          "strong": true
+         }
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         0,
+         1
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1,
+          "attributes": {
+           "em": {
+            "strong": false
+           },
+           "strong": true
+          }
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "text_format",
+      "target": {
+       "path": [
+        0,
+        2
+       ]
+      },
+      "start": 0,
+      "length": 1,
+      "attributes": {
+       "em": {
+        "href": "x"
+       }
+      }
+     },
+     "str": "<div><em strong=\"true\">A</em><em strong=\"false\"><strong>B</strong></em><em href=\"x\">C</em></div>",
+     "length": 1,
+     "children": [
+      {
+       "kind": "element",
+       "name": "div",
+       "str": "<div><em strong=\"true\">A</em><em strong=\"false\"><strong>B</strong></em><em href=\"x\">C</em></div>"
+      }
+     ],
+     "v1": "010faa46000701046672616703036469760700aa4600060400aa4601014187aa4601060400aa4603014287aa4603060400aa4605014346aa460202656d0f7b227374726f6e67223a747275657d86aa460202656d046e756c6c46aa460402656d107b227374726f6e67223a66616c73657dc6aa4609aa4604067374726f6e67047472756586aa460402656d046e756c6c86aa460b067374726f6e67046e756c6c46aa460602656d0c7b2268726566223a2278227d86aa460602656d046e756c6c00",
+     "v2": "000300030604ea8c010e0b000200040004460e4a0e4a040500000419070104008700040087000400460086004600c60086014600862e2266726167646976414243656d656d656d7374726f6e67656d7374726f6e67656d656d0403410142010602064200030100000303460100010f007601067374726f6e67787e7601067374726f6e6779787e7e760104687265667701787e00",
+     "events": [
+      {
+       "target": "text",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1,
+         "attributes": {
+          "em": {
+           "href": "x"
+          }
+         }
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "text",
+        "name": "",
+        "path": [
+         0,
+         2
+        ],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1,
+          "attributes": {
+           "em": {
+            "href": "x"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "insert-after-unknown",
+   "client": 9003,
+   "steps": [
+    {
+     "op": {
+      "op": "insert_text",
+      "index": 0,
+      "text": "one"
+     },
+     "str": "one",
+     "length": 1,
+     "children": [
+      {
+       "kind": "text",
+       "name": "",
+       "str": "one"
+      }
+     ],
+     "v1": "0102ab460007010466726167060400ab4600036f6e6500",
+     "v2": "000004eb8c0100010000030700040a07667261676f6e6504030301000001060001020000",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "insert_text_after",
+      "ref": 0,
+      "text": "two"
+     },
+     "str": "onetwo",
+     "length": 2,
+     "children": [
+      {
+       "kind": "text",
+       "name": "",
+       "str": "one"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "two"
+      }
+     ],
+     "v1": "0104ab460007010466726167060400ab4600036f6e6587ab4600060400ab46040374776f00",
+     "v2": "000004eb8c0102030100080007070004008700040e0a667261676f6e6574776f044300030100000246000001040000",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 1
+        },
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "insert_text",
+      "index": 2,
+      "text": "three"
+     },
+     "str": "onetwothree",
+     "length": 3,
+     "children": [
+      {
+       "kind": "text",
+       "name": "",
+       "str": "one"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "two"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "three"
+      }
+     ],
+     "v1": "0106ab460007010466726167060400ab4600036f6e6587ab4600060400ab46040374776f87ab4604060400ab460805746872656500",
+     "v2": "000004eb8c0104050100080008000b0700040087000400870004140f667261676f6e6574776f746872656504430005030100000246010001060000",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "retain": 2
+        },
+        {
+         "insert": [
+          {}
+         ]
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "retain": 2
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "op": {
+      "op": "delete",
+      "index": 0
+     },
+     "str": "twothree",
+     "length": 2,
+     "children": [
+      {
+       "kind": "text",
+       "name": "",
+       "str": "two"
+      },
+      {
+       "kind": "text",
+       "name": "",
+       "str": "three"
+      }
+     ],
+     "v1": "0106ab46000101046672616701000387ab4600060400ab46040374776f87ab4604060400ab460805746872656501ab46010004",
+     "v2": "000004eb8c01030400080008000b0100000087000400870004100c6672616774776f74687265650403050301000002460002010301060001ab46010003",
+     "events": [
+      {
+       "target": "fragment",
+       "name": "",
+       "childList": true,
+       "attributes": [],
+       "keys": [],
+       "delta": [
+        {
+         "delete": 1
+        }
+       ]
+      }
+     ],
+     "deep": [
+      [
+       {
+        "kind": "fragment",
+        "name": "",
+        "path": [],
+        "keys": [],
+        "delta": [
+         {
+          "delete": 1
+         }
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

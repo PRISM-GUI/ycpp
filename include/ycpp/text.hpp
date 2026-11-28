@@ -20,6 +20,17 @@ namespace ycpp {
 
 // Rich text: a sequence of characters and embeds carrying formatting attributes, shared like the
 // rest of the document. Positions are UTF-16 code units, the units Yjs itself counts in.
+
+// One visible run of a text: a string's characters, an embed's value, or the item that holds an
+// embedded shared type, with the attributes in force over it. to_delta drops the item id of an
+// embedded type, and a caller that hands out handles to those nodes needs it.
+struct TextRun {
+  std::string text;
+  std::optional<Any> insert;
+  std::optional<ID> type;
+  AnyMap attributes;
+};
+
 // A handle to a text. It reaches its document through the document's lifetime block: it follows a
 // moved Doc, and a handle whose Doc is gone is inert.
 class TextRef {
@@ -35,6 +46,14 @@ public:
 
   // A Quill delta as Yjs's YText.toDelta produces it: {insert}, {retain, attributes} and {delete}.
   std::vector<Any> to_delta() const;
+
+  // The same walk, one entry per run, keeping the item id of an embedded shared type.
+  std::vector<TextRun> runs() const;
+
+  // typeListInsertGenerics with a type instance: writes an unformatted shared type into the text
+  // and returns the item that holds it, so a caller can hand out a handle to the new node.
+  std::optional<ID> insert_type(std::size_t index, std::uint32_t type_ref,
+                                std::string_view node_name);
 
   // An insert with no attributes inherits the ones in force at `index`; one given a map, even an
   // empty one, replaces them and so turns off every attribute the map leaves out. Any{nullptr} is
@@ -73,6 +92,7 @@ private:
   friend class Doc;
   friend class ArrayRef;
   friend class MapRef;
+  friend class XmlTextRef;
 
   TextRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent,
           std::string_view name);

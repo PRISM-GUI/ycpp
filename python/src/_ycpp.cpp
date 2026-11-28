@@ -5,11 +5,13 @@
 
 #include <ycpp/any.hpp>
 #include <ycpp/array.hpp>
+#include <ycpp/content.hpp>
 #include <ycpp/doc.hpp>
 #include <ycpp/encoding.hpp>
 #include <ycpp/map.hpp>
 #include <ycpp/state_vector.hpp>
 #include <ycpp/text.hpp>
+#include <ycpp/xml.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -43,12 +45,20 @@ using ycpp::Encoder;
 using ycpp::Error;
 using ycpp::Event;
 using ycpp::EventKind;
+using ycpp::ID;
 using ycpp::MapAction;
 using ycpp::MapChange;
 using ycpp::MapRef;
 using ycpp::PathStep;
 using ycpp::StateVector;
+using ycpp::SubdocsEvent;
 using ycpp::TextRef;
+using ycpp::XmlElementRef;
+using ycpp::XmlEvent;
+using ycpp::XmlFragmentRef;
+using ycpp::XmlKind;
+using ycpp::XmlNodeRef;
+using ycpp::XmlTextRef;
 
 // ycpp refuses to decode an Any nested deeper than this; refuse to build one too, so a deep Python
 // value cannot exhaust the C++ stack on the way in.
@@ -120,6 +130,9 @@ std::string_view to_key(nb::handle key) {
 }
 
 nb::object from_any(const Any& value);
+
+// Declared here because the xml low classes below take attribute dicts; defined with the rest.
+AnyMap to_attributes(nb::handle attributes);
 
 // Delta counts are integers in Yjs (retain/delete lengths), so they come back as Python ints,
 // while the rest of a delta (inserted values, attributes) keeps the normal map-value conversion.
@@ -251,9 +264,12 @@ class LowDoc;
 class LowMap;
 class LowText;
 class LowArray;
+class LowXmlFragment;
+class LowXmlElement;
+class LowXmlText;
 
 // What a queued event, or an observer, belongs to.
-enum class Kind { document, map, text, array };
+enum class Kind { document, map, text, array, subdocs, xml_fragment, xml_element, xml_text };
 
 struct Ctx {
   LowDoc* owner = nullptr;
@@ -308,6 +324,7 @@ public:
   nb::object get(nb::handle key) const;
   nb::tuple lookup(nb::handle key) const;
   void set(nb::handle key, nb::handle value);
+  void set_doc(nb::handle key, LowDoc& value);
   bool erase(nb::handle key);
   void clear();
   LowMap child(nb::handle key) const;
@@ -316,6 +333,8 @@ public:
   LowArray child_array(nb::handle key) const;
   LowText make_text(nb::handle key);
   LowArray make_array(nb::handle key);
+  LowXmlFragment make_xml_fragment(nb::handle key);
+  LowXmlFragment child_xml_fragment(nb::handle key) const;
   nb::list keys() const;
   nb::dict as_dict() const;
   nb::str to_json() const;
@@ -375,8 +394,11 @@ public:
   LowMap insert_map(std::size_t index);
   LowText insert_text(std::size_t index);
   LowArray insert_array(std::size_t index);
+  LowXmlFragment insert_xml_fragment(std::size_t index);
+  LowXmlFragment child_xml_fragment(std::size_t index) const;
   void insert(std::size_t index, nb::handle values);
   void insert_one(std::size_t index, nb::handle value);
+  void insert_doc(std::size_t index, LowDoc& value);
   void append_one(nb::handle value);
   bool erase(std::size_t index, std::size_t length);
   void clear();
@@ -388,6 +410,96 @@ private:
   LowDoc* doc_ = nullptr;
   ArrayRef ref_;
 };
+
+// A shared type as an xml node: the fragment half of an element, a root fragment, or a text.
+class LowXmlFragment {
+public:
+  LowXmlFragment() = default;
+  LowXmlFragment(LowDoc* doc, XmlFragmentRef ref) : doc_(doc), ref_(std::move(ref)) {}
+
+  LowDoc& doc() const { return *doc_; }
+  const XmlFragmentRef& ref() const { return ref_; }
+  bool connected() const { return ref_.connected(); }
+  bool same_as(const LowXmlFragment& other) const { return ref_.same_as(other.ref_); }
+
+  nb::str kind() const;
+  nb::str get_string() const;
+  nb::object parent() const;
+  nb::str key() const;
+  std::size_t length() const;
+  nb::object get(std::size_t index) const;
+  nb::object insert_str(std::size_t index, nb::handle text);
+  nb::object insert_element(std::size_t index, nb::handle tag);
+  void remove_range(std::ptrdiff_t start, std::ptrdiff_t stop);
+
+private:
+  LowDoc* doc_ = nullptr;
+  XmlFragmentRef ref_;
+};
+
+class LowXmlElement {
+public:
+  LowXmlElement() = default;
+  LowXmlElement(LowDoc* doc, XmlElementRef ref) : doc_(doc), ref_(std::move(ref)) {}
+
+  LowDoc& doc() const { return *doc_; }
+  const XmlElementRef& ref() const { return ref_; }
+  bool connected() const { return ref_.connected(); }
+  bool same_as(const LowXmlElement& other) const { return ref_.same_as(other.ref_); }
+
+  nb::str kind() const;
+  nb::str get_string() const;
+  nb::object parent() const;
+  nb::str key() const;
+  std::size_t length() const;
+  nb::object get(std::size_t index) const;
+  nb::object insert_str(std::size_t index, nb::handle text);
+  nb::object insert_element(std::size_t index, nb::handle tag);
+  void remove_range(std::ptrdiff_t start, std::ptrdiff_t stop);
+  nb::str tag() const;
+  nb::object attribute(nb::handle key) const;
+  void insert_attribute(nb::handle key, nb::handle value);
+  bool remove_attribute(nb::handle key);
+  nb::list attributes() const;
+
+private:
+  LowDoc* doc_ = nullptr;
+  XmlElementRef ref_;
+};
+
+class LowXmlText {
+public:
+  LowXmlText() = default;
+  LowXmlText(LowDoc* doc, XmlTextRef ref) : doc_(doc), ref_(std::move(ref)) {}
+
+  LowDoc& doc() const { return *doc_; }
+  const XmlTextRef& ref() const { return ref_; }
+  bool connected() const { return ref_.connected(); }
+  bool same_as(const LowXmlText& other) const { return ref_.same_as(other.ref_); }
+
+  nb::str kind() const;
+  nb::str get_string() const;
+  nb::object parent() const;
+  nb::str key() const;
+  std::size_t length() const;
+  void insert(std::size_t index, nb::handle value, nb::handle attributes);
+  nb::object insert_embed(std::size_t index, nb::handle value, nb::handle attributes);
+  nb::object insert_type(std::size_t index, nb::handle kind, nb::handle name);
+  void format(std::ptrdiff_t start, std::ptrdiff_t stop, nb::handle attributes);
+  nb::list diff() const;
+  void remove_range(std::ptrdiff_t start, std::ptrdiff_t stop);
+  nb::object attribute(nb::handle key) const;
+  void insert_attribute(nb::handle key, nb::handle value);
+  bool remove_attribute(nb::handle key);
+  nb::list attributes() const;
+
+private:
+  LowDoc* doc_ = nullptr;
+  XmlTextRef ref_;
+};
+
+// The low wrapper for a node, whatever kind it is.
+nb::object xml_wrapper(LowDoc* doc, const XmlNodeRef& node);
 
 struct QueuedChange {
   std::string key;
@@ -404,16 +516,28 @@ struct QueuedEvent {
   std::vector<byte> update;
   std::vector<QueuedChange> changes;
   std::vector<Any> delta;
+  bool children_changed = false;
+  std::vector<std::string> attributes_changed;
+  // The nodes an xml delta inserts, in the order its placeholders appear.
+  std::vector<XmlNodeRef> nodes;
+  std::vector<std::string> added;
+  std::vector<std::string> removed;
+  std::vector<std::string> loaded;
   // One changed type as a deep observer sees it: a target handle, the path from the observed type
   // to it, and the keys or delta of that change.
   struct Nested {
     Kind kind = Kind::map;
+    bool children_changed = false;
     std::optional<LowMap> map;
     std::optional<LowText> text;
     std::optional<LowArray> array;
+    std::optional<LowXmlFragment> xml_fragment;
+    std::optional<LowXmlElement> xml_element;
+    std::optional<LowXmlText> xml_text;
     std::vector<std::variant<std::string, std::size_t>> path;
     std::vector<QueuedChange> changes;
     std::vector<Any> delta;
+    std::vector<XmlNodeRef> nodes;
   };
   std::vector<Nested> nested;
 };
@@ -427,6 +551,9 @@ struct ObserverEntry {
   MapRef map;
   TextRef text;
   ArrayRef array;
+  XmlFragmentRef xml_fragment;
+  XmlElementRef xml_element;
+  XmlTextRef xml_text;
   std::unique_ptr<Ctx> context;
 };
 
@@ -434,9 +561,14 @@ class LowDoc {
   friend class LowMap;
   friend class LowArray;
   friend class LowText;
+  friend class LowXmlFragment;
+  friend class LowXmlElement;
+  friend class LowXmlText;
 
 public:
-  LowDoc(std::uint64_t client_id, bool gc) : doc_(client_id, gc) {}
+  LowDoc(std::uint64_t client_id, bool gc) : doc_(std::make_shared<Doc>(client_id, gc)) {}
+  // A document a parent document owns (a subdocument): the wrapper shares that lifetime.
+  explicit LowDoc(std::shared_ptr<Doc> doc) : doc_(std::move(doc)) {}
 
   LowDoc(const LowDoc&) = delete;
   LowDoc& operator=(const LowDoc&) = delete;
@@ -447,7 +579,10 @@ public:
     }
   }
 
-  std::uint64_t client_id() const { return doc_.client_id(); }
+  std::uint64_t client_id() const { return doc_->client_id(); }
+
+  // The document itself, so a parent can store this one as a subdocument.
+  const std::shared_ptr<Doc>& shared() const { return doc_; }
 
   nb::bytes state() {
     std::vector<byte> encoded;
@@ -463,7 +598,7 @@ public:
     std::vector<byte> encoded;
     if (state.is_none()) {
       Work work(mutex_);
-      encoded = doc_.encode_state_as_update();
+      encoded = doc_->encode_state_as_update();
     } else {
       const Buffer buffer(state);
       Work work(mutex_);
@@ -473,7 +608,7 @@ public:
       if (!vector.has_value()) {
         throw nb::value_error(error_name(vector.error()));
       }
-      encoded = doc_.encode_state_as_update(*vector);
+      encoded = doc_->encode_state_as_update(*vector);
     }
     drain();
     return nb::bytes(encoded.data(), encoded.size());
@@ -486,7 +621,7 @@ public:
       Work work(mutex_);
       capture_before();
       const std::span<const byte> bytes = buffer.bytes();
-      const std::expected<void, Error> applied = doc_.apply_update(bytes);
+      const std::expected<void, Error> applied = doc_->apply_update(bytes);
       if (!applied.has_value()) {
         failure = applied.error();
       }
@@ -502,7 +637,7 @@ public:
     MapRef ref;
     {
       Work work(mutex_);
-      ref = doc_.map(root);
+      ref = doc_->map(root);
     }
     return LowMap(this, ref);
   }
@@ -510,7 +645,7 @@ public:
   int observe(nb::object callback) {
     DocLock guard(mutex_);
     std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::document);
-    entry->connection = doc_.on_update(&LowDoc::on_doc_update, entry->context.get());
+    entry->connection = doc_->on_update(&LowDoc::on_doc_update, entry->context.get());
     observers_.push_back(std::move(entry));
     return observers_.back()->id;
   }
@@ -520,7 +655,7 @@ public:
     TextRef ref;
     {
       Work work(mutex_);
-      ref = doc_.text(root);
+      ref = doc_->text(root);
     }
     return LowText(this, ref);
   }
@@ -530,7 +665,7 @@ public:
     ArrayRef ref;
     {
       Work work(mutex_);
-      ref = doc_.array(root);
+      ref = doc_->array(root);
     }
     return LowArray(this, ref);
   }
@@ -610,6 +745,132 @@ public:
     return observers_.back()->id;
   }
 
+  int observe_subdocs(nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::subdocs);
+    entry->connection = doc_->observe_subdocs(&LowDoc::on_subdocs_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  LowXmlFragment get_or_insert_xml_fragment(nb::handle name) {
+    const std::string_view root = to_key(name);
+    XmlFragmentRef ref;
+    {
+      Work work(mutex_);
+      ref = doc_->xml_fragment(root);
+    }
+    return LowXmlFragment(this, ref);
+  }
+
+  int observe_xml(LowXmlFragment fragment, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::xml_fragment);
+    entry->xml_fragment = fragment.ref();
+    if (!entry->xml_fragment.connected()) {
+      return 0;
+    }
+    entry->connection = entry->xml_fragment.observe(&LowDoc::on_xml_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_xml(LowXmlElement element, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::xml_element);
+    entry->xml_element = element.ref();
+    if (!entry->xml_element.connected()) {
+      return 0;
+    }
+    entry->connection = entry->xml_element.observe(&LowDoc::on_xml_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_xml(LowXmlText text, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::xml_text);
+    entry->xml_text = text.ref();
+    if (!entry->xml_text.connected()) {
+      return 0;
+    }
+    entry->connection = entry->xml_text.observe(&LowDoc::on_xml_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_deep_xml(LowXmlFragment fragment, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::xml_fragment);
+    entry->deep = true;
+    entry->xml_fragment = fragment.ref();
+    if (!entry->xml_fragment.connected()) {
+      return 0;
+    }
+    entry->connection =
+        entry->xml_fragment.observe_deep(&LowDoc::on_deep_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_deep_xml(LowXmlElement element, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::xml_element);
+    entry->deep = true;
+    entry->xml_element = element.ref();
+    if (!entry->xml_element.connected()) {
+      return 0;
+    }
+    entry->connection =
+        entry->xml_element.observe_deep(&LowDoc::on_deep_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_deep_xml(LowXmlText text, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::xml_text);
+    entry->deep = true;
+    entry->xml_text = text.ref();
+    if (!entry->xml_text.connected()) {
+      return 0;
+    }
+    entry->connection = entry->xml_text.observe_deep(&LowDoc::on_deep_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  nb::str guid() const { return nb::str(doc_->guid().data(), doc_->guid().size()); }
+
+  void set_guid(nb::handle guid) {
+    if (!PyUnicode_Check(guid.ptr())) {
+      throw nb::value_error("guid must be a string");
+    }
+    doc_->set_guid(utf8(guid));
+  }
+
+  bool should_load() const { return doc_->should_load(); }
+  void set_should_load(bool value) { doc_->set_should_load(value); }
+  bool auto_load() const { return doc_->auto_load(); }
+  void set_auto_load(bool value) { doc_->set_auto_load(value); }
+  bool is_destroyed() const { return doc_->is_destroyed(); }
+
+  void load() {
+    {
+      Work work(mutex_);
+      doc_->load();
+    }
+    drain();
+  }
+
+  void destroy() {
+    {
+      Work work(mutex_);
+      doc_->destroy();
+    }
+    drain();
+  }
+
   // A pycrdt observer runs inside a read-only transaction: the document may not be written until
   // the callback has returned.
   void check_writable() const {
@@ -625,9 +886,9 @@ public:
     {
       const Work work(mutex_);
       const std::optional<ycpp::RelativePosition> position =
-          ycpp::decode_relative_position(buffer.bytes(), doc_.memory());
+          ycpp::decode_relative_position(buffer.bytes(), doc_->memory());
       if (position.has_value()) {
-        const std::optional<ycpp::AbsolutePosition> absolute = doc_.absolute_position(*position);
+        const std::optional<ycpp::AbsolutePosition> absolute = doc_->absolute_position(*position);
         if (absolute.has_value()) {
           index = absolute->index;
         }
@@ -716,6 +977,75 @@ public:
     queue_.push_back(std::move(event));
   }
 
+  static std::size_t delta_count(const Any& value) {
+    return value.kind() == AnyKind::integer
+               ? static_cast<std::size_t>(value.as_integer())
+               : static_cast<std::size_t>(value.as_real());
+  }
+
+  // An xml delta names an inserted node with a `{}` placeholder: the walk pairs each one with the
+  // child it stands for, so a reader gets a handle that renders.
+  static void collect_nodes(const XmlFragmentRef& children, std::span<const Any> delta,
+                            std::vector<XmlNodeRef>& out) {
+    std::size_t cursor = 0;
+    for (const Any& operation : delta) {
+      if (operation.kind() != AnyKind::map) {
+        continue;
+      }
+      for (const auto& [key, value] : operation.as_map().entries) {
+        if (key == "retain") {
+          cursor += delta_count(value);
+        } else if (key == "insert" && value.kind() == AnyKind::array) {
+          for (const Any& inserted : value.as_array().items) {
+            (void)inserted;
+            const std::optional<XmlNodeRef> child = children.get(cursor++);
+            if (child.has_value()) {
+              out.push_back(*child);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  void queue_xml_event(int id, Kind kind, const MapRef& attributes, const XmlFragmentRef& children,
+                       const XmlEvent& source) {
+    if (!source.child_list_changed && source.attributes_changed.empty() && source.keys.empty() &&
+        source.delta.empty()) {
+      return;
+    }
+    QueuedEvent event;
+    event.observer = id;
+    event.kind = kind;
+    event.children_changed = source.child_list_changed;
+    for (const std::pmr::string& key : source.attributes_changed) {
+      event.attributes_changed.emplace_back(key);
+    }
+    event.delta.assign(source.delta.begin(), source.delta.end());
+    fill_map_changes(attributes, source.keys, event.changes);
+    collect_nodes(children, event.delta, event.nodes);
+    queue_.push_back(std::move(event));
+  }
+
+  static void add_guids(const std::vector<std::shared_ptr<Doc>>& docs,
+                        std::vector<std::string>& out) {
+    for (const std::shared_ptr<Doc>& doc : docs) {
+      if (doc != nullptr) {
+        out.emplace_back(doc->guid());
+      }
+    }
+  }
+
+  void queue_subdocs_event(int id, const SubdocsEvent& source) {
+    QueuedEvent event;
+    event.observer = id;
+    event.kind = Kind::subdocs;
+    add_guids(source.added, event.added);
+    add_guids(source.removed, event.removed);
+    add_guids(source.loaded, event.loaded);
+    queue_.push_back(std::move(event));
+  }
+
   void fill_map_changes(const MapRef& map, std::span<const MapChange> changes,
                         std::vector<QueuedChange>& out) {
     for (const MapChange& change : changes) {
@@ -750,15 +1080,33 @@ public:
     queued.deep = true;
     for (const Event& event : events) {
       QueuedEvent::Nested nested;
-      if (event.target_kind() == EventKind::map) {
+      const std::uint32_t type_ref = event.target_type_ref();
+      if (type_ref == ycpp::xml_element_ref) {
+        nested.kind = Kind::xml_element;
+        nested.xml_element.emplace(this, doc_->xml_element_handle(event.target_parent(),
+                                                                 event.target_name()));
+        nested.children_changed = event.child_list_changed();
+        collect_nodes(nested.xml_element->ref().children(), event.delta(), nested.nodes);
+      } else if (type_ref == ycpp::xml_fragment_ref) {
+        nested.kind = Kind::xml_fragment;
+        nested.xml_fragment.emplace(this, doc_->xml_fragment_handle(event.target_parent(),
+                                                                    event.target_name()));
+        nested.children_changed = event.child_list_changed();
+        collect_nodes(nested.xml_fragment->ref(), event.delta(), nested.nodes);
+      } else if (type_ref == ycpp::xml_text_ref) {
+        nested.kind = Kind::xml_text;
+        nested.xml_text.emplace(this, doc_->xml_text_handle(event.target_parent(),
+                                                            event.target_name()));
+        nested.children_changed = event.child_list_changed();
+      } else if (event.target_kind() == EventKind::map) {
         nested.kind = Kind::map;
-        nested.map.emplace(this, doc_.map_handle(event.target_parent(), event.target_name()));
+        nested.map.emplace(this, doc_->map_handle(event.target_parent(), event.target_name()));
       } else if (event.target_kind() == EventKind::array) {
         nested.kind = Kind::array;
-        nested.array.emplace(this, doc_.array_handle(event.target_parent(), event.target_name()));
+        nested.array.emplace(this, doc_->array_handle(event.target_parent(), event.target_name()));
       } else {
         nested.kind = Kind::text;
-        nested.text.emplace(this, doc_.text_handle(event.target_parent(), event.target_name()));
+        nested.text.emplace(this, doc_->text_handle(event.target_parent(), event.target_name()));
       }
       for (const PathStep& step : event.path()) {
         if (const auto* key = std::get_if<std::pmr::string>(&step)) {
@@ -769,6 +1117,12 @@ public:
       }
       if (nested.kind == Kind::map && nested.map.has_value()) {
         fill_map_changes(nested.map->ref(), event.keys(), nested.changes);
+      } else if (nested.kind == Kind::xml_element && nested.xml_element.has_value()) {
+        fill_map_changes(nested.xml_element->ref().attributes(), event.keys(), nested.changes);
+        nested.delta.assign(event.delta().begin(), event.delta().end());
+      } else if (nested.kind == Kind::xml_text && nested.xml_text.has_value()) {
+        fill_map_changes(nested.xml_text->ref().attributes(), event.keys(), nested.changes);
+        nested.delta.assign(event.delta().begin(), event.delta().end());
       } else {
         nested.delta.assign(event.delta().begin(), event.delta().end());
       }
@@ -778,7 +1132,7 @@ public:
   }
 
   std::vector<byte> encode_state() const {
-    const StateVector vector = doc_.state_vector();
+    const StateVector vector = doc_->state_vector();
     Encoder encoder;
     vector.encode(encoder);
     const std::span<const byte> bytes = encoder.bytes();
@@ -813,6 +1167,34 @@ private:
   static void on_deep_update(void* raw, std::span<const Event> events) {
     Ctx* context = static_cast<Ctx*>(raw);
     context->owner->queue_deep_event(context->id, events);
+  }
+
+  static void on_xml_update(void* raw, const XmlEvent& source) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    ObserverEntry* entry = context->owner->find_entry(context->id);
+    if (entry == nullptr) {
+      return;
+    }
+    switch (entry->kind) {
+      case Kind::xml_fragment:
+        context->owner->queue_xml_event(context->id, Kind::xml_fragment, MapRef{},
+                                        entry->xml_fragment, source);
+        break;
+      case Kind::xml_element:
+        context->owner->queue_xml_event(context->id, Kind::xml_element,
+                                        entry->xml_element.attributes(),
+                                        entry->xml_element.children(), source);
+        break;
+      default:
+        context->owner->queue_xml_event(context->id, Kind::xml_text,
+                                        entry->xml_text.attributes(), XmlFragmentRef{}, source);
+        break;
+    }
+  }
+
+  static void on_subdocs_update(void* raw, const SubdocsEvent& source) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    context->owner->queue_subdocs_event(context->id, source);
   }
 
   std::unique_ptr<ObserverEntry> make_entry(nb::object callback, Kind kind) {
@@ -884,7 +1266,71 @@ private:
     return keys;
   }
 
-  static nb::list deep_payload(const QueuedEvent& event) {
+  nb::object xml_object(const XmlNodeRef& node) {
+    return xml_wrapper(this, node);
+  }
+
+  // The nodes an xml delta inserts, in the order collect_nodes paired them up.
+  nb::list xml_delta_payload(const std::vector<Any>& delta,
+                             const std::vector<XmlNodeRef>& nodes) {
+    nb::list result;
+    std::size_t next = 0;
+    for (const Any& item : delta) {
+      if (item.kind() != AnyKind::map) {
+        result.append(delta_op(item));
+        continue;
+      }
+      nb::dict operation;
+      for (const auto& [key, value] : item.as_map().entries) {
+        if (key == "insert" && value.kind() == AnyKind::array) {
+          nb::list inserts;
+          for (const Any& entry : value.as_array().items) {
+            (void)entry;
+            inserts.append(next < nodes.size() ? xml_object(nodes[next]) : nb::none());
+            ++next;
+          }
+          operation["insert"] = inserts;
+        } else {
+          const bool count = key == "retain" || key == "delete";
+          operation[nb::str(key.data(), key.size())] =
+              count ? int_or_float(value) : from_any(value);
+        }
+      }
+      result.append(operation);
+    }
+    return result;
+  }
+
+  nb::dict xml_payload(const QueuedEvent& event) {
+    nb::dict payload;
+    payload["children_changed"] = nb::bool_(event.children_changed);
+    nb::list attributes;
+    for (const std::string& key : event.attributes_changed) {
+      attributes.append(nb::str(key.data(), key.size()));
+    }
+    payload["attributes_changed"] = attributes;
+    payload["keys"] = map_payload(event.changes);
+    payload["delta"] = xml_delta_payload(event.delta, event.nodes);
+    return payload;
+  }
+
+  static nb::dict subdocs_payload(const QueuedEvent& event) {
+    nb::dict payload;
+    payload["added"] = string_list(event.added);
+    payload["removed"] = string_list(event.removed);
+    payload["loaded"] = string_list(event.loaded);
+    return payload;
+  }
+
+  static nb::list string_list(const std::vector<std::string>& items) {
+    nb::list out;
+    for (const std::string& item : items) {
+      out.append(nb::str(item.data(), item.size()));
+    }
+    return out;
+  }
+
+  nb::list deep_payload(const QueuedEvent& event) {
     nb::list events;
     for (const QueuedEvent::Nested& nested : event.nested) {
       nb::dict payload;
@@ -894,9 +1340,22 @@ private:
       } else if (nested.kind == Kind::text) {
         payload["kind"] = nb::str("text");
         payload["target"] = nb::cast(*nested.text);
-      } else {
+      } else if (nested.kind == Kind::array) {
         payload["kind"] = nb::str("array");
         payload["target"] = nb::cast(*nested.array);
+      } else if (nested.kind == Kind::xml_element) {
+        payload["kind"] = nb::str("xml");
+        payload["target"] = nb::cast(*nested.xml_element);
+      } else if (nested.kind == Kind::xml_text) {
+        payload["kind"] = nb::str("xml");
+        payload["target"] = nb::cast(*nested.xml_text);
+      } else {
+        payload["kind"] = nb::str("xml");
+        payload["target"] = nb::cast(*nested.xml_fragment);
+      }
+      if (nested.kind == Kind::xml_element || nested.kind == Kind::xml_text ||
+          nested.kind == Kind::xml_fragment) {
+        payload["children_changed"] = nb::bool_(nested.children_changed);
       }
       nb::list path;
       for (const std::variant<std::string, std::size_t>& step : nested.path) {
@@ -909,7 +1368,11 @@ private:
       payload["path"] = path;
       if (nested.kind == Kind::map) {
         payload["keys"] = map_payload(nested.changes);
+      } else if (nested.kind == Kind::xml_element || nested.kind == Kind::xml_fragment) {
+        payload["keys"] = map_payload(nested.changes);
+        payload["delta"] = xml_delta_payload(nested.delta, nested.nodes);
       } else {
+        payload["keys"] = map_payload(nested.changes);
         payload["delta"] = delta_payload(nested.delta);
       }
       events.append(payload);
@@ -917,8 +1380,8 @@ private:
     return events;
   }
 
-  static void invoke(const QueuedEvent& event, const nb::object& callback,
-                     const std::vector<byte>& before, const std::vector<byte>& after) {
+  void invoke(const QueuedEvent& event, const nb::object& callback,
+              const std::vector<byte>& before, const std::vector<byte>& after) {
     try {
       const nb::int_ observer(event.observer);
       if (event.deep) {
@@ -929,6 +1392,13 @@ private:
         (void)result;
       } else if (event.kind == Kind::text || event.kind == Kind::array) {
         nb::object result = callback(observer, delta_payload(event.delta));
+        (void)result;
+      } else if (event.kind == Kind::subdocs) {
+        nb::object result = callback(observer, subdocs_payload(event));
+        (void)result;
+      } else if (event.kind == Kind::xml_fragment || event.kind == Kind::xml_element ||
+                 event.kind == Kind::xml_text) {
+        nb::object result = callback(observer, xml_payload(event));
         (void)result;
       } else {
         nb::object result = callback(observer, nb::bytes(event.update.data(), event.update.size()),
@@ -943,7 +1413,7 @@ private:
   }
 
   DocMutex mutex_;
-  Doc doc_;
+  std::shared_ptr<Doc> doc_;
   std::vector<std::unique_ptr<ObserverEntry>> observers_;
   std::deque<QueuedEvent> queue_;
   std::vector<byte> pending_before_;
@@ -951,6 +1421,452 @@ private:
   // Set while a Python observer callback runs: pycrdt forbids writing from one.
   bool in_callback_ = false;
 };
+
+nb::object xml_wrapper(LowDoc* doc, const XmlNodeRef& node) {
+  const XmlElementRef element = ycpp::as_element(node);
+  if (element.connected()) {
+    return nb::cast(LowXmlElement(doc, element));
+  }
+  const XmlTextRef text = ycpp::as_text(node);
+  if (text.connected()) {
+    return nb::cast(LowXmlText(doc, text));
+  }
+  return nb::cast(LowXmlFragment(doc, ycpp::as_fragment(node)));
+}
+
+namespace {
+
+nb::str key_text(const std::string& key) { return nb::str(key.data(), key.size()); }
+
+nb::str kind_text(const char* name) { return nb::str(name); }
+
+// The low handle of a shared type an item holds, told from its type ref.
+nb::object type_object(LowDoc& doc, const ID& id, std::uint32_t type_ref) {
+  switch (type_ref) {
+    case ycpp::map_ref:
+      return nb::cast(LowMap(&doc, doc.shared()->map_handle(id, {})));
+    case ycpp::text_ref:
+      return nb::cast(LowText(&doc, doc.shared()->text_handle(id, {})));
+    case ycpp::array_ref:
+      return nb::cast(LowArray(&doc, doc.shared()->array_handle(id, {})));
+    case ycpp::xml_element_ref:
+      return nb::cast(LowXmlElement(&doc, doc.shared()->xml_element_handle(id, {})));
+    case ycpp::xml_text_ref:
+      return nb::cast(LowXmlText(&doc, doc.shared()->xml_text_handle(id, {})));
+    default:
+      return nb::cast(LowXmlFragment(&doc, doc.shared()->xml_fragment_handle(id, {})));
+  }
+}
+
+std::uint32_t type_ref_named(std::string_view kind) {
+  if (kind == "map") {
+    return ycpp::map_ref;
+  }
+  if (kind == "array") {
+    return ycpp::array_ref;
+  }
+  if (kind == "xml-fragment") {
+    return ycpp::xml_fragment_ref;
+  }
+  if (kind == "xml-element") {
+    return ycpp::xml_element_ref;
+  }
+  if (kind == "xml-text") {
+    return ycpp::xml_text_ref;
+  }
+  return ycpp::text_ref;
+}
+
+void collect_attribute(void* raw, std::string_view key, const Any& value) {
+  static_cast<std::vector<std::pair<std::string, Any>>*>(raw)->emplace_back(std::string(key),
+                                                                           value);
+}
+
+nb::dict attributes_dict(const AnyMap& attributes) {
+  nb::dict result;
+  for (const auto& [key, value] : attributes.entries) {
+    result[nb::str(key.data(), key.size())] = from_any(value);
+  }
+  return result;
+}
+
+std::size_t positive_count(std::ptrdiff_t start, std::ptrdiff_t stop) {
+  return stop > start ? static_cast<std::size_t>(stop - start) : 0;
+}
+
+}  // namespace
+
+nb::str LowXmlFragment::kind() const { return kind_text("fragment"); }
+
+nb::str LowXmlFragment::get_string() const { return key_text(ref_.to_string()); }
+
+nb::object LowXmlFragment::parent() const {
+  const std::optional<XmlNodeRef> node = ref_.node().parent_node();
+  return node.has_value() ? xml_wrapper(doc_, *node) : nb::none();
+}
+
+nb::str LowXmlFragment::key() const { return key_text(ref_.key()); }
+
+std::size_t LowXmlFragment::length() const {
+  const Work work(doc_->mutex_);
+  return ref_.length();
+}
+
+nb::object LowXmlFragment::get(std::size_t index) const {
+  std::optional<XmlNodeRef> node;
+  {
+    const Work work(doc_->mutex_);
+    node = ref_.get(index);
+  }
+  return node.has_value() ? xml_wrapper(doc_, *node) : nb::none();
+}
+
+nb::object LowXmlFragment::insert_str(std::size_t index, nb::handle text) {
+  doc_->check_writable();
+  const std::string value(utf8(text));
+  std::optional<XmlTextRef> inserted;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.insert_text(index);
+    if (inserted.has_value()) {
+      (void)inserted->text().insert(0, value);
+    }
+  }
+  doc_->drain();
+  if (!inserted.has_value()) {
+    throw nb::value_error("index out of bounds");
+  }
+  return nb::cast(LowXmlText(doc_, *inserted));
+}
+
+nb::object LowXmlFragment::insert_element(std::size_t index, nb::handle tag) {
+  doc_->check_writable();
+  const std::string name(utf8(tag));
+  std::optional<XmlElementRef> inserted;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.insert_element(index, name);
+  }
+  doc_->drain();
+  if (!inserted.has_value()) {
+    throw nb::value_error("index out of bounds");
+  }
+  return nb::cast(LowXmlElement(doc_, *inserted));
+}
+
+void LowXmlFragment::remove_range(std::ptrdiff_t start, std::ptrdiff_t stop) {
+  doc_->check_writable();
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    (void)ref_.erase(static_cast<std::size_t>(start < 0 ? 0 : start),
+                     positive_count(start, stop));
+  }
+  doc_->drain();
+}
+
+nb::str LowXmlElement::kind() const { return kind_text("element"); }
+
+nb::str LowXmlElement::get_string() const { return key_text(ref_.to_string()); }
+
+nb::object LowXmlElement::parent() const {
+  const std::optional<XmlNodeRef> node = ref_.node().parent_node();
+  return node.has_value() ? xml_wrapper(doc_, *node) : nb::none();
+}
+
+nb::str LowXmlElement::key() const { return key_text(ref_.key()); }
+
+std::size_t LowXmlElement::length() const {
+  const Work work(doc_->mutex_);
+  return ref_.children().length();
+}
+
+nb::object LowXmlElement::get(std::size_t index) const {
+  std::optional<XmlNodeRef> node;
+  {
+    const Work work(doc_->mutex_);
+    node = ref_.children().get(index);
+  }
+  return node.has_value() ? xml_wrapper(doc_, *node) : nb::none();
+}
+
+nb::object LowXmlElement::insert_str(std::size_t index, nb::handle text) {
+  doc_->check_writable();
+  const std::string value(utf8(text));
+  std::optional<XmlTextRef> inserted;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.children().insert_text(index);
+    if (inserted.has_value()) {
+      (void)inserted->text().insert(0, value);
+    }
+  }
+  doc_->drain();
+  if (!inserted.has_value()) {
+    throw nb::value_error("index out of bounds");
+  }
+  return nb::cast(LowXmlText(doc_, *inserted));
+}
+
+nb::object LowXmlElement::insert_element(std::size_t index, nb::handle tag) {
+  doc_->check_writable();
+  const std::string name(utf8(tag));
+  std::optional<XmlElementRef> inserted;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.children().insert_element(index, name);
+  }
+  doc_->drain();
+  if (!inserted.has_value()) {
+    throw nb::value_error("index out of bounds");
+  }
+  return nb::cast(LowXmlElement(doc_, *inserted));
+}
+
+void LowXmlElement::remove_range(std::ptrdiff_t start, std::ptrdiff_t stop) {
+  doc_->check_writable();
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    (void)ref_.children().erase(static_cast<std::size_t>(start < 0 ? 0 : start),
+                                positive_count(start, stop));
+  }
+  doc_->drain();
+}
+
+nb::str LowXmlElement::tag() const { return key_text(ref_.node_name()); }
+
+nb::object LowXmlElement::attribute(nb::handle key) const {
+  const std::string_view name = to_key(key);
+  std::optional<Any> value;
+  {
+    const Work work(doc_->mutex_);
+    value = ref_.get_attribute(name);
+  }
+  return value.has_value() ? from_any(*value) : nb::none();
+}
+
+void LowXmlElement::insert_attribute(nb::handle key, nb::handle value) {
+  doc_->check_writable();
+  const std::string_view name = to_key(key);
+  const Any converted = to_any(value);
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    (void)ref_.set_attribute(name, converted);
+  }
+  doc_->drain();
+}
+
+bool LowXmlElement::remove_attribute(nb::handle key) {
+  doc_->check_writable();
+  const std::string_view name = to_key(key);
+  bool removed = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    removed = ref_.remove_attribute(name);
+  }
+  doc_->drain();
+  return removed;
+}
+
+nb::list LowXmlElement::attributes() const {
+  std::vector<std::pair<std::string, Any>> entries;
+  {
+    const Work work(doc_->mutex_);
+    entries = ref_.get_attributes();
+  }
+  nb::list result;
+  for (const auto& [key, value] : entries) {
+    result.append(nb::make_tuple(nb::str(key.data(), key.size()), from_any(value)));
+  }
+  return result;
+}
+
+nb::str LowXmlText::kind() const { return kind_text("text"); }
+
+nb::str LowXmlText::get_string() const { return key_text(ref_.to_string()); }
+
+nb::object LowXmlText::parent() const {
+  const std::optional<XmlNodeRef> node = ref_.node().parent_node();
+  return node.has_value() ? xml_wrapper(doc_, *node) : nb::none();
+}
+
+nb::str LowXmlText::key() const { return key_text(ref_.key()); }
+
+std::size_t LowXmlText::length() const {
+  const Work work(doc_->mutex_);
+  return ref_.length();
+}
+
+void LowXmlText::insert(std::size_t index, nb::handle value, nb::handle attributes) {
+  doc_->check_writable();
+  const std::string text(utf8(value));
+  const AnyMap attrs = to_attributes(attributes);
+  std::optional<Error> failure;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    const std::expected<void, Error> inserted = ref_.text().insert(index, text, attrs);
+    if (!inserted.has_value()) {
+      failure = inserted.error();
+    }
+  }
+  doc_->drain();
+  if (failure.has_value()) {
+    throw nb::value_error(error_name(*failure));
+  }
+}
+
+nb::object LowXmlText::insert_embed(std::size_t index, nb::handle value, nb::handle attributes) {
+  doc_->check_writable();
+  const Any converted = to_any(value);
+  const AnyMap attrs = to_attributes(attributes);
+  std::optional<Error> failure;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    const std::expected<void, Error> inserted = ref_.text().insert_embed(index, converted, attrs);
+    if (!inserted.has_value()) {
+      failure = inserted.error();
+    }
+  }
+  doc_->drain();
+  if (failure.has_value()) {
+    throw nb::value_error(error_name(*failure));
+  }
+  return nb::none();
+}
+
+nb::object LowXmlText::insert_type(std::size_t index, nb::handle kind, nb::handle name) {
+  doc_->check_writable();
+  const std::uint32_t type_ref = type_ref_named(to_key(kind));
+  const std::string node_name = name.is_none() ? std::string() : std::string(utf8(name));
+  std::optional<ID> inserted;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.text().insert_type(index, type_ref, node_name);
+  }
+  doc_->drain();
+  if (!inserted.has_value()) {
+    throw nb::value_error("index out of bounds");
+  }
+  return type_object(*doc_, *inserted, type_ref);
+}
+
+void LowXmlText::format(std::ptrdiff_t start, std::ptrdiff_t stop, nb::handle attributes) {
+  doc_->check_writable();
+  const AnyMap attrs = to_attributes(attributes);
+  std::optional<Error> failure;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    const std::expected<void, Error> formatted =
+        ref_.text().format(static_cast<std::size_t>(start < 0 ? 0 : start),
+                           positive_count(start, stop), attrs);
+    if (!formatted.has_value()) {
+      failure = formatted.error();
+    }
+  }
+  doc_->drain();
+  if (failure.has_value()) {
+    throw nb::value_error(error_name(*failure));
+  }
+}
+
+nb::list LowXmlText::diff() const {
+  std::vector<ycpp::TextRun> runs;
+  {
+    const Work work(doc_->mutex_);
+    runs = ref_.text().runs();
+  }
+  nb::list result;
+  for (const ycpp::TextRun& run : runs) {
+    nb::object value;
+    if (run.type.has_value()) {
+      std::uint32_t type_ref = 0;
+      {
+        const Work work(doc_->mutex_);
+        type_ref = doc_->shared()->type_ref_of(*run.type);
+      }
+      value = type_object(*doc_, *run.type, type_ref);
+    } else if (run.insert.has_value()) {
+      value = from_any(*run.insert);
+    } else {
+      value = nb::str(run.text.data(), run.text.size());
+    }
+    nb::object attrs =
+        run.attributes.entries.empty() ? nb::object(nb::none())
+                                       : nb::object(attributes_dict(run.attributes));
+    result.append(nb::make_tuple(value, attrs));
+  }
+  return result;
+}
+
+void LowXmlText::remove_range(std::ptrdiff_t start, std::ptrdiff_t stop) {
+  doc_->check_writable();
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    ref_.text().erase(static_cast<std::size_t>(start < 0 ? 0 : start),
+                      positive_count(start, stop));
+  }
+  doc_->drain();
+}
+
+nb::object LowXmlText::attribute(nb::handle key) const {
+  const std::string_view name = to_key(key);
+  std::optional<Any> value;
+  {
+    const Work work(doc_->mutex_);
+    value = ref_.attributes().get(name);
+  }
+  return value.has_value() ? from_any(*value) : nb::none();
+}
+
+void LowXmlText::insert_attribute(nb::handle key, nb::handle value) {
+  doc_->check_writable();
+  const std::string_view name = to_key(key);
+  const Any converted = to_any(value);
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    (void)ref_.attributes().set(name, converted);
+  }
+  doc_->drain();
+}
+
+bool LowXmlText::remove_attribute(nb::handle key) {
+  doc_->check_writable();
+  const std::string_view name = to_key(key);
+  bool removed = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    removed = ref_.attributes().erase(name);
+  }
+  doc_->drain();
+  return removed;
+}
+
+nb::list LowXmlText::attributes() const {
+  std::vector<std::pair<std::string, Any>> entries;
+  {
+    const Work work(doc_->mutex_);
+    ref_.attributes().for_each(&collect_attribute, &entries);
+  }
+  nb::list result;
+  for (const auto& [key, value] : entries) {
+    result.append(nb::make_tuple(nb::str(key.data(), key.size()), from_any(value)));
+  }
+  return result;
+}
 
 std::int32_t sticky_assoc(nb::handle data) {
   const Buffer buffer(data);
@@ -1010,11 +1926,12 @@ namespace {
 // One item read out of a container: a plain value, or a nested type that only a probe tells from
 // a JSON value or a string of the same shape (a text's snapshot is its string).
 struct LookedUp {
-  int kind = 0;  // 0 missing, 1 value, 2 map, 3 text, 4 array
+  int kind = 0;  // 0 missing, 1 value, 2 map, 3 text, 4 array, 5 subdocument
   std::optional<Any> value;
   MapRef map;
   TextRef text;
   ArrayRef array;
+  std::shared_ptr<Doc> doc;
 };
 
 nb::tuple tag(LowDoc* doc, LookedUp& looked_up) {
@@ -1032,6 +1949,9 @@ nb::tuple tag(LowDoc* doc, LookedUp& looked_up) {
     case 4:
       payload = nb::cast(LowArray(doc, std::move(looked_up.array)));
       break;
+    case 5:
+      payload = nb::cast(new LowDoc(std::move(looked_up.doc)), nb::rv_policy::take_ownership);
+      break;
     default:
       break;
   }
@@ -1043,6 +1963,14 @@ nb::tuple tag(LowDoc* doc, LookedUp& looked_up) {
 nb::tuple LowMap::lookup(nb::handle key) const {
   const std::string_view name = to_key(key);
   LookedUp looked_up;
+  {
+    const Work work(doc_->mutex_);
+    looked_up.doc = ref_.child_doc(name);
+  }
+  if (looked_up.doc != nullptr) {
+    looked_up.kind = 5;
+    return tag(doc_, looked_up);
+  }
   {
     const Work work(doc_->mutex_);
     looked_up.value = ref_.get(name);
@@ -1090,6 +2018,17 @@ void LowMap::set(nb::handle key, nb::handle value) {
     const Work work(doc_->mutex_);
     doc_->capture_before();
     (void)ref_.set(name, converted);
+  }
+  doc_->drain();
+}
+
+void LowMap::set_doc(nb::handle key, LowDoc& value) {
+  doc_->check_writable();
+  const std::string_view name = to_key(key);
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    (void)ref_.set_doc(name, value.shared());
   }
   doc_->drain();
 }
@@ -1228,6 +2167,14 @@ nb::tuple LowArray::lookup(std::size_t index) const {
   LookedUp looked_up;
   {
     const Work work(doc_->mutex_);
+    looked_up.doc = ref_.child_doc(index);
+  }
+  if (looked_up.doc != nullptr) {
+    looked_up.kind = 5;
+    return tag(doc_, looked_up);
+  }
+  {
+    const Work work(doc_->mutex_);
     looked_up.value = ref_.get(index);
     if (looked_up.value.has_value()) {
       looked_up.kind = 1;
@@ -1311,6 +2258,20 @@ void LowArray::insert_one(std::size_t index, nb::handle value) {
   }
 }
 
+void LowArray::insert_doc(std::size_t index, LowDoc& value) {
+  doc_->check_writable();
+  bool inserted = false;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    inserted = ref_.insert_doc(index, value.shared());
+  }
+  doc_->drain();
+  if (!inserted) {
+    throw nb::value_error("index out of bounds");
+  }
+}
+
 void LowArray::append_one(nb::handle value) {
   doc_->check_writable();
   const Any converted = to_any(value);
@@ -1383,6 +2344,27 @@ LowArray LowArray::child_array(std::size_t index) const {
   return LowArray(doc_, ref_.child_array(index));
 }
 
+LowXmlFragment LowArray::child_xml_fragment(std::size_t index) const {
+  XmlFragmentRef fragment;
+  {
+    const Work work(doc_->mutex_);
+    fragment = ref_.child_xml_fragment(index);
+  }
+  return LowXmlFragment(doc_, fragment);
+}
+
+LowXmlFragment LowArray::insert_xml_fragment(std::size_t index) {
+  doc_->check_writable();
+  XmlFragmentRef fragment;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    fragment = ref_.insert_xml_fragment(index);
+  }
+  doc_->drain();
+  return LowXmlFragment(doc_, fragment);
+}
+
 LowMap LowArray::insert_map(std::size_t index) {
   doc_->check_writable();
   MapRef child;
@@ -1443,6 +2425,29 @@ LowArray LowMap::make_array(nb::handle key) {
   }
   doc_->drain();
   return LowArray(doc_, child);
+}
+
+LowXmlFragment LowMap::make_xml_fragment(nb::handle key) {
+  doc_->check_writable();
+  const std::string_view name = to_key(key);
+  XmlFragmentRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.make_xml_fragment(name);
+  }
+  doc_->drain();
+  return LowXmlFragment(doc_, child);
+}
+
+LowXmlFragment LowMap::child_xml_fragment(nb::handle key) const {
+  const std::string_view name = to_key(key);
+  XmlFragmentRef child;
+  {
+    const Work work(doc_->mutex_);
+    child = ref_.child_xml_fragment(name);
+  }
+  return LowXmlFragment(doc_, child);
 }
 
 LowArray LowArray::insert_array(std::size_t index) {
@@ -1640,6 +2645,31 @@ NB_MODULE(_ycpp, module) {
       .def("observe_deep_map", &LowDoc::observe_deep_map, "map"_a, "callback"_a)
       .def("observe_deep_text", &LowDoc::observe_deep_text, "text"_a, "callback"_a)
       .def("observe_deep_array", &LowDoc::observe_deep_array, "array"_a, "callback"_a)
+      .def("observe_subdocs", &LowDoc::observe_subdocs, "callback"_a)
+      .def("get_or_insert_xml_fragment", &LowDoc::get_or_insert_xml_fragment, "name"_a)
+      .def("observe_xml", nb::overload_cast<LowXmlFragment, nb::object>(&LowDoc::observe_xml),
+           "fragment"_a, "callback"_a)
+      .def("observe_xml", nb::overload_cast<LowXmlElement, nb::object>(&LowDoc::observe_xml),
+           "element"_a, "callback"_a)
+      .def("observe_xml", nb::overload_cast<LowXmlText, nb::object>(&LowDoc::observe_xml),
+           "text"_a, "callback"_a)
+      .def("observe_deep_xml",
+           nb::overload_cast<LowXmlFragment, nb::object>(&LowDoc::observe_deep_xml),
+           "fragment"_a, "callback"_a)
+      .def("observe_deep_xml",
+           nb::overload_cast<LowXmlElement, nb::object>(&LowDoc::observe_deep_xml), "element"_a,
+           "callback"_a)
+      .def("observe_deep_xml", nb::overload_cast<LowXmlText, nb::object>(&LowDoc::observe_deep_xml),
+           "text"_a, "callback"_a)
+      .def("guid", &LowDoc::guid)
+      .def("set_guid", &LowDoc::set_guid, "guid"_a)
+      .def("should_load", &LowDoc::should_load)
+      .def("set_should_load", &LowDoc::set_should_load, "value"_a)
+      .def("auto_load", &LowDoc::auto_load)
+      .def("set_auto_load", &LowDoc::set_auto_load, "value"_a)
+      .def("is_destroyed", &LowDoc::is_destroyed)
+      .def("load", &LowDoc::load)
+      .def("destroy", &LowDoc::destroy)
       .def("sticky_offset", &LowDoc::sticky_offset, "data"_a)
       .def("unobserve", &LowDoc::unobserve, "observer"_a);
 
@@ -1652,6 +2682,7 @@ NB_MODULE(_ycpp, module) {
       .def("get", &LowMap::get, "key"_a)
       .def("lookup", &LowMap::lookup, "key"_a)
       .def("set", &LowMap::set, "key"_a, "value"_a.none())
+      .def("set_doc", &LowMap::set_doc, "key"_a, "value"_a)
       .def("erase", &LowMap::erase, "key"_a)
       .def("clear", &LowMap::clear)
       .def("child", &LowMap::child, "key"_a)
@@ -1660,6 +2691,8 @@ NB_MODULE(_ycpp, module) {
       .def("child_array", &LowMap::child_array, "key"_a)
       .def("make_text", &LowMap::make_text, "key"_a)
       .def("make_array", &LowMap::make_array, "key"_a)
+      .def("make_xml_fragment", &LowMap::make_xml_fragment, "key"_a)
+      .def("child_xml_fragment", &LowMap::child_xml_fragment, "key"_a)
       .def("keys", &LowMap::keys)
       .def("as_dict", &LowMap::as_dict)
       .def("to_json", &LowMap::to_json);
@@ -1672,6 +2705,7 @@ NB_MODULE(_ycpp, module) {
       .def("get", &LowArray::get, "index"_a)
       .def("lookup", &LowArray::lookup, "index"_a)
       .def("insert_one", &LowArray::insert_one, "index"_a, "value"_a.none())
+      .def("insert_doc", &LowArray::insert_doc, "index"_a, "value"_a)
       .def("append_one", &LowArray::append_one, "value"_a.none())
       .def("slice", &LowArray::slice, "start"_a, "stop"_a)
       .def("child_map", &LowArray::child_map, "index"_a)
@@ -1680,6 +2714,8 @@ NB_MODULE(_ycpp, module) {
       .def("insert_map", &LowArray::insert_map, "index"_a)
       .def("insert_text", &LowArray::insert_text, "index"_a)
       .def("insert_array", &LowArray::insert_array, "index"_a)
+      .def("insert_xml_fragment", &LowArray::insert_xml_fragment, "index"_a)
+      .def("child_xml_fragment", &LowArray::child_xml_fragment, "index"_a)
       .def("insert", &LowArray::insert, "index"_a, "values"_a)
       .def("erase", &LowArray::erase, "index"_a, "length"_a)
       .def("clear", &LowArray::clear)
@@ -1702,4 +2738,59 @@ NB_MODULE(_ycpp, module) {
       .def("apply_delta", &LowText::apply_delta, "delta"_a, "sanitize"_a = true)
       .def("cleanup_formatting", &LowText::cleanup_formatting)
       .def("sticky_index", &LowText::sticky_index, "index"_a, "assoc"_a = -1);
+
+  nb::class_<LowXmlFragment>(module, "XmlFragmentRef")
+      .def("connected", &LowXmlFragment::connected)
+      .def("same_as", &LowXmlFragment::same_as, "other"_a)
+      .def("kind", &LowXmlFragment::kind)
+      .def("get_string", &LowXmlFragment::get_string)
+      .def("__str__", &LowXmlFragment::get_string)
+      .def("parent", &LowXmlFragment::parent)
+      .def("key", &LowXmlFragment::key)
+      .def("__len__", &LowXmlFragment::length)
+      .def("get", &LowXmlFragment::get, "index"_a)
+      .def("insert_str", &LowXmlFragment::insert_str, "index"_a, "text"_a)
+      .def("insert_element", &LowXmlFragment::insert_element, "index"_a, "tag"_a)
+      .def("remove_range", &LowXmlFragment::remove_range, "start"_a, "stop"_a);
+
+  nb::class_<LowXmlElement>(module, "XmlElementRef")
+      .def("connected", &LowXmlElement::connected)
+      .def("same_as", &LowXmlElement::same_as, "other"_a)
+      .def("kind", &LowXmlElement::kind)
+      .def("get_string", &LowXmlElement::get_string)
+      .def("__str__", &LowXmlElement::get_string)
+      .def("parent", &LowXmlElement::parent)
+      .def("key", &LowXmlElement::key)
+      .def("__len__", &LowXmlElement::length)
+      .def("get", &LowXmlElement::get, "index"_a)
+      .def("tag", &LowXmlElement::tag)
+      .def("attribute", &LowXmlElement::attribute, "key"_a)
+      .def("insert_attribute", &LowXmlElement::insert_attribute, "key"_a, "value"_a)
+      .def("remove_attribute", &LowXmlElement::remove_attribute, "key"_a)
+      .def("attributes", &LowXmlElement::attributes)
+      .def("insert_str", &LowXmlElement::insert_str, "index"_a, "text"_a)
+      .def("insert_element", &LowXmlElement::insert_element, "index"_a, "tag"_a)
+      .def("remove_range", &LowXmlElement::remove_range, "start"_a, "stop"_a);
+
+  nb::class_<LowXmlText>(module, "XmlTextRef")
+      .def("connected", &LowXmlText::connected)
+      .def("same_as", &LowXmlText::same_as, "other"_a)
+      .def("kind", &LowXmlText::kind)
+      .def("get_string", &LowXmlText::get_string)
+      .def("__str__", &LowXmlText::get_string)
+      .def("parent", &LowXmlText::parent)
+      .def("key", &LowXmlText::key)
+      .def("__len__", &LowXmlText::length)
+      .def("len", &LowXmlText::length)
+      .def("insert", &LowXmlText::insert, "index"_a, "value"_a, "attributes"_a.none() = nb::none())
+      .def("insert_embed", &LowXmlText::insert_embed, "index"_a, "value"_a,
+           "attributes"_a.none() = nb::none())
+      .def("insert_type", &LowXmlText::insert_type, "index"_a, "kind"_a, "name"_a.none())
+      .def("format", &LowXmlText::format, "start"_a, "stop"_a, "attributes"_a.none() = nb::none())
+      .def("diff", &LowXmlText::diff)
+      .def("remove_range", &LowXmlText::remove_range, "start"_a, "stop"_a)
+      .def("attribute", &LowXmlText::attribute, "key"_a)
+      .def("insert_attribute", &LowXmlText::insert_attribute, "key"_a, "value"_a)
+      .def("remove_attribute", &LowXmlText::remove_attribute, "key"_a)
+      .def("attributes", &LowXmlText::attributes);
 }

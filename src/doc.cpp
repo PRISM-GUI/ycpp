@@ -946,6 +946,11 @@ Doc::StatePointer Doc::take_state() {
   state->deletes.clear();
   state->deleted.clear();
   state->touched.clear();
+#if YCPP_FEATURE_SUBDOC
+  state->subdocs_added.clear();
+  state->subdocs_removed.clear();
+  state->subdocs_loaded.clear();
+#endif
   state->local = true;
   state->need_formatting_cleanup = false;
   state->origin = Any{};
@@ -960,6 +965,11 @@ void Doc::recycle(StatePointer state) {
   state->deletes.clear();
   state->deleted.clear();
   state->touched.clear();
+#if YCPP_FEATURE_SUBDOC
+  state->subdocs_added.clear();
+  state->subdocs_removed.clear();
+  state->subdocs_loaded.clear();
+#endif
   state_pool_.push_back(std::move(state));
 }
 
@@ -1037,9 +1047,15 @@ ID last_id(const Item& item) {
 void Doc::run_cleanup(TransactionState& state) {
   // A split alone changes no state and touches no key, but it leaves two halves that Yjs would
   // have merged again, so `touched` counts as a change.
-  const bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
-                       !state.changed_keys.empty() || !state.changed_lists.empty() ||
-                       !state.touched.empty();
+  bool changed = state_advanced(store_, state.before) || state.deletes.client_count() != 0 ||
+                 !state.changed_keys.empty() || !state.changed_lists.empty() ||
+                 !state.touched.empty();
+#if YCPP_FEATURE_SUBDOC
+  // Loading or destroying a subdocument adds no struct and touches no key, yet its observers still
+  // owe the transaction's subdocs event.
+  changed = changed || !state.subdocs_added.empty() || !state.subdocs_removed.empty() ||
+            !state.subdocs_loaded.empty();
+#endif
   if (!changed) {
     return;
   }
@@ -1076,9 +1092,28 @@ void Doc::run_cleanup(TransactionState& state) {
   if (guard->doc == nullptr) {
     return;
   }
+#if YCPP_FEATURE_XML
+  if (!xml_observers_.empty()) {
+    dispatch_xml_changes(state);
+  }
+  if (guard->doc == nullptr) {
+    return;
+  }
+#endif
 #if YCPP_FEATURE_DEEP_OBSERVE
   if (!deep_observers_.empty()) {
     dispatch_deep_changes(state);
+  }
+  if (guard->doc == nullptr) {
+    return;
+  }
+#endif
+#if YCPP_FEATURE_SUBDOC
+  // Always, because erasing a subdocument's entry reports it through this scan, exactly as
+  // ContentDoc.delete does in Yjs.
+  if (!subdocs_.empty() || !state.subdocs_added.empty() || !state.subdocs_removed.empty() ||
+      !state.subdocs_loaded.empty()) {
+    dispatch_subdocs(state);
   }
   if (guard->doc == nullptr) {
     return;
@@ -1151,11 +1186,14 @@ void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::stri
 
 void Doc::note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
+  bool observed = !map_observers_.empty();
 #if YCPP_FEATURE_DEEP_OBSERVE
-  if (map_observers_.empty() && deep_observers_.empty()) {
-#else
-  if (map_observers_.empty()) {
+  observed = observed || !deep_observers_.empty();
 #endif
+#if YCPP_FEATURE_XML
+  observed = observed || !xml_observers_.empty();
+#endif
+  if (!observed) {
     return;
   }
   note_type_change(parent, name);
@@ -1169,6 +1207,15 @@ void Doc::note_type_change(std::optional<ID> parent, std::string_view name) {
       if (change.parent == parent && change.name == name) {
         return;
       }
+    }
+  }
+  // Yjs's addChangedTypeToTransaction reports a type only when its item predates the transaction and
+  // is still alive: a type this very change creates, or deletes, is reported through its parent.
+  if (parent.has_value()) {
+    const Item* item = store_.item_at(*parent);
+    if (item == nullptr || item->deleted ||
+        parent->clock >= current_state().before.get(parent->client)) {
+      return;
     }
   }
   current_state().changed_types.push_back(
@@ -1291,6 +1338,8 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
     std::pmr::string name;
     bool is_map = false;
     EventKind kind = EventKind::map;
+    std::uint32_t type_ref = 0;
+    bool children_changed = false;
     std::pmr::vector<MapChange> keys;
     std::pmr::vector<Any> delta;
   };
@@ -1309,11 +1358,21 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
                              (type.parent.has_value() || change.name == type.name);
                     });
     const std::uint32_t type_ref = type_ref_of(type.parent, type.name);
+    const bool is_text = type_ref == text_ref || type_ref == xml_text_ref;
+    // YXmlEvent.childListChanged: an xml node reports its children separately from its attributes.
+    const bool children_changed =
+        std::any_of(state.changed_lists.begin(), state.changed_lists.end(),
+                    [&](const ListChange& change) {
+                      return change.parent == type.parent &&
+                             (type.parent.has_value() || change.name == type.name);
+                    });
     Source source{type.parent,
                   type.name,
                   is_map,
                   is_map ? EventKind::map
-                         : (type_ref == text_ref ? EventKind::text : EventKind::array),
+                         : (is_text ? EventKind::text : EventKind::array),
+                  type_ref,
+                  children_changed,
                   std::pmr::vector<MapChange>(memory_),
                   std::pmr::vector<Any>(memory_)};
     if (is_map) {
@@ -1411,8 +1470,23 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
         }
         Event event(memory_);
         event.kind_ = source.kind;
+        event.type_ref_ = source.type_ref;
+        event.child_list_changed_ = source.children_changed;
         event.parent_ = source.parent;
         event.name_ = source.name;
+#if YCPP_FEATURE_XML
+        // YDeepEvent's target exposes only nodeName for an xml type: an element or a hook reports its
+        // name, a fragment or a text reports none, and a root's alias is not part of that view.
+        if (source.type_ref == xml_element_ref || source.type_ref == xml_hook_ref) {
+          event.name_.clear();
+          if (source.parent.has_value()) {
+            const std::string node_name = xml_name(*source.parent);
+            event.name_.assign(node_name.begin(), node_name.end());
+          }
+        } else if (source.type_ref == xml_fragment_ref || source.type_ref == xml_text_ref) {
+          event.name_.clear();
+        }
+#endif
         event.path_ = std::move(*path);
         event.keys_ = source.keys;
         event.delta_ = source.delta;
@@ -1445,11 +1519,14 @@ Doc::TransactionState& Doc::current_state() {
 
 void Doc::note_list_change(std::optional<ID> parent, std::string_view name) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
+  bool observed = !text_observers_.empty() || !array_observers_.empty();
 #if YCPP_FEATURE_DEEP_OBSERVE
-  if (text_observers_.empty() && array_observers_.empty() && deep_observers_.empty()) {
-#else
-  if (text_observers_.empty() && array_observers_.empty()) {
+  observed = observed || !deep_observers_.empty();
 #endif
+#if YCPP_FEATURE_XML
+  observed = observed || !xml_observers_.empty();
+#endif
+  if (!observed) {
     return;
   }
   for (const ListChange& change : current_lists()) {
@@ -1616,6 +1693,13 @@ Any Doc::container_value(std::optional<ID> parent, std::string_view name, std::u
   if (type_ref == text_ref) {
     return Any{std::string_view(text_value(parent, name))};
   }
+#if YCPP_FEATURE_XML
+  // An xml node reads back the way Yjs's toJSON renders it: its toString.
+  if (type_ref == xml_fragment_ref || type_ref == xml_element_ref || type_ref == xml_text_ref ||
+      type_ref == xml_hook_ref) {
+    return Any{std::pmr::string(xml_render(parent, name, type_ref, depth), memory_)};
+  }
+#endif
   return container_any(parent, name, depth);
 }
 

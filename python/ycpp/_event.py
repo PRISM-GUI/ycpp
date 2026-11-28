@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from inspect import signature
+import asyncio
+from inspect import iscoroutinefunction, signature
 
 
 class Subscription:
@@ -92,6 +93,28 @@ class ArrayEvent(_Event):
         )
 
 
+class SubdocsEvent(_Event):
+    """The subdocuments a transaction added, removed or loaded.
+
+    ``added``, ``removed`` and ``loaded`` are lists of guids, as pycrdt's SubdocsEvent.
+    """
+
+    __slots__ = ("added", "removed", "loaded", "_doc", "_transaction")
+
+    def __init__(self, added, removed, loaded, doc) -> None:
+        self.added = added
+        self.removed = removed
+        self.loaded = loaded
+        self._doc = doc
+        self._transaction = None
+
+    def __str__(self) -> str:
+        return (
+            f"{{added: {self.added}, removed: {self.removed}, loaded: {self.loaded}, "
+            f"transaction: {self.transaction}}}"
+        )
+
+
 class TransactionEvent(_Event):
     """A document update.
 
@@ -119,14 +142,25 @@ def arg_count(callback) -> int:
         return 1
 
 
+def _call(doc, callback, *args) -> None:
+    """Run one observer callback: a coroutine function is started as a task of the async transaction."""
+    if iscoroutinefunction(callback):
+        transaction = doc._current_transaction()
+        if transaction is None or getattr(transaction, "_tasks", None) is None:
+            raise RuntimeError("Async callback in non-async transaction")
+        transaction._tasks.append(asyncio.ensure_future(callback(*args)))
+        return
+    callback(*args)
+
+
 def invoke(doc, callback, argc: int, event) -> None:
     try:
         if argc >= 2:
-            callback(event, event.transaction)
+            _call(doc, callback, event, event.transaction)
         elif argc == 1:
-            callback(event)
+            _call(doc, callback, event)
         else:
-            callback()
+            _call(doc, callback)
     except Exception as exc:
         # pycrdt collects observer errors on the doc and raises them when the transaction exits.
         doc._add_exception(exc)
@@ -136,10 +170,10 @@ def invoke_deep(doc, callback, argc: int, events) -> None:
     """observeDeep: the callback receives the list of events, then the transaction."""
     try:
         if argc >= 2:
-            callback(events, doc._event_transaction())
+            _call(doc, callback, events, doc._event_transaction())
         elif argc == 1:
-            callback(events)
+            _call(doc, callback, events)
         else:
-            callback()
+            _call(doc, callback)
     except Exception as exc:
         doc._add_exception(exc)

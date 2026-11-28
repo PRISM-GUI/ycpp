@@ -6,6 +6,9 @@
 #include "ycpp/map.hpp"
 #include "ycpp/text.hpp"
 #include "ycpp/utf8.hpp"
+#if YCPP_FEATURE_XML
+#include "ycpp/xml.hpp"
+#endif
 
 #include <utility>
 
@@ -100,42 +103,10 @@ bool ArrayRef::erase(std::size_t index, std::size_t length) {
   return doc() != nullptr && doc()->sequence_erase(parent_, name_, index, length);
 }
 
-std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint32_t type_ref) {
-  if (index > box.length || !clock_room(1)) {
-    return std::nullopt;
-  }
-  begin_local();
-  Slot reference = no_slot;
-  if (index == 0) {
-    update_marker_changes(box, 0, 1);
-  } else {
-    // sequence_position may consult a marker, so the shift runs after it, as sequence_insert does.
-    reference = sequence_position(box, static_cast<std::uint32_t>(index));
-    update_marker_changes(box, static_cast<std::uint32_t>(index), 1);
-  }
-  // The type item's id is the key its children are looked up under, so it is known before the
-  // integration that would otherwise assign it.
-  const ID id{client_id_, store_.state_of(client_id_)};
-  Slot right = box.start;
-  std::optional<ID> origin;
-  if (const Item* node = store_.item_at_slot(reference)) {
-    right = node->right;
-    origin = ID{node->id.client, static_cast<std::uint32_t>(node->id.clock +
-                                                            content_length(node->content) - 1)};
-  }
-  std::optional<ID> right_origin;
-  if (const Item* node = store_.item_at_slot(right)) {
-    right_origin = node->id;
-  }
-  Item item{};
-  item.id = id;
-  item.origin = origin;
-  item.right_origin = right_origin;
-  item.parent = box.parent.has_value() ? Parent{ParentItem{*box.parent}} : Parent{ParentKey{box.name}};
-  item.content = Content{ContentType{type_ref, std::pmr::string(memory_)}};
-  integrate(std::move(item));
-  finish_local();
-  return id;
+std::optional<ID> Doc::insert_type(Container& box, std::size_t index, std::uint32_t type_ref,
+                                   std::string_view node_name) {
+  return insert_content(box, index,
+                        Content{ContentType{type_ref, std::pmr::string(node_name, memory_)}});
 }
 
 MapRef ArrayRef::insert_map(std::size_t index) {
@@ -297,6 +268,27 @@ ArrayRef ArrayRef::child_array(std::size_t index) const {
   const Item* item = element.has_value() ? nested_type(element->item, array_ref) : nullptr;
   return item == nullptr ? ArrayRef{} : ArrayRef{lifetime_, item->id, {}};
 }
+
+#if YCPP_FEATURE_XML
+XmlFragmentRef ArrayRef::insert_xml_fragment(std::size_t index) {
+  const std::optional<ID> id =
+      doc() == nullptr
+          ? std::nullopt
+          : doc()->insert_type(doc()->sequence_container(parent_, name_), index,
+                               xml_fragment_ref);
+  return id.has_value() ? XmlFragmentRef{lifetime_, *id, {}} : XmlFragmentRef{};
+}
+
+XmlFragmentRef ArrayRef::child_xml_fragment(std::size_t index) const {
+  if (doc() == nullptr) {
+    return XmlFragmentRef{};
+  }
+  const auto element = doc()->sequence_element(parent_, name_, index);
+  const Item* item =
+      element.has_value() ? nested_type(element->item, xml_fragment_ref) : nullptr;
+  return item == nullptr ? XmlFragmentRef{} : XmlFragmentRef{lifetime_, item->id, {}};
+}
+#endif
 
 void Doc::dispatch_array_changes(const TransactionState& state) {
   for (const ListChange& change : state.changed_lists) {

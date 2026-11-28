@@ -512,6 +512,17 @@ std::expected<void, Error> TextRef::insert_content(std::size_t index, Content co
   return {};
 }
 
+std::optional<ID> TextRef::insert_type(std::size_t index, std::uint32_t type_ref,
+                                      std::string_view node_name) {
+  if (doc() == nullptr) {
+    return std::nullopt;
+  }
+  // Yjs writes an embedded type through the text so it carries the formatting in force there;
+  // ycpp writes it unformatted, the way ArrayRef::insert_type does.
+  return doc()->insert_content(
+      box(), index, Content{ContentType{type_ref, std::pmr::string(node_name, doc()->memory_)}});
+}
+
 void TextRef::erase(std::size_t index, std::size_t length) {
   if (doc() == nullptr || length == 0) {
     return;
@@ -723,6 +734,67 @@ std::vector<Any> TextRef::to_delta() const {
   }
   flush();
   return ops;
+}
+
+std::vector<TextRun> TextRef::runs() const {
+  std::vector<TextRun> result;
+  if (doc() == nullptr) {
+    return result;
+  }
+  const Doc::Container* found = parent_.has_value() ? doc()->find_container(parent_, {})
+                                                    : doc()->find_root(name_);
+  if (found == nullptr) {
+    return result;
+  }
+  AnyMap current = map_with(doc()->memory_);
+  bool glue = false;
+  Slot cursor = found->start;
+  for (std::size_t steps = doc()->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
+    const Item* item = doc()->store_.item_at_slot(cursor);
+    if (item == nullptr) {
+      break;
+    }
+    if (!item->deleted) {
+      switch (content_kind(item->content)) {
+        case ContentKind::string: {
+          const std::pmr::string& part = std::get<ContentString>(item->content).text;
+          if (glue) {
+            result.back().text.append(part);
+          } else {
+            result.push_back(TextRun{std::string(part), std::nullopt, std::nullopt, current});
+            glue = true;
+          }
+          break;
+        }
+        case ContentKind::embed:
+          result.push_back(TextRun{{}, std::get<ContentEmbed>(item->content).embed, std::nullopt,
+                                   current});
+          glue = false;
+          break;
+        case ContentKind::type:
+          result.push_back(TextRun{{}, std::nullopt, item->id, current});
+          glue = false;
+          break;
+        case ContentKind::format: {
+          const ContentFormat* format = as_format(item->content);
+          if (format != nullptr) {
+            if (format->value.kind() == AnyKind::null) {
+              attr_erase(current, format->key);
+            } else {
+              attr_set(current, format->key, format->value, doc()->memory_);
+            }
+          }
+          glue = false;
+          break;
+        }
+        default:
+          glue = false;
+          break;
+      }
+    }
+    cursor = item->right;
+  }
+  return result;
 }
 
 std::vector<Any> TextRef::delta(Doc& doc, const Doc::Container& box, const StateVector& before,

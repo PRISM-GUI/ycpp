@@ -31,6 +31,10 @@ class Doc;
 class ArrayRef;
 class MapRef;
 class TextRef;
+class XmlFragmentRef;
+class XmlElementRef;
+class XmlTextRef;
+class XmlHookRef;
 
 // The document's own address, kept alive by every Connection it handed out: the Doc clears it when
 // it dies, so a handle held by a garbage-collected object becomes inert instead of dangling.
@@ -52,6 +56,9 @@ private:
   friend class ArrayRef;
   friend class MapRef;
   friend class TextRef;
+  friend class XmlFragmentRef;
+  friend class XmlElementRef;
+  friend class XmlTextRef;
   Connection(std::shared_ptr<DocLifetime> lifetime, std::uint64_t id)
       : lifetime_(std::move(lifetime)), id_(id) {}
 
@@ -99,6 +106,9 @@ public:
   Event() = default;
 
   EventKind target_kind() const { return kind_; }
+  // The kind of type the event reports on: array_ref, map_ref, text_ref, or one of the xml refs,
+  // which target_kind alone cannot tell apart.
+  std::uint32_t target_type_ref() const { return type_ref_; }
   // The changed type: the id of the type item that holds it, or nothing when it is a root type.
   std::optional<ID> target_parent() const { return parent_; }
   // The changed type's root name, empty for a nested type.
@@ -109,6 +119,8 @@ public:
   std::span<const MapChange> keys() const { return keys_; }
   // YEvent.delta for an array or text target; empty for a map target.
   std::span<const Any> delta() const { return delta_; }
+  // YXmlEvent.childListChanged: an xml target whose children changed; false for other targets.
+  bool child_list_changed() const { return child_list_changed_; }
 
 private:
   friend class Doc;
@@ -118,15 +130,45 @@ private:
       : name_(memory), path_(memory), keys_(memory), delta_(memory) {}
 
   EventKind kind_ = EventKind::map;
+  std::uint32_t type_ref_ = 0;
   std::optional<ID> parent_;
   std::pmr::string name_;
   std::pmr::vector<PathStep> path_;
   std::pmr::vector<MapChange> keys_;
   std::pmr::vector<Any> delta_;
+  bool child_list_changed_ = false;
 };
 
 // Called once per transaction, with every event under the observed type; Yjs's observeDeep.
 using DeepObserver = void (*)(void* context, std::span<const Event> events);
+#endif
+
+#if YCPP_FEATURE_XML
+// YXmlEvent for a shallow xml observer: an attribute change names the key, a child insert or delete
+// sets the flag, and both come with the same key changes and delta a deep event carries.
+struct XmlEvent {
+  explicit XmlEvent(std::pmr::memory_resource* memory)
+      : attributes_changed(memory), keys(memory), delta(memory) {}
+
+  bool child_list_changed = false;
+  std::pmr::vector<std::pmr::string> attributes_changed;
+  std::pmr::vector<MapChange> keys;
+  std::pmr::vector<Any> delta;
+};
+
+using XmlObserver = void (*)(void* context, const XmlEvent& event);
+#endif
+
+#if YCPP_FEATURE_SUBDOC
+// Yjs's 'subdocs' event, as Doc.observe_subdocs reports it: once per transaction, with the documents
+// it added, removed and loaded.
+struct SubdocsEvent {
+  std::vector<std::shared_ptr<Doc>> added;
+  std::vector<std::shared_ptr<Doc>> removed;
+  std::vector<std::shared_ptr<Doc>> loaded;
+};
+
+using SubdocsObserver = void (*)(void* context, const SubdocsEvent& event);
 #endif
 
 class Doc {
@@ -231,6 +273,38 @@ public:
   MapRef map_handle(std::optional<ID> parent, std::string_view name);
   ArrayRef array_handle(std::optional<ID> parent, std::string_view name);
   TextRef text_handle(std::optional<ID> parent, std::string_view name);
+
+#if YCPP_FEATURE_XML
+  // yjs/src/types/YXmlFragment.js: the root fragment behind Yjs's getXmlFragment.
+  XmlFragmentRef xml_fragment(std::string_view root_name);
+  XmlFragmentRef xml_fragment_handle(std::optional<ID> parent, std::string_view name);
+  XmlElementRef xml_element_handle(std::optional<ID> parent, std::string_view name);
+  XmlTextRef xml_text_handle(std::optional<ID> parent, std::string_view name);
+
+  // The shared-type ref an item holds, so a caller can tell an element from a text or a fragment.
+  std::uint32_t type_ref_of(const ID& item) const { return xml_kind_of(item); }
+#endif
+
+#if YCPP_FEATURE_SUBDOC
+  // yjs/src/utils/Doc.js: a document stored in a map or an array is a subdocument of that parent.
+  std::string_view guid() const { return guid_; }
+  void set_guid(std::string_view guid);
+  bool should_load() const { return should_load_; }
+  void set_should_load(bool should_load) { should_load_ = should_load; }
+  bool auto_load() const { return auto_load_; }
+  void set_auto_load(bool auto_load) { auto_load_ = auto_load; }
+  bool is_destroyed() const { return destroyed_; }
+  std::optional<ID> parent_item() const { return parent_item_; }
+
+  // load() marks this document as wanted, and tells the parent once; a document that was never
+  // stored has no parent to tell.
+  void load();
+  // destroy() detaches this document from its parent, which keeps a fresh document in its entry.
+  void destroy();
+  std::vector<std::shared_ptr<Doc>> get_subdocs() const;
+  std::vector<std::string> get_subdoc_guids() const;
+  Connection observe_subdocs(SubdocsObserver observer, void* context = nullptr);
+#endif
 
   // createRelativePositionFromTypeIndex: a position in a list that later edits carry along.
 #if YCPP_FEATURE_TEXT || YCPP_FEATURE_ARRAY
@@ -348,6 +422,24 @@ private:
   };
 #endif
 
+#if YCPP_FEATURE_XML
+  struct XmlObserverEntry {
+    std::uint64_t id = 0;
+    std::optional<ID> parent;
+    std::pmr::string name;
+    XmlObserver handler = nullptr;
+    void* context = nullptr;
+  };
+#endif
+
+#if YCPP_FEATURE_SUBDOC
+  struct SubdocsObserverEntry {
+    std::uint64_t id = 0;
+    SubdocsObserver handler = nullptr;
+    void* context = nullptr;
+  };
+#endif
+
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
   struct TransactionState {
@@ -374,6 +466,13 @@ private:
     // Clients a split, delete or integrate touched. Yjs merges whoever changed; a split leaves the
     // client's state alone, so it has to be remembered separately or the halves stay apart.
     std::pmr::vector<ID> touched;
+#if YCPP_FEATURE_SUBDOC
+    // Yjs transaction.subdocs{Added,Removed,Loaded}: the documents this transaction brings in and
+    // takes out, reported once when it commits.
+    std::vector<std::shared_ptr<Doc>> subdocs_added;
+    std::vector<std::shared_ptr<Doc>> subdocs_removed;
+    std::vector<std::shared_ptr<Doc>> subdocs_loaded;
+#endif
   };
   using StatePointer = std::unique_ptr<TransactionState>;
 
@@ -381,6 +480,11 @@ private:
   friend class ArrayRef;
   friend class MapRef;
   friend class TextRef;
+  friend class XmlFragmentRef;
+  friend class XmlElementRef;
+  friend class XmlTextRef;
+  friend class XmlHookRef;
+  friend class XmlNodeRef;
 
   Container& container_root(std::string_view name);
   Container& container_item(ID parent);
@@ -404,8 +508,12 @@ private:
   std::optional<SequenceElement> sequence_element(std::optional<ID> parent, std::string_view name,
                                                  std::size_t index) const;
   // typeListInsertGenerics with a ContentType: the typed element's id, or nothing when the index is
-  // past the end.
-  std::optional<ID> insert_type(Container& box, std::size_t index, std::uint32_t type_ref);
+  // past the end. `node_name` is the xml element's name or the hook's name; empty for other types.
+  std::optional<ID> insert_type(Container& box, std::size_t index, std::uint32_t type_ref,
+                                std::string_view node_name = {});
+  // The same insert for any content, so an xml node and a subdocument reuse the list primitive
+  // without the array feature compiled in.
+  std::optional<ID> insert_content(Container& box, std::size_t index, Content content);
   const Container* find_sequence(std::optional<ID> parent, std::string_view name) const;
   std::optional<MarkerPosition> find_marker(const Container& box, std::uint32_t index) const;
   const Item* marker_item(const SequenceMarker& marker) const;
@@ -523,6 +631,43 @@ private:
   std::uint64_t add_deep_observer(std::optional<ID> parent, std::string_view name,
                                   DeepObserver handler, void* context);
 #endif
+#if YCPP_FEATURE_XML
+  std::uint64_t add_xml_observer(std::optional<ID> parent, std::string_view name,
+                                 XmlObserver handler, void* context);
+  void dispatch_xml_changes(const TransactionState& state);
+  // One xml node as a reader reaches it: which container holds its children, and which xml type it
+  // is. A nested node's children live under the node's own item.
+  struct XmlSpot {
+    std::optional<ID> parent;
+    std::pmr::string name;
+  };
+  std::optional<XmlSpot> xml_spot(ID item) const;
+  std::uint32_t xml_kind_of(ID item) const;
+  std::optional<ID> xml_insert(std::optional<ID> parent, std::string_view name, std::size_t index,
+                               std::uint32_t type_ref, std::string_view node_name);
+  std::optional<ID> xml_child(std::optional<ID> parent, std::string_view name,
+                              std::size_t index) const;
+  std::optional<std::size_t> xml_index(ID item) const;
+  // Yjs rendering: XmlFragment.toString / XmlElement.toString / XmlText.toString, recursing through
+  // children until max_any_depth so a hostile document cannot nest without bound.
+  std::string xml_render(std::optional<ID> parent, std::string_view name, std::uint32_t type_ref,
+                         std::uint32_t depth) const;
+  std::string xml_node_render(ID item, std::uint32_t depth) const;
+  std::string xml_children(const Container* box, std::uint32_t depth) const;
+  std::string xml_name(ID item) const;
+#endif
+#if YCPP_FEATURE_SUBDOC
+  std::uint64_t add_subdocs_observer(SubdocsObserver handler, void* context);
+  // The subdocs bookkeeping of ContentDoc.integrate and ContentDoc.delete, and the event
+  // Transaction cleanup fires once per transaction.
+  void note_subdoc_added(const std::shared_ptr<Doc>& doc);
+  void note_subdoc_removed(const std::shared_ptr<Doc>& doc);
+  void note_subdoc_loaded(const std::shared_ptr<Doc>& doc);
+  void dispatch_subdocs(TransactionState& state);
+  std::shared_ptr<Doc> subdoc_at(ID item) const;
+  // Yjs ContentDoc.delete: the entry keeps a document, a fresh one when its own handle goes away.
+  void detach_subdoc(ID item, const Doc* self);
+#endif
   std::pmr::vector<ListChange>& current_lists();
   TransactionState& current_state();
   void note_list_change(std::optional<ID> parent, std::string_view name);
@@ -623,6 +768,22 @@ private:
   std::pmr::vector<ArrayObserverEntry> array_observers_;
 #if YCPP_FEATURE_DEEP_OBSERVE
   std::pmr::vector<DeepObserverEntry> deep_observers_;
+#endif
+#if YCPP_FEATURE_XML
+  std::pmr::vector<XmlObserverEntry> xml_observers_;
+#endif
+#if YCPP_FEATURE_SUBDOC
+  // The documents stored under this one, in the order they were added: Yjs doc.subdocs.
+  std::pmr::vector<std::shared_ptr<Doc>> subdocs_;
+  std::pmr::vector<SubdocsObserverEntry> subdocs_observers_;
+  std::pmr::string guid_;
+  // The item that holds this document in its parent, and how to reach that parent again: cleared on
+  // destroy, so a handle to a destroyed subdocument stays safe.
+  std::optional<ID> parent_item_;
+  std::weak_ptr<DocLifetime> parent_lifetime_;
+  bool should_load_ = true;
+  bool auto_load_ = false;
+  bool destroyed_ = false;
 #endif
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;

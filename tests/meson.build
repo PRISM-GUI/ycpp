@@ -49,6 +49,14 @@ if text_enabled and array_enabled
   test_sources += {'relative_position': 'test_relative_position.cpp'}
 endif
 
+if xml_enabled
+  test_sources += {'xml': 'test_xml.cpp'}
+endif
+
+if subdoc_enabled
+  test_sources += {'subdoc': 'test_subdoc.cpp'}
+endif
+
 foreach name, source : test_sources
   test_exe = executable(
     'test_' + name,

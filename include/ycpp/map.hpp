@@ -17,6 +17,7 @@ namespace ycpp {
 
 class ArrayRef;
 class TextRef;
+class XmlFragmentRef;
 
 // A map shared type: a root map (Doc::map) or a nested one (MapRef::map). A handle reaches its
 // document through the document's lifetime block, so it follows a moved Doc and goes inert (every
@@ -55,6 +56,20 @@ public:
   ArrayRef child_array(std::string_view key) const;
   TextRef child_text(std::string_view key) const;
 
+#if YCPP_FEATURE_XML
+  // Yjs stores an xml fragment under a key as a shared type of its own (ContentType).
+  XmlFragmentRef make_xml_fragment(std::string_view key);
+  XmlFragmentRef child_xml_fragment(std::string_view key) const;
+#endif
+
+#if YCPP_FEATURE_SUBDOC
+  // yjs/src/structs/ContentDoc.js: the key holds a whole document, which becomes a subdocument of
+  // this one. The document is shared, so a handle read back keeps it alive after the key changes.
+  bool set_doc(std::string_view key, const std::shared_ptr<Doc>& doc);
+  // The document the key already holds, or null when it holds anything else.
+  std::shared_ptr<Doc> child_doc(std::string_view key) const;
+#endif
+
   // Visits every key whose value reads back as an Any. Nested maps are reached with map(), and
   // their snapshots stop at max_any_depth like get().
   using Visitor = void (*)(void* context, std::string_view key, const Any& value);
@@ -73,6 +88,11 @@ public:
 private:
   friend class Doc;
   friend class ArrayRef;
+  friend class XmlFragmentRef;
+  friend class XmlElementRef;
+  friend class XmlTextRef;
+  friend class XmlHookRef;
+  friend class XmlNodeRef;
   MapRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent, std::string_view name)
       : lifetime_(std::move(lifetime)), parent_(parent),
         name_(name, lifetime_->doc->memory()) {}

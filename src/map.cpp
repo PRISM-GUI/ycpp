@@ -3,6 +3,9 @@
 
 #include "ycpp/array.hpp"
 #include "ycpp/text.hpp"
+#if YCPP_FEATURE_XML
+#include "ycpp/xml.hpp"
+#endif
 
 #include "ycpp/utf8.hpp"
 
@@ -222,6 +225,31 @@ std::optional<MapRef> MapRef::child(std::string_view key) const {
   const Item* item = doc() == nullptr ? nullptr : nested_type(value_item(key), map_ref);
   return item == nullptr ? std::nullopt : std::optional<MapRef>(MapRef{lifetime_, item->id, {}});
 }
+
+#if YCPP_FEATURE_XML
+XmlFragmentRef MapRef::make_xml_fragment(std::string_view key) {
+  if (doc() == nullptr || !utf8::is_valid(key)) {
+    return XmlFragmentRef{};
+  }
+  const Item* current = value_item(key);
+  if (current != nullptr && !current->deleted) {
+    const Item* typed = nested_type(current, xml_fragment_ref);
+    return typed == nullptr ? XmlFragmentRef{} : XmlFragmentRef{lifetime_, typed->id, {}};
+  }
+  if (!doc()->local_set(parent_, name_, key,
+                        Content{ContentType{xml_fragment_ref,
+                                            std::pmr::string(doc()->memory())}})) {
+    return XmlFragmentRef{};
+  }
+  const Item* created = value_item(key);
+  return created == nullptr ? XmlFragmentRef{} : XmlFragmentRef{lifetime_, created->id, {}};
+}
+
+XmlFragmentRef MapRef::child_xml_fragment(std::string_view key) const {
+  const Item* item = doc() == nullptr ? nullptr : nested_type(value_item(key), xml_fragment_ref);
+  return item == nullptr ? XmlFragmentRef{} : XmlFragmentRef{lifetime_, item->id, {}};
+}
+#endif
 
 void MapRef::for_each(Visitor visitor, void* context) const {
   if (doc() == nullptr || visitor == nullptr) {

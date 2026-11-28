@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <memory_resource>
 #include <string>
 #include <string_view>
@@ -12,6 +13,8 @@
 #include "ycpp/any.hpp"
 
 namespace ycpp {
+
+class Doc;
 
 // Content refs, the same numbers as Content*.getRef().
 enum class ContentKind : std::uint8_t {
@@ -31,7 +34,9 @@ inline constexpr std::uint32_t array_ref = 0;
 inline constexpr std::uint32_t map_ref = 1;
 inline constexpr std::uint32_t text_ref = 2;
 inline constexpr std::uint32_t xml_element_ref = 3;
+inline constexpr std::uint32_t xml_fragment_ref = 4;
 inline constexpr std::uint32_t xml_hook_ref = 5;
+inline constexpr std::uint32_t xml_text_ref = 6;
 
 struct ContentDeleted {
   std::uint32_t len = 0;
@@ -100,9 +105,12 @@ private:
   std::variant<std::monostate, Any, std::pmr::vector<Any>> values_;
 };
 
+// Yjs ContentDoc: a whole document stored in a map or an array. The live document is shared, so a
+// handle read back from the parent keeps it alive when its entry is replaced or deleted.
 struct ContentDoc {
   std::pmr::string guid;
   Any options;
+  std::shared_ptr<Doc> doc;
 };
 
 // A payload that is rare in practice but would set the size of the whole variant otherwise. One

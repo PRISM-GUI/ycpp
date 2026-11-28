@@ -467,6 +467,42 @@ Slot Doc::sequence_position(Container& box, std::uint32_t index) {
   return node;
 }
 
+std::optional<ID> Doc::insert_content(Container& box, std::size_t index, Content content) {
+  if (index > box.length || !clock_room(content_length(content))) {
+    return std::nullopt;
+  }
+  begin_local();
+  Slot reference = no_slot;
+  if (index == 0) {
+    update_marker_changes(box, 0, static_cast<std::int64_t>(content_length(content)));
+  } else {
+    reference = sequence_position(box, static_cast<std::uint32_t>(index));
+    update_marker_changes(box, static_cast<std::uint32_t>(index),
+                          static_cast<std::int64_t>(content_length(content)));
+  }
+  const ID id{client_id_, store_.state_of(client_id_)};
+  Slot right = box.start;
+  std::optional<ID> origin;
+  if (const Item* node = store_.item_at_slot(reference)) {
+    right = node->right;
+    origin = ID{node->id.client, static_cast<std::uint32_t>(node->id.clock +
+                                                            content_length(node->content) - 1)};
+  }
+  std::optional<ID> right_origin;
+  if (const Item* node = store_.item_at_slot(right)) {
+    right_origin = node->id;
+  }
+  Item item{};
+  item.id = id;
+  item.origin = origin;
+  item.right_origin = right_origin;
+  item.parent = box.parent.has_value() ? Parent{ParentItem{*box.parent}} : Parent{ParentKey{box.name}};
+  item.content = std::move(content);
+  integrate(std::move(item));
+  finish_local();
+  return id;
+}
+
 bool Doc::sequence_erase(std::optional<ID> parent, std::string_view name, std::size_t index,
                          std::size_t length) {
   Container& box = sequence_container(parent, name);
