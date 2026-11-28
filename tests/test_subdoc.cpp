@@ -16,9 +16,13 @@
 
 #include "ycpp/any.hpp"
 #include "ycpp/array.hpp"
+#include "ycpp/content.hpp"
 #include "ycpp/doc.hpp"
+#include "ycpp/item.hpp"
 #include "ycpp/json.hpp"
 #include "ycpp/map.hpp"
+#include "ycpp/update.hpp"
+#include "ycpp/xml.hpp"
 
 using namespace ycpp;
 
@@ -368,7 +372,7 @@ TEST_CASE("an autoloading subdocument loads on its own") {
   CHECK(describes(log.events[0], {"auto"}, {}, {"auto"}));
 }
 
-TEST_CASE("a subdocument handle outlives its parent entry") {
+TEST_CASE("a subdocument handle is destroyed with its parent entry") {
   auto parent = std::make_shared<Doc>(7106);
   MapRef subdocs = parent->map("mysubdocs");
   std::shared_ptr<Doc> child = make_doc("kept");
@@ -377,14 +381,12 @@ TEST_CASE("a subdocument handle outlives its parent entry") {
 
   subdocs.erase("kept");
   CHECK(subdocs.child_doc("kept") == nullptr);
-  CHECK(child->map("root").set("value", Any{std::int64_t{7}}).has_value());
-  CHECK(child->map("root").get("value")->as_integer() == 7);
-  CHECK(join(child->get_subdoc_guids()).empty());
-
-  const std::vector<byte> state = child->encode_state_as_update();
-  CHECK(!state.empty());
+  // Transaction.js destroys a removed subdoc, and the entry its parent item still holds is a fresh
+  // document. The handle keeps working on its own, as a destroyed Doc does in Yjs.
+  CHECK(child->is_destroyed());
   CHECK(child->guid() == "kept");
-  CHECK(!child->is_destroyed());
+  CHECK(child->map("root").set("value", Any{std::int64_t{7}}));
+  CHECK(parent->get_subdocs().empty());
 }
 
 TEST_CASE("a subdocument handle outlives its parent document") {
@@ -524,4 +526,233 @@ TEST_CASE("subdoc fixture: the remote side of the same sessions") {
       }
     }
   }
+}
+
+// A one-client update holding `count` subdoc structs under the root `root`, each with the given
+// guid and opts. Hand-built because Yjs never writes shouldLoad on the wire (D1) and because the
+// limits only show with more structs than a fixture would carry.
+std::vector<byte> subdoc_update(std::uint64_t client, std::string_view root, std::string_view guid,
+                                const Any& options, std::size_t count,
+                                bool uuid_guids = false) {
+  Encoder encoder;
+  encoder.write_var_uint(1);
+  encoder.write_var_uint(count);
+  encoder.write_var_uint(client);
+  encoder.write_var_uint(0);
+  for (std::size_t index = 0; index < count; ++index) {
+    encoder.write_uint8(static_cast<byte>(0x20 | 9));
+    encoder.write_var_uint(1);
+    encoder.write_var_string(root);
+    encoder.write_var_string("k" + std::to_string(index));
+    if (uuid_guids) {
+      // A real 36-character guid, which is what makes a ContentDoc cost about 45 wire bytes.
+      std::string unique(36, '0');
+      const std::string digits = std::to_string(index);
+      unique.replace(unique.size() - digits.size(), digits.size(), digits);
+      encoder.write_var_string(unique);
+    } else {
+      encoder.write_var_string(guid);
+    }
+    encoder.write_any(options);
+  }
+  encoder.write_var_uint(0);
+  return std::vector<byte>(encoder.bytes().begin(), encoder.bytes().end());
+}
+
+AnyMap options_with(std::string_view key, bool value) {
+  AnyMap options;
+  options.entries.emplace_back(std::pmr::string(key), Any{value});
+  return options;
+}
+
+// Review of b38baf4, D1: shouldLoad from the wire must reach the subdocument, and autoLoad implies it.
+TEST_CASE("a wire subdocument loads when its options ask it to") {
+  Doc doc(7301);
+  const std::vector<byte> update =
+      subdoc_update(7301, "m", "flagged", Any{options_with("shouldLoad", true)}, 1);
+  REQUIRE(doc.apply_update(update).has_value());
+  const std::shared_ptr<Doc> flagged = doc.map("m").child_doc("k0");
+  REQUIRE(flagged != nullptr);
+  CHECK(flagged->should_load());
+  CHECK_FALSE(flagged->auto_load());
+
+  Doc autoloaded(7302);
+  REQUIRE(autoloaded.apply_update(subdoc_update(7302, "m", "auto", Any{options_with("autoLoad", true)}, 1))
+              .has_value());
+  const std::shared_ptr<Doc> auto_doc = autoloaded.map("m").child_doc("k0");
+  REQUIRE(auto_doc != nullptr);
+  CHECK(auto_doc->should_load());
+  CHECK(auto_doc->auto_load());
+}
+
+// Review of b38baf4, U1: the validating pass must not build a document per ContentDoc, and the
+// delivering pass must not build more of them than a sane update carries. A ContentDoc with a uuid
+// guid costs about 45 wire bytes, so the budget is one document per 32 bytes plus an allowance.
+TEST_CASE("a wire update full of subdocuments is refused instead of allocating for each") {
+  Doc small(7303);
+  const std::vector<byte> two = subdoc_update(7303, "m", "small", Any{AnyMap{}}, 2);
+  CHECK(small.apply_update(two).has_value());
+
+  Doc many(7304);
+  const std::vector<byte> overloaded = subdoc_update(7304, "m", "flood", Any{AnyMap{}}, 2000);
+  const std::expected<void, Error> refused = many.apply_update(overloaded);
+  REQUIRE_FALSE(refused.has_value());
+  CHECK(refused.error() == Error::malformed);
+  CHECK(many.map("m").size() == 0);
+}
+
+// Review of b38baf4, U1: two thousand real subdocuments in one update is a legitimate document, not
+// a flood, and must be accepted rather than refused by an allowance that assumes a kilobyte each.
+TEST_CASE("an update carrying two thousand uuid subdocuments applies") {
+  Doc doc(7308);
+  const std::vector<byte> update = subdoc_update(7308, "m", "", Any{AnyMap{}}, 2000, true);
+  REQUIRE(update.size() > 90000);
+  REQUIRE(doc.apply_update(update).has_value());
+  CHECK(doc.map("m").size() == 2000);
+}
+
+// Review of b38baf4, U1: the structs a conversion or a merge reads never reach a document, so no
+// subdocument may be built for them and no allowance may refuse a legitimate one.
+TEST_CASE("converting and merging an update full of subdocuments builds no subdocument") {
+  const std::vector<byte> update = subdoc_update(7310, "m", "flood", Any{AnyMap{}}, 2000);
+  const std::expected<std::vector<byte>, Error> converted = convert_update_v1_to_v2(update);
+  REQUIRE(converted.has_value());
+  const std::expected<std::vector<byte>, Error> back = convert_update_v2_to_v1(*converted);
+  REQUIRE(back.has_value());
+  CHECK(*back == update);
+
+  const std::span<const byte> parts[] = {*converted, *converted};
+  const std::expected<std::vector<byte>, Error> merged = merge_updates_v2(parts);
+  REQUIRE(merged.has_value());
+  CHECK(*merged == *converted);
+}
+
+// Review of b38baf4, U2: a client id taken from the guid hash makes two subdocuments with one guid
+// share an id. It must be derived from the document reading the update instead, with no process-wide
+// state behind it.
+TEST_CASE("two wire subdocuments with the same guid get different client ids") {
+  const std::vector<byte> update = subdoc_update(7305, "m", "same-guid", Any{AnyMap{}}, 2);
+  // Adding a subdocument hands it its parent's client id (Yjs: subdoc.clientID = doc.clientID), so the
+  // id the wire source picks is read where it is picked, on the decode.
+  const std::expected<DecodedUpdate, Error> decoded = decode_update(update);
+  REQUIRE(decoded.has_value());
+  const Item* first_item = decoded->store.item_at(ID{7305, 0});
+  const Item* second_item = decoded->store.item_at(ID{7305, 1});
+  REQUIRE(first_item != nullptr);
+  REQUIRE(second_item != nullptr);
+  const ContentDoc* first = as_doc(first_item->content);
+  const ContentDoc* second = as_doc(second_item->content);
+  REQUIRE(first != nullptr);
+  REQUIRE(second != nullptr);
+  REQUIRE(first->doc != nullptr);
+  REQUIRE(second->doc != nullptr);
+  CHECK(first->doc->client_id() != second->doc->client_id());
+  CHECK(first->doc->guid() == "same-guid");
+  CHECK(second->doc->guid() == "same-guid");
+
+  Doc doc(7305);
+  REQUIRE(doc.apply_update(update).has_value());
+  CHECK(doc.map("m").size() == 2);
+}
+
+// Review of b38baf4, L4: storing a document inside itself, or an ancestor inside its own subtree,
+// closes a shared_ptr cycle that never frees.
+TEST_CASE("a document cannot be stored inside itself or its own subtree") {
+  std::shared_ptr<Doc> parent = std::make_shared<Doc>(7306);
+  std::shared_ptr<Doc> inner = std::make_shared<Doc>(7307);
+  inner->set_guid("inner");
+  REQUIRE(parent->map("m").set_doc("inner", inner));
+  CHECK_FALSE(inner->map("m").set_doc("parent", parent));
+  CHECK_FALSE(inner->map("m").set_doc("self", inner));
+  CHECK_FALSE(parent->map("m").set_doc("self", parent));
+  CHECK_FALSE(inner->map("m").contains("parent"));
+  CHECK_FALSE(inner->map("m").contains("self"));
+  CHECK_FALSE(parent->map("m").contains("self"));
+
+  // An array entry refuses the same cycle.
+  CHECK_FALSE(inner->array("list").insert_doc(0, parent));
+}
+
+// Review of b38baf4, D3: a subdocument added and deleted in one transaction is neither added nor
+// removed, as ContentDoc.delete removes it from subdocsAdded.
+TEST_CASE("a subdocument added and deleted in one transaction fires no event") {
+  Doc parent(7308);
+  SubdocLog log;
+  const Connection connection = parent.observe_subdocs(&on_subdocs, &log);
+  std::shared_ptr<Doc> doc = make_doc("transient");
+  {
+    Doc::TransactionGuard guard = parent.transact();
+    REQUIRE(parent.map("m").set_doc("a", doc));
+    REQUIRE(parent.map("m").erase("a"));
+  }
+  // ContentDoc.delete drops it from subdocsAdded, so nothing reports it as added or removed; it stays
+  // in subdocsLoaded, which is the one thing Yjs still reports for it.
+  for (const GuidSets& event : log.events) {
+    CHECK(event.added.empty());
+    CHECK(event.removed.empty());
+  }
+  CHECK(parent.get_subdocs().empty());
+  CHECK(parent.map("m").size() == 0);
+}
+
+// Review of b38baf4, D4: a subdocument removed from the document is destroyed, as
+// Transaction.js destroys subdocsRemoved after emitting the event, and that cascades.
+TEST_CASE("a removed subdocument is destroyed with its own subtree") {
+  Doc parent(7309);
+  std::shared_ptr<Doc> doc = make_doc("doomed");
+  std::shared_ptr<Doc> grandchild = make_doc("grandchild");
+  REQUIRE(doc->map("m").set_doc("child", grandchild));
+  REQUIRE(parent.map("m").set_doc("a", doc));
+  CHECK_FALSE(doc->is_destroyed());
+  REQUIRE(parent.map("m").erase("a"));
+  CHECK(doc->is_destroyed());
+  CHECK(grandchild->is_destroyed());
+  CHECK(parent.get_subdocs().empty());
+}
+
+// Review of b38baf4, L5: moving a document keeps the observers of every kind and the subdocument
+// state, instead of silently dropping most of it.
+TEST_CASE("moving a document keeps its observers and subdocument state") {
+  Doc doc(7310);
+  doc.set_guid("moving");
+  doc.set_auto_load(true);
+  doc.set_should_load(true);
+  doc.array("list").push_back(Any{std::int64_t{1}});
+  std::shared_ptr<Doc> child = make_doc("kid");
+
+  int updates = 0;
+  int arrays = 0;
+  int deeps = 0;
+  int xmls = 0;
+  int subdocs_seen = 0;
+  const Connection on_update = doc.on_update(
+      [](void* raw, std::span<const byte>) { ++*static_cast<int*>(raw); }, &updates);
+  const Connection on_array = doc.array("list").observe(
+      [](void* raw, std::span<const Any>) { ++*static_cast<int*>(raw); }, &arrays);
+  const Connection on_deep = doc.array("list").observe_deep(
+      [](void* raw, std::span<const Event>) { ++*static_cast<int*>(raw); }, &deeps);
+  const Connection on_xml = doc.xml_fragment("frag").observe(
+      [](void* raw, const XmlEvent&) { ++*static_cast<int*>(raw); }, &xmls);
+  const Connection on_subdocs = doc.observe_subdocs(
+      [](void* raw, const SubdocsEvent&) { ++*static_cast<int*>(raw); }, &subdocs_seen);
+  REQUIRE(doc.map("m").set_doc("kid", child));
+
+  Doc moved(std::move(doc));
+  CHECK(moved.guid() == "moving");
+  CHECK(moved.auto_load());
+  CHECK(moved.should_load());
+  CHECK_FALSE(moved.is_destroyed());
+  REQUIRE(moved.get_subdocs().size() == 1);
+  CHECK(join(moved.get_subdoc_guids()) == "kid");
+
+  moved.array("list").push_back(Any{std::int64_t{2}});
+  CHECK(updates == 2);
+  CHECK(arrays == 1);
+  CHECK(deeps == 1);
+  moved.xml_fragment("frag").insert_element(0, "div");
+  CHECK(xmls == 1);
+  std::shared_ptr<Doc> another = make_doc("another");
+  REQUIRE(moved.map("m").set_doc("another", another));
+  CHECK(subdocs_seen == 2);
+  CHECK(join(moved.get_subdoc_guids()) == "kid,another");
 }

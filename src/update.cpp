@@ -3,6 +3,7 @@
 #include "ycpp/update.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <utility>
 
@@ -14,8 +15,11 @@ std::expected<DecodedUpdate, Error> decode_update(std::span<const byte> data,
                                                   std::pmr::memory_resource* memory) {
   DecodedUpdate update{StructStore(memory), DeleteSet(memory), KeyPool(memory)};
   UpdateDecoderV1 codec(data, memory);
+  // A decode is untrusted input too, so the same bound on how many documents it may build applies.
+  update_detail::SubdocUnits subdocs(update_detail::subdoc_limit_for(data.size()));
   auto deletes = update_detail::read_update(codec, update.keys, update_detail::collect_struct,
-                                            &update.store);
+                                            &update.store, {}, nullptr, nullptr,
+                                            std::numeric_limits<std::uint64_t>::max(), &subdocs);
   if (!deletes) {
     return std::unexpected(deletes.error());
   }

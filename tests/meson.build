@@ -57,6 +57,14 @@ if subdoc_enabled
   test_sources += {'subdoc': 'test_subdoc.cpp'}
 endif
 
+if text_enabled and array_enabled and xml_enabled
+  test_sources += {'snapshot': 'test_snapshot.cpp'}
+endif
+
+if undo_enabled and text_enabled and array_enabled and xml_enabled
+  test_sources += {'undo': 'test_undo.cpp'}
+endif
+
 foreach name, source : test_sources
   test_exe = executable(
     'test_' + name,

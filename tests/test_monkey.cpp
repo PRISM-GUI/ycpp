@@ -140,7 +140,7 @@ void apply_remote_in_callback(void* context, std::span<const byte>) {
   }
 }
 
-struct Snapshot {
+struct Observation {
   Doc* doc = nullptr;
   MapRef* map = nullptr;
   std::string map_json{};
@@ -151,7 +151,7 @@ struct Snapshot {
 };
 
 void snapshot_in_callback(void* context, std::span<const MapChange>) {
-  auto& state = *static_cast<Snapshot*>(context);
+  auto& state = *static_cast<Observation*>(context);
   ++state.calls;
   MapRef local_copy = *state.map;  // destroyed at the end of this callback
   state.local_copy_connected = local_copy.connected();
@@ -196,7 +196,7 @@ TEST_CASE("a map observer that disconnects itself is not called again") {
   CHECK_EQ(map.size(), 2u);
 }
 
-TEST_CASE("an observer removed before its turn in the same dispatch is still called once") {
+TEST_CASE("an observer removed before its turn in the same dispatch is not called") {
   Doc doc(103);
   std::size_t victim_calls = 0;
   Disconnector state;
@@ -206,14 +206,15 @@ TEST_CASE("an observer removed before its turn in the same dispatch is still cal
 
   doc.map("root").set("a", Any{1});
   CHECK_EQ(state.calls, 1u);
-  // notify dispatches over a copy of the listener array, as Yjs does, so a listener disconnected
-  // during the same dispatch still gets that one call; later transactions skip it.
-  CHECK_EQ(victim_calls, 1u);
+  // Every dispatch snapshots its listener array and then checks that each entry is still registered,
+  // so a listener disconnected during the dispatch is skipped instead of being called with a context
+  // its owner may already have freed.
+  CHECK_EQ(victim_calls, 0u);
   CHECK_FALSE(victim.connected());
 
   doc.map("root").set("b", Any{2});
   CHECK_EQ(state.calls, 2u);
-  CHECK_EQ(victim_calls, 1u);
+  CHECK_EQ(victim_calls, 0u);
   CHECK_EQ(doc.map("root").size(), 2u);
   (void)first;
 }
@@ -282,7 +283,7 @@ TEST_CASE("an update handler may apply another document's update mid-dispatch") 
 TEST_CASE("an observer may read the document and copy handles inside its callback") {
   Doc doc(107);
   MapRef map = doc.map("root");
-  Snapshot state{.doc = &doc, .map = &map};
+  Observation state{.doc = &doc, .map = &map};
   Connection conn = map.observe(snapshot_in_callback, &state);
 
   (void)map.set("a", Any{1});

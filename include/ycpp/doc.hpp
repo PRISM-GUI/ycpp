@@ -28,7 +28,15 @@
 namespace ycpp {
 
 class Doc;
+class UndoManager;
+struct Snapshot;
 class ArrayRef;
+
+// yjs createDocFromSnapshot: rebuild, in `target`, the document `origin` was at `snapshot`. The
+// origin must have been built with gc disabled, since the snapshot does not hold the content the
+// garbage collector threw away.
+std::expected<void, Error> create_doc_from_snapshot(const Doc& origin, const Snapshot& snapshot,
+                                                    Doc& target);
 class MapRef;
 class TextRef;
 class XmlFragmentRef;
@@ -202,6 +210,14 @@ public:
 
   StateVector state_vector() const;
 
+  // The struct behind an id, read-only: a caller that already holds an id (from a relative position
+  // or an event) can read what it holds. Null for a clock that is not in the store.
+  const Item* item_at(ID id) const { return store_.item_at(id); }
+
+  // yjs snapshot(doc): this document's delete set and state vector, in one value. Defined in
+  // src/snapshot.cpp, so a build without the snapshot API does not pay for it.
+  Snapshot snapshot() const;
+
   std::vector<byte> encode_state_as_update(const StateVector& state = StateVector{}) const;
 
   // The same bytes straight into a caller's encoder, so a binding need not copy the result again.
@@ -295,6 +311,16 @@ public:
   void set_auto_load(bool auto_load) { auto_load_ = auto_load; }
   bool is_destroyed() const { return destroyed_; }
   std::optional<ID> parent_item() const { return parent_item_; }
+  // True when `other` is this document or sits somewhere below it. Storing a document inside its own
+  // subtree would make the parent links a shared_ptr cycle, which Yjs never hits because it keys on
+  // object identity and leaves the cycle to its own GC; ycpp refuses the store instead.
+  bool is_ancestor_of(const Doc& other) const;
+
+  // The client id a subdocument decoded from the wire carries until its parent adopts it, when it
+  // takes the parent's own id (Yjs: subdoc.clientID = doc.clientID). Derived from this document's id
+  // and a per-document counter, so two subdocuments never share one whatever their guids, and no
+  // process-wide state is involved.
+  std::uint64_t next_subdoc_client_id();
 
   // load() marks this document as wanted, and tells the parent once; a document that was never
   // stored has no parent to tell.
@@ -485,6 +511,8 @@ private:
   friend class XmlTextRef;
   friend class XmlHookRef;
   friend class XmlNodeRef;
+  friend class UndoManager;
+  friend std::expected<void, Error> create_doc_from_snapshot(const Doc&, const Snapshot&, Doc&);
 
   Container& container_root(std::string_view name);
   Container& container_item(ID parent);
@@ -665,6 +693,8 @@ private:
   void note_subdoc_removed(const std::shared_ptr<Doc>& doc);
   void note_subdoc_loaded(const std::shared_ptr<Doc>& doc);
   void dispatch_subdocs(TransactionState& state);
+  // A subdoc's parent item is gone when the item was deleted or no longer holds this document.
+  bool subdoc_parent_gone(const Doc& subdoc) const;
   std::shared_ptr<Doc> subdoc_at(ID item) const;
   // Yjs ContentDoc.delete: the entry keeps a document, a fresh one when its own handle goes away.
   void detach_subdoc(ID item, const Doc* self);
@@ -723,6 +753,8 @@ private:
 
   std::shared_ptr<DocLifetime> lifetime_;
   std::uint64_t client_id_;
+  // Counts the wire subdocuments this document has read, so their temporary ids differ.
+  std::uint32_t subdoc_serial_ = 0;
   bool gc_;
   std::pmr::memory_resource* memory_;
   StructStore store_;
@@ -793,6 +825,11 @@ private:
   mutable std::uint64_t marker_clock_ = 0;
   // Set while apply_update integrates a peer's structs (see applying_remote()).
   bool applying_remote_ = false;
+#if YCPP_FEATURE_UNDO
+  // Undo managers watching this document, in registration order. Yjs keeps the same set as
+  // afterTransaction listeners; cleanup asks each of them before it collects garbage.
+  std::pmr::vector<UndoManager*> undo_managers_;
+#endif
 };
 
 }

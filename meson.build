@@ -20,12 +20,14 @@ text_enabled = get_option('text').enabled()
 array_enabled = get_option('array').enabled()
 xml_enabled = get_option('xml').enabled()
 subdoc_enabled = get_option('subdoc').enabled()
+undo_enabled = get_option('undo').enabled()
 observe_deep_enabled = get_option('observe_deep').enabled()
 ycpp_config = configuration_data()
 ycpp_config.set10('YCPP_FEATURE_TEXT', text_enabled)
 ycpp_config.set10('YCPP_FEATURE_ARRAY', array_enabled)
 ycpp_config.set10('YCPP_FEATURE_XML', xml_enabled)
 ycpp_config.set10('YCPP_FEATURE_SUBDOC', subdoc_enabled)
+ycpp_config.set10('YCPP_FEATURE_UNDO', undo_enabled)
 ycpp_config.set10('YCPP_FEATURE_DEEP_OBSERVE', observe_deep_enabled)
 # Generated into <builddir>/include/ycpp/config.hpp, which include_directories('include') covers.
 subdir('include/ycpp')
@@ -77,6 +79,14 @@ endif
 
 if subdoc_enabled
   ycpp_sources += files('src/subdoc.cpp')
+endif
+
+# Snapshots are the wire form of a document's history: small, and a peer may send one, so they stay
+# compiled. The undo manager needs a hook in transaction cleanup, so a build without it pays nothing
+# for the feature at all.
+ycpp_sources += files('src/snapshot.cpp')
+if undo_enabled
+  ycpp_sources += files('src/undo_manager.cpp')
 endif
 
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))

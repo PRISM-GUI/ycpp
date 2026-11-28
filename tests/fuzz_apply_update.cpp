@@ -13,6 +13,7 @@
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
 #include "ycpp/relative_position.hpp"
+#include "ycpp/snapshot.hpp"
 #include "ycpp/text.hpp"
 
 namespace {
@@ -91,6 +92,27 @@ void check_sticky(std::span<const byte> data) {
   (void)doc.absolute_position(*position);
 }
 
+// A snapshot is another reader of untrusted bytes. What it accepts must re-encode to the same bytes
+// and compare equal to itself, and creating a document from it must not walk off the store.
+void check_snapshot(std::span<const byte> data) {
+  auto round_trips = [](const std::expected<ycpp::Snapshot, ycpp::Error>& decoded) {
+    if (!decoded.has_value()) return;
+    if (!ycpp::equal_snapshots(*decoded, *decoded)) __builtin_trap();
+  };
+  round_trips(ycpp::decode_snapshot(data));
+  round_trips(ycpp::decode_snapshot_v2(data));
+
+  const std::expected<ycpp::Snapshot, ycpp::Error> decoded = ycpp::decode_snapshot(data);
+  if (decoded.has_value()) {
+    const std::expected<ycpp::Snapshot, ycpp::Error> again =
+        ycpp::decode_snapshot(ycpp::encode_snapshot(*decoded));
+    if (!again.has_value() || !ycpp::equal_snapshots(*again, *decoded)) __builtin_trap();
+    ycpp::Doc origin(6, false);
+    ycpp::Doc target(7, false);
+    (void)ycpp::create_doc_from_snapshot(origin, *decoded, target);
+  }
+}
+
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size) {
@@ -98,6 +120,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size)
 
   check_v2(update);
   check_sticky(update);
+  check_snapshot(update);
 
   ycpp::Doc doc(1, true);
   if (!doc.apply_update(update).has_value()) {

@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -571,6 +572,73 @@ struct ObserverEntry {
   std::unique_ptr<Ctx> context;
 };
 
+// One document has one lock and one event queue, however many Python handles reach it: a subdocument
+// is wrapped again on every lookup, and an observer registered through one handle has to hear about
+// an edit made through another.
+struct DocRuntime {
+  DocMutex mutex;
+  std::deque<QueuedEvent> queue;
+  std::vector<byte> pending_before;
+  std::size_t doc_observers = 0;
+  // Set while a Python observer callback of this document runs on the current thread: pycrdt
+  // forbids writing from one. One thread delivers at a time, so an id is enough.
+  std::atomic<std::thread::id> callback_thread{};
+  // The thread currently delivering this document's queued events, empty when there is none.
+  std::thread::id draining{};
+};
+
+class LowDoc;
+
+namespace {
+
+std::mutex runtime_registry_mutex;
+std::unordered_map<const Doc*, std::weak_ptr<DocRuntime>> runtime_registry;
+
+std::shared_ptr<DocRuntime> runtime_for(const Doc* doc) {
+  const std::lock_guard<std::mutex> lock(runtime_registry_mutex);
+  std::weak_ptr<DocRuntime>& slot = runtime_registry[doc];
+  std::shared_ptr<DocRuntime> runtime = slot.lock();
+  if (runtime == nullptr) {
+    runtime = std::make_shared<DocRuntime>();
+    slot = runtime;
+  }
+  return runtime;
+}
+
+void forget_runtime(const Doc* doc, const std::shared_ptr<DocRuntime>& runtime) {
+  const std::lock_guard<std::mutex> lock(runtime_registry_mutex);
+  const auto found = runtime_registry.find(doc);
+  // Only the last handle of a document drops its entry, so an address a new document reuses never
+  // finds a block left behind by the old one.
+  if (found != runtime_registry.end() && runtime.use_count() <= 1) {
+    runtime_registry.erase(found);
+  }
+}
+
+// Observer ids are unique across every handle of every document, so the handle that delivers a
+// queued event can tell whose observer it belongs to.
+std::mutex owner_registry_mutex;
+std::unordered_map<int, LowDoc*> owner_registry;
+std::atomic<int> next_observer_id{0};
+
+void register_owner(int id, LowDoc* owner) {
+  const std::lock_guard<std::mutex> lock(owner_registry_mutex);
+  owner_registry[id] = owner;
+}
+
+void forget_owner(int id) {
+  const std::lock_guard<std::mutex> lock(owner_registry_mutex);
+  owner_registry.erase(id);
+}
+
+LowDoc* owner_of(int id) {
+  const std::lock_guard<std::mutex> lock(owner_registry_mutex);
+  const auto found = owner_registry.find(id);
+  return found == owner_registry.end() ? nullptr : found->second;
+}
+
+}
+
 class LowDoc {
   friend class LowMap;
   friend class LowArray;
@@ -580,17 +648,33 @@ class LowDoc {
   friend class LowXmlText;
 
 public:
-  LowDoc(std::uint64_t client_id, bool gc) : doc_(std::make_shared<Doc>(client_id, gc)) {}
-  // A document a parent document owns (a subdocument): the wrapper shares that lifetime.
-  explicit LowDoc(std::shared_ptr<Doc> doc) : doc_(std::move(doc)) {}
+  LowDoc(std::uint64_t client_id, bool gc)
+      : doc_(std::make_shared<Doc>(client_id, gc)), runtime_(runtime_for(doc_.get())),
+        mutex_(runtime_->mutex), queue_(runtime_->queue),
+        pending_before_(runtime_->pending_before), callback_thread_(runtime_->callback_thread),
+        draining_(runtime_->draining) {}
+  // A document a parent document owns (a subdocument): the wrapper shares that lifetime, and the
+  // lock and the queue of every other handle on that document.
+  explicit LowDoc(std::shared_ptr<Doc> doc)
+      : doc_(std::move(doc)), runtime_(runtime_for(doc_.get())), mutex_(runtime_->mutex),
+        queue_(runtime_->queue), pending_before_(runtime_->pending_before),
+        callback_thread_(runtime_->callback_thread), draining_(runtime_->draining) {}
 
   LowDoc(const LowDoc&) = delete;
   LowDoc& operator=(const LowDoc&) = delete;
 
   ~LowDoc() {
+    // Disconnecting is a mutation of the C++ document, so it happens under the same lock every other
+    // call takes: a thread inside apply_update must never see an observer array change under it.
+    const DocLock guard(mutex_);
     for (const std::unique_ptr<ObserverEntry>& entry : observers_) {
+      if (entry->kind == Kind::document && runtime_->doc_observers > 0) {
+        --runtime_->doc_observers;
+      }
+      forget_owner(entry->id);
       entry->connection.disconnect();
     }
+    forget_runtime(doc_.get(), runtime_);
   }
 
   std::uint64_t client_id() const { return doc_->client_id(); }
@@ -920,6 +1004,10 @@ public:
     DocLock guard(mutex_);
     for (auto entry = observers_.begin(); entry != observers_.end(); ++entry) {
       if ((*entry)->id == id) {
+        if ((*entry)->kind == Kind::document && runtime_->doc_observers > 0) {
+          --runtime_->doc_observers;
+        }
+        forget_owner((*entry)->id);
         (*entry)->connection.disconnect();
         observers_.erase(entry);
         return;
@@ -955,9 +1043,6 @@ public:
     });
     for (;;) {
       QueuedEvent event;
-      nb::object callback;
-      std::vector<byte> before;
-      std::vector<byte> after;
       {
         DocLock guard(mutex_);
         if (queue_.empty()) {
@@ -968,20 +1053,36 @@ public:
         }
         event = std::move(queue_.front());
         queue_.pop_front();
-        ObserverEntry* entry = find_entry(event.observer);
-        if (entry == nullptr) {
-          continue;
-        }
-        callback = entry->callback;
-        if (event.kind == Kind::document) {
-          before = pending_before_;
-          after = encode_state();
-        }
       }
-      // An observer that leaves through an exception must not leave the document read-only.
-      const CallbackScope scope(callback_thread_);
-      invoke(event, callback, before, after);
+      deliver(event);
     }
+  }
+
+  // Hands one queued event to its observer, whichever handle on this document registered it: every
+  // handle shares the queue, so the one that drains finds events that are not its own.
+  void deliver(const QueuedEvent& event) {
+    ObserverEntry* entry = find_entry(event.observer);
+    if (entry == nullptr) {
+      LowDoc* owner = owner_of(event.observer);
+      if (owner == nullptr || owner == this) {
+        return;
+      }
+      entry = owner->find_entry(event.observer);
+      if (entry == nullptr) {
+        return;
+      }
+    }
+    const nb::object callback = entry->callback;
+    std::vector<byte> before;
+    std::vector<byte> after;
+    if (event.kind == Kind::document) {
+      DocLock guard(mutex_);
+      before = pending_before_;
+      after = encode_state();
+    }
+    // An observer that leaves through an exception must not leave the document read-only.
+    const CallbackScope scope(callback_thread_);
+    invoke(event, callback, before, after);
   }
 
   // The thread that delivers a document's callbacks; empty when no thread does.
@@ -1255,7 +1356,11 @@ private:
     // The id alone is handed to ycpp, so the entry can be dropped while a queued event still names
     // it: the dispatcher simply skips an observer it no longer knows.
     auto entry = std::make_unique<ObserverEntry>();
-    entry->id = ++last_observer_;
+    entry->id = ++next_observer_id;
+    register_owner(entry->id, this);
+    if (kind == Kind::document) {
+      ++runtime_->doc_observers;
+    }
     entry->kind = kind;
     entry->callback = std::move(callback);
     entry->context = std::make_unique<Ctx>(this, entry->id);
@@ -1271,14 +1376,7 @@ private:
     return nullptr;
   }
 
-  bool has_doc_observers() const {
-    for (const std::unique_ptr<ObserverEntry>& entry : observers_) {
-      if (entry->kind == Kind::document) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool has_doc_observers() const { return runtime_->doc_observers > 0; }
 
   static nb::list delta_payload(const std::vector<Any>& delta) {
     nb::list items;
@@ -1466,17 +1564,14 @@ private:
     }
   }
 
-  DocMutex mutex_;
   std::shared_ptr<Doc> doc_;
+  std::shared_ptr<DocRuntime> runtime_;
   std::vector<std::unique_ptr<ObserverEntry>> observers_;
-  std::deque<QueuedEvent> queue_;
-  std::vector<byte> pending_before_;
-  int last_observer_ = 0;
-  // Set while a Python observer callback of this document runs on the current thread: pycrdt
-  // forbids writing from one. One thread delivers at a time, so an id is enough.
-  std::atomic<std::thread::id> callback_thread_{};
-  // The thread currently delivering this document's queued events, empty when there is none.
-  std::thread::id draining_{};
+  DocMutex& mutex_;
+  std::deque<QueuedEvent>& queue_;
+  std::vector<byte>& pending_before_;
+  std::atomic<std::thread::id>& callback_thread_;
+  std::thread::id& draining_;
 };
 
 nb::object xml_wrapper(LowDoc* doc, const XmlNodeRef& node) {
@@ -2082,12 +2177,16 @@ void LowMap::set(nb::handle key, nb::handle value) {
 void LowMap::set_doc(nb::handle key, LowDoc& value) {
   doc_->check_writable();
   const std::string_view name = to_key(key);
+  bool stored = false;
   {
     const Work work(doc_->mutex_);
     doc_->capture_before();
-    (void)ref_.set_doc(name, value.shared());
+    stored = ref_.set_doc(name, value.shared());
   }
   doc_->drain();
+  if (!stored) {
+    throw nb::value_error("a document that already has a parent cannot be stored");
+  }
 }
 
 bool LowMap::erase(nb::handle key) {
@@ -2325,7 +2424,11 @@ void LowArray::insert_doc(std::size_t index, LowDoc& value) {
   }
   doc_->drain();
   if (!inserted) {
-    throw nb::value_error("index out of bounds");
+    // insert_doc refuses a document that already has a parent; the index was already checked above
+    // only for the plain value path, so tell the two refusals apart by the index.
+    throw nb::value_error(index <= ref_.length()
+                              ? "a document that already has a parent cannot be stored"
+                              : "index out of bounds");
   }
 }
 

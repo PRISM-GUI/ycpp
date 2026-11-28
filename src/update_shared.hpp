@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "ycpp/config.hpp"
 #include "ycpp/content.hpp"
 #if YCPP_FEATURE_SUBDOC
 #include "ycpp/doc.hpp"
@@ -32,6 +33,7 @@
 #include "ycpp/update_codec.hpp"
 
 namespace ycpp {
+class Doc;
 namespace update_detail {
 
 inline constexpr std::uint64_t max_clock = std::numeric_limits<std::uint32_t>::max();
@@ -54,6 +56,32 @@ inline constexpr std::uint64_t max_structs_allowance = 64;
 inline std::uint64_t struct_limit_for(std::size_t bytes) {
   return max_structs_allowance + max_structs_per_byte * static_cast<std::uint64_t>(bytes);
 }
+
+// A subdocument on the wire costs a whole Doc, so the validating read only walks its guid and options
+// and the delivering read builds a bounded number of them, the same way struct_limit_for bounds
+// structs. A ContentDoc is about 45 bytes on the wire (a 36-character uuid guid and an empty options
+// map), so a budget of one document per 32 bytes covers a legitimate update of nothing but
+// subdocuments with room to spare, while a tiny update still cannot ask for thousands of documents.
+inline constexpr std::size_t max_subdocs_allowance = 64;
+inline constexpr std::size_t bytes_per_subdoc = 32;
+
+inline std::size_t subdoc_limit_for(std::size_t bytes) {
+  return max_subdocs_allowance + bytes / bytes_per_subdoc;
+}
+
+struct SubdocUnits {
+  explicit SubdocUnits(std::size_t limit, Doc* owner = nullptr) : limit(limit), owner(owner) {}
+
+  std::size_t limit;
+  std::size_t built = 0;
+  bool build = true;
+  Doc* owner = nullptr;
+  std::uint32_t serial = 0;
+
+  // The client id the next wire subdocument carries until its parent adopts it, when it takes the
+  // parent's own id (Yjs: subdoc.clientID = doc.clientID).
+  std::uint64_t take_client_id();
+};
 
 template <class Codec>
 inline std::expected<Codec, Error> make_update_decoder(std::span<const byte> data,
@@ -107,38 +135,50 @@ struct TextUnits {
 };
 
 #if YCPP_FEATURE_SUBDOC
-// Yjs createDocFromOpts. ycpp has no random source, so a document read off the wire gets a client id
-// derived from its guid; the parent replaces it on add whenever the subdocument still has no structs,
-// which is the usual case (Transaction cleanup sets subdoc.clientID = doc.clientID).
+inline std::uint64_t SubdocUnits::take_client_id() {
+  // Derived from the document reading the update, never from process-wide state. Without a document
+  // (decode_update) a plain counter still keeps two subdocuments of one update apart.
+  if (owner == nullptr) {
+    return ++serial;
+  }
+  return owner->next_subdoc_client_id();
+}
+
+// Yjs ContentDoc.createDocFromOpts. The options a peer writes carry gc and autoLoad; shouldLoad is
+// ORed in exactly as Yjs does, so a wire subdocument with autoLoad loads itself.
 inline std::shared_ptr<Doc> make_wire_subdoc(std::string_view guid, const Any& options,
-                                             std::pmr::memory_resource* memory) {
+                                             std::pmr::memory_resource* memory,
+                                             SubdocUnits* units) {
   bool gc = true;
   bool auto_load = false;
+  bool should_load = false;
   if (options.kind() == AnyKind::map) {
     for (const auto& [key, value] : options.as_map().entries) {
-      if (key == "gc" && value.kind() == AnyKind::boolean) {
+      if (value.kind() != AnyKind::boolean) {
+        continue;
+      }
+      if (key == "gc") {
         gc = value.as_bool();
-      } else if (key == "autoLoad" && value.kind() == AnyKind::boolean) {
+      } else if (key == "autoLoad") {
         auto_load = value.as_bool();
+      } else if (key == "shouldLoad") {
+        should_load = value.as_bool();
       }
     }
   }
-  std::uint64_t hash = 1469598103934665603ull;
-  for (const char byte : guid) {
-    hash = (hash ^ static_cast<unsigned char>(byte)) * 1099511628211ull;
-  }
-  const std::uint64_t folded = hash & ((std::uint64_t{1} << 53) - 1);
-  std::shared_ptr<Doc> doc = std::make_shared<Doc>(folded == 0 ? 1 : folded, gc, memory);
+  const std::uint64_t client = units == nullptr ? 0 : units->take_client_id();
+  std::shared_ptr<Doc> doc = std::make_shared<Doc>(client, gc, memory);
   doc->set_guid(guid);
   doc->set_auto_load(auto_load);
-  doc->set_should_load(auto_load);
+  doc->set_should_load(should_load || auto_load);
   return doc;
 }
 #endif
 
 template <class Codec>
 std::expected<Content, Error> read_content(Codec& codec, std::uint8_t kind,
-                                           TextUnits* units = nullptr) {
+                                           TextUnits* units = nullptr,
+                                           SubdocUnits* subdocs = nullptr) {
   switch (kind) {
     case 1: {
       const auto len = codec.read_len();
@@ -278,10 +318,23 @@ std::expected<Content, Error> read_content(Codec& codec, std::uint8_t kind,
         return std::unexpected(options.error());
       }
 #if YCPP_FEATURE_SUBDOC
-      std::shared_ptr<Doc> doc = make_wire_subdoc(*guid, *options, codec.memory());
+      if (subdocs != nullptr) {
+        // Both passes count, so an update that would build too many documents is refused by the
+        // validating pass and never reaches the store.
+        if (subdocs->built >= subdocs->limit) {
+          return std::unexpected(Error::malformed);
+        }
+        ++subdocs->built;
+      }
+      if (subdocs != nullptr && !subdocs->build) {
+        return Content{Boxed<ContentDoc>(
+            ContentDoc{std::move(*guid), std::move(*options), nullptr}, codec.memory())};
+      }
+      std::shared_ptr<Doc> doc = make_wire_subdoc(*guid, *options, codec.memory(), subdocs);
       return Content{Boxed<ContentDoc>(
           ContentDoc{std::move(*guid), std::move(*options), std::move(doc)}, codec.memory())};
 #else
+      (void)subdocs;
       return Content{Boxed<ContentDoc>(
           ContentDoc{std::move(*guid), std::move(*options), nullptr}, codec.memory())};
 #endif
@@ -296,7 +349,7 @@ std::expected<Content, Error> read_content(Codec& codec, std::uint8_t kind,
 template <class Codec>
 std::expected<Struct, Error> read_struct_body(Codec& codec, std::uint8_t info, std::uint64_t client,
                                               std::uint32_t clock, KeyPool& keys,
-                                              TextUnits* units) {
+                                              TextUnits* units, SubdocUnits* subdocs = nullptr) {
   const std::uint8_t kind = info & content_ref_mask;
   if (kind == gc_ref) {
     const auto len = codec.read_len();
@@ -366,7 +419,7 @@ std::expected<Struct, Error> read_struct_body(Codec& codec, std::uint8_t info, s
     }
   }
 
-  auto content = read_content(codec, kind, units);
+  auto content = read_content(codec, kind, units, subdocs);
   if (!content) {
     return std::unexpected(content.error());
   }
@@ -384,12 +437,13 @@ std::expected<Struct, Error> read_struct_body(Codec& codec, std::uint8_t info, s
 
 template <class Codec>
 std::expected<Struct, Error> read_struct(Codec& codec, std::uint64_t client, std::uint32_t clock,
-                                         KeyPool& keys, TextUnits* units = nullptr) {
+                                         KeyPool& keys, TextUnits* units = nullptr,
+                                         SubdocUnits* subdocs = nullptr) {
   const auto info = codec.read_info();
   if (!info) {
     return std::unexpected(info.error());
   }
-  return read_struct_body(codec, *info, client, clock, keys, units);
+  return read_struct_body(codec, *info, client, clock, keys, units, subdocs);
 }
 
 // readClientsStructRefs keeps the last block for a client: its clientRefs Map overwrites.
@@ -606,7 +660,8 @@ std::expected<DeleteSet, Error> read_update(Codec& codec, KeyPool& keys, StructS
                                             std::pmr::vector<std::uint64_t>* block_clients = nullptr,
                                             TextUnits* units = nullptr,
                                             std::uint64_t struct_limit =
-                                                std::numeric_limits<std::uint64_t>::max()) {
+                                                std::numeric_limits<std::uint64_t>::max(),
+                                            SubdocUnits* subdocs = nullptr) {
   const auto client_count = codec.read_raw_var_uint();
   if (!client_count) {
     return std::unexpected(client_count.error());
@@ -640,7 +695,8 @@ std::expected<DeleteSet, Error> read_update(Codec& codec, KeyPool& keys, StructS
     // but never handed to the sink: readClientsStructRefs keys its refs by client.
     const bool apply_block = keep.empty() || (index < keep.size() && keep[index] != 0);
     for (std::uint64_t struct_index = 0; struct_index < *struct_count; ++struct_index) {
-      auto value = read_struct(codec, *client, static_cast<std::uint32_t>(*clock), keys, units);
+      auto value =
+          read_struct(codec, *client, static_cast<std::uint32_t>(*clock), keys, units, subdocs);
       if (!value) {
         return std::unexpected(value.error());
       }
@@ -698,19 +754,22 @@ inline std::pmr::vector<std::uint8_t> last_blocks(
 template <class Codec>
 std::expected<DeleteSet, Error> stream_update_codec(std::span<const byte> data,
                                                     std::pmr::memory_resource* memory,
-                                                    StructSink sink, void* context) {
+                                                    StructSink sink, void* context,
+                                                    Doc* owner = nullptr) {
   KeyPool keys(memory);
   std::pmr::vector<std::uint64_t> block_clients(memory);
   TextUnits units(memory);
   const std::uint64_t struct_limit = struct_limit_for(data.size());
+  SubdocUnits subdocs(subdoc_limit_for(data.size()), owner);
+  subdocs.build = false;
   units.record = true;
   {
     auto checked = make_update_decoder<Codec>(data, memory);
     if (!checked) {
       return std::unexpected(checked.error());
     }
-    auto deletes =
-        read_update(*checked, keys, nullptr, nullptr, {}, &block_clients, &units, struct_limit);
+    auto deletes = read_update(*checked, keys, nullptr, nullptr, {}, &block_clients, &units,
+                               struct_limit, &subdocs);
     if (!deletes) {
       return std::unexpected(deletes.error());
     }
@@ -719,12 +778,14 @@ std::expected<DeleteSet, Error> stream_update_codec(std::span<const byte> data,
   // counts the first read took so no string is scanned twice.
   units.record = false;
   units.next = 0;
+  subdocs.build = true;
+  subdocs.built = 0;
   auto checked = make_update_decoder<Codec>(data, memory);
   if (!checked) {
     return std::unexpected(checked.error());
   }
   return read_update(*checked, keys, sink, context, last_blocks(block_clients, memory), nullptr,
-                     &units, struct_limit);
+                     &units, struct_limit, &subdocs);
 }
 
 // One client block as it goes out: its stored structs from `start`, then the structs of that client

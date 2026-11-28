@@ -55,8 +55,8 @@ class Map:
         from ._xml import _is_fragment
 
         if isinstance(value, _subdoc_class()):
-            if ref.contains(key):
-                ref.erase(key)
+            # A map set replaces the key itself, so nothing has to be erased first: erasing would
+            # lose the old value when the store is refused because the document already has a parent.
             ref.set_doc(key, value._doc)
             return
         if _is_fragment(value):

@@ -1,0 +1,266 @@
+{
+ "yjs": "13.6.33",
+ "scenarios": [
+  {
+   "name": "text: one insert, undo, redo",
+   "client": 6400,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "hello"
+    },
+    {
+     "op": "capture",
+     "label": "inserted"
+    },
+    {
+     "op": "undo"
+    },
+    {
+     "op": "capture",
+     "label": "undone"
+    },
+    {
+     "op": "redo"
+    },
+    {
+     "op": "capture",
+     "label": "redone"
+    }
+   ],
+   "captures": {
+    "inserted": {
+     "v1": "0101803200040101740568656c6c6f00",
+     "v2": "00000280640000010409067468656c6c6f01050101000001010000"
+    },
+    "undone": {
+     "v1": "0101803200040101740568656c6c6f018032010005",
+     "v2": "00000280640000010409067468656c6c6f010501010000010100018032010004"
+    },
+    "redone": {
+     "v1": "0102803200040101740568656c6c6f448032000568656c6c6f018032010005",
+     "v2": "000003c06400000100030400440f0b7468656c6c6f68656c6c6f01450001010000010200018032010004"
+    }
+   }
+  },
+  {
+   "name": "text: an edit that was deleted comes back at its old place",
+   "client": 6410,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "abc"
+    },
+    {
+     "op": "text.insert",
+     "index": 3,
+     "text": "def"
+    },
+    {
+     "op": "text.delete",
+     "index": 3,
+     "len": 3
+    },
+    {
+     "op": "capture",
+     "label": "edited"
+    },
+    {
+     "op": "undo"
+    },
+    {
+     "op": "capture",
+     "label": "undeleted"
+    },
+    {
+     "op": "undo"
+    },
+    {
+     "op": "capture",
+     "label": "uninserted"
+    }
+   ],
+   "captures": {
+    "edited": {
+     "v1": "01028a32000401017403616263848a320203646566018a32010303",
+     "v2": "000003ca6400010400030400840b077461626364656601430001010000010200018a32010302"
+    },
+    "undeleted": {
+     "v1": "01038a32000401017403616263848a320203646566c48a32028a320303646566018a32010303",
+     "v2": "000003ca640202040001060504008400c40e0a7461626364656664656601430101010000010300018a32010302"
+    },
+    "uninserted": {
+     "v1": "01038a32000401017403616263848a320203646566c48a32028a320303646566018a32010306",
+     "v2": "000003ca640202040001060504008400c40e0a7461626364656664656601430101010000010300018a32010305"
+    }
+   }
+  },
+  {
+   "name": "map: set then undo overwrites the restored value",
+   "client": 6420,
+   "gc": true,
+   "scope": {
+    "kind": "map",
+    "root": "m"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "map.set",
+     "key": "k",
+     "value": 1
+    },
+    {
+     "op": "map.set",
+     "key": "k",
+     "value": 2
+    },
+    {
+     "op": "capture",
+     "label": "set"
+    },
+    {
+     "op": "undo"
+    },
+    {
+     "op": "capture",
+     "label": "undone"
+    },
+    {
+     "op": "redo"
+    },
+    {
+     "op": "capture",
+     "label": "redone"
+    }
+   ],
+   "captures": {
+    "set": {
+     "v1": "01029432002801016d016b017d01a8943200017d02019432010001",
+     "v2": "000003d46400010000032800a805026d6b41000101000241000102007d017d02019432010000"
+    },
+    "undone": {
+     "v1": "01039432002801016d016b017d01a8943200017d02a8943201017d01019432010002",
+     "v2": "000003d4640102000200032800a805026d6b41000101000241010103007d017d027d01019432010001"
+    },
+    "redone": {
+     "v1": "01049432002801016d016b017d01a8943200017d02a8943201017d01a8943202017d02019432010003",
+     "v2": "000003d464020300030000032800a805026d6b41000101000241020104007d017d027d017d02019432010002"
+    }
+   }
+  },
+  {
+   "name": "array: delete then undo restores the order",
+   "client": 6430,
+   "gc": true,
+   "scope": {
+    "kind": "array",
+    "root": "a"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "array.insert",
+     "index": 0,
+     "values": [
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    {
+     "op": "array.delete",
+     "index": 1,
+     "len": 2
+    },
+    {
+     "op": "capture",
+     "label": "deleted"
+    },
+    {
+     "op": "undo"
+    },
+    {
+     "op": "capture",
+     "label": "undone"
+    }
+   ],
+   "captures": {
+    "deleted": {
+     "v1": "01039e320008010161017d01889e3200027d027d03889e3202017d04019e32010102",
+     "v2": "000003de6401020004000308008803016101010100030102010103007d017d027d037d04019e32010101"
+    },
+    "undone": {
+     "v1": "01049e320008010161017d01889e3200027d027d03889e3202017d04c89e32009e3201027d027d03019e32010102",
+     "v2": "000003de64030300044401020508008801c80301610101010004010201020104007d017d027d037d047d027d03019e32010101"
+    }
+   }
+  },
+  {
+   "name": "text: formatting is undone too",
+   "client": 6440,
+   "gc": true,
+   "scope": {
+    "kind": "text",
+    "root": "t"
+   },
+   "captureTimeout": 0,
+   "ignoreRemoteMapChanges": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "index": 0,
+     "text": "bold"
+    },
+    {
+     "op": "text.format",
+     "index": 0,
+     "len": 4,
+     "attributes": {
+      "bold": true
+     }
+    },
+    {
+     "op": "capture",
+     "label": "formatted"
+    },
+    {
+     "op": "undo"
+    },
+    {
+     "op": "capture",
+     "label": "unformatted"
+    }
+   ],
+   "captures": {
+    "formatted": {
+     "v1": "0103a832000401017404626f6c6446a8320004626f6c64047472756586a8320304626f6c64046e756c6c00",
+     "v2": "0002000203e8640101060100050400460086110d74626f6c64626f6c64626f6c6401440101010000010300787e00"
+    },
+    "unformatted": {
+     "v1": "0103a832000401017404626f6c6446a8320004626f6c64047472756586a8320304626f6c64046e756c6c01a832010402",
+     "v2": "0002000203e8640101060100050400460086110d74626f6c64626f6c64626f6c6401440101010000010300787e01a832010401"
+    }
+   }
+  }
+ ]
+}

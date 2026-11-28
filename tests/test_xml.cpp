@@ -678,3 +678,111 @@ TEST_CASE("xml fixture: Yjs rendering, bytes and events") {
     }
   }
 }
+
+// Review of b38baf4, L1: a listener disconnected from another listener's callback must not be
+// called afterwards; its Python context has already been freed by then.
+TEST_CASE("xml: a listener disconnected during dispatch is not called") {
+  Doc doc(70);
+  XmlFragmentRef fragment = doc.xml_fragment("frag");
+  REQUIRE(fragment.insert_element(0, "a").has_value());
+
+  struct Watch {
+    int first = 0;
+    int second = 0;
+    Connection* other = nullptr;
+  } watch;
+  Connection second;
+  watch.other = &second;
+  const Connection first = fragment.observe(
+      [](void* raw, const XmlEvent&) {
+        auto& state = *static_cast<Watch*>(raw);
+        ++state.first;
+        state.other->disconnect();
+      },
+      &watch);
+  second = fragment.observe([](void* raw, const XmlEvent&) { ++static_cast<Watch*>(raw)->second; },
+                           &watch);
+  REQUIRE(fragment.insert_element(1, "b").has_value());
+  CHECK(watch.first == 1);
+  CHECK(watch.second == 0);
+
+  // A listener disconnected before a transaction is not called either, and the id is freed.
+  second.disconnect();
+  REQUIRE(fragment.insert_element(2, "c").has_value());
+  CHECK(watch.first == 2);
+  CHECK(watch.second == 0);
+  CHECK_FALSE(second.connected());
+}
+
+TEST_CASE("xml: a subdocs listener disconnected during dispatch is not called") {
+  Doc parent(71);
+  struct Watch {
+    int first = 0;
+    int second = 0;
+    Connection* other = nullptr;
+  } watch;
+  Connection second;
+  watch.other = &second;
+  const Connection first = parent.observe_subdocs(
+      [](void* raw, const SubdocsEvent&) {
+        auto& state = *static_cast<Watch*>(raw);
+        ++state.first;
+        state.other->disconnect();
+      },
+      &watch);
+  second = parent.observe_subdocs(
+      [](void* raw, const SubdocsEvent&) { ++static_cast<Watch*>(raw)->second; }, &watch);
+  std::shared_ptr<Doc> child = std::make_shared<Doc>(72);
+  child->set_guid("child-guid");
+  REQUIRE(parent.map("m").set_doc("child", child));
+  CHECK(watch.first == 1);
+  CHECK(watch.second == 0);
+}
+
+// Review of b38baf4, D6: toString renders a non-string attribute as JavaScript's String() does.
+TEST_CASE("xml: attribute values render as JavaScript stringifies them") {
+  Doc doc(73);
+  XmlFragmentRef fragment = doc.xml_fragment("frag");
+  std::optional<XmlElementRef> div = fragment.insert_element(0, "div");
+  REQUIRE(div.has_value());
+  REQUIRE(div->set_attribute("a", Any{std::int64_t{3}}));
+  REQUIRE(div->set_attribute("b", Any{true}));
+  REQUIRE(div->set_attribute("c", Any{nullptr}));
+  AnyArray list;
+  list.items.push_back(Any{std::int64_t{1}});
+  list.items.push_back(Any{std::int64_t{2}});
+  REQUIRE(div->set_attribute("d", Any{list}));
+  AnyMap object;
+  object.entries.emplace_back(std::pmr::string("k"), Any{std::string_view("v")});
+  REQUIRE(div->set_attribute("e", Any{object}));
+  REQUIRE(div->set_attribute("f", Any{std::string_view("x")}));
+  CHECK(div->to_string() ==
+        "<div a=\"3\" b=\"true\" c=\"null\" d=\"1,2\" e=\"[object Object]\" f=\"x\"></div>");
+
+  // The same coercion applies to the formatting attributes of an xml text.
+  std::optional<XmlTextRef> node = fragment.insert_text(1);
+  REQUIRE(node.has_value());
+  TextRef text = node->text();
+  REQUIRE(text.insert(0, "abc").has_value());
+  AnyMap bold;
+  AnyMap bold_attributes;
+  bold_attributes.entries.emplace_back(std::pmr::string("k"), Any{list});
+  bold.entries.emplace_back(std::pmr::string("bold"), Any{bold_attributes});
+  REQUIRE(text.format(0, 3, bold).has_value());
+  CHECK(node->to_string() == "<bold k=\"1,2\">abc</bold>");
+}
+
+// Review of b38baf4, D6: toLocaleLowerCase, not an ASCII-only fold.
+TEST_CASE("xml: node names are lowercased beyond ASCII") {
+  Doc doc(74);
+  XmlFragmentRef fragment = doc.xml_fragment("frag");
+  const std::optional<XmlElementRef> latin = fragment.insert_element(0, "\xC3\x85");
+  REQUIRE(latin.has_value());
+  CHECK(latin->to_string() == "<\xC3\xA5></\xC3\xA5>");
+  const std::optional<XmlElementRef> greek = fragment.insert_element(1, "\xCE\x91");
+  REQUIRE(greek.has_value());
+  CHECK(greek->to_string() == "<\xCE\xB1></\xCE\xB1>");
+  const std::optional<XmlElementRef> cyrillic = fragment.insert_element(2, "\xD0\x90");
+  REQUIRE(cyrillic.has_value());
+  CHECK(cyrillic->to_string() == "<\xD0\xB0></\xD0\xB0>");
+}

@@ -368,6 +368,12 @@ std::optional<Slot> Doc::split_at(ID id) {
   Item right = *item;
   right.id = id;
   right.origin = ID{item->id.client, static_cast<std::uint32_t>(id.clock - 1)};
+  // splitItem shifts the redone link into the right half; the left half keeps pointing at the same
+  // item, which is now the first character only.
+  if (right.redone.has_value()) {
+    right.redone = ID{right.redone->client,
+                      static_cast<std::uint32_t>(right.redone->clock + diff)};
+  }
   right.content = content_suffix(item->content, diff, memory_);
   right.left = slot;
   right.right = next;
@@ -762,6 +768,10 @@ void Doc::gc_item(ID id, bool parent_gc) {
   if (item == nullptr || !item->deleted) {
     return;
   }
+  // tryGcDeleteSet: content an undo manager may still restore is left alone.
+  if (item->keep) {
+    return;
+  }
   const std::uint32_t length = content_length(item->content);
   if (content_kind(item->content) == ContentKind::type) {
     gc_children(item->id);
@@ -909,6 +919,10 @@ bool Doc::mergeable(Slot left, Slot right) const {
   if (head == nullptr || tail == nullptr || head->deleted != tail->deleted) {
     return false;
   }
+  // Item.mergeWith: a struct an undo manager has already redone keeps its own identity.
+  if (head->redone.has_value() || tail->redone.has_value()) {
+    return false;
+  }
   if (head->id.client != tail->id.client || head->right != right) {
     return false;
   }
@@ -939,6 +953,8 @@ void Doc::merge_into(Slot left, Slot right) {
   Item* head = std::get_if<Item>(&left_side);
   Item* tail = std::get_if<Item>(&right_side);
   merge_content(head->content, tail->content);
+  // Item.mergeWith carries the keep flag of the struct it absorbs.
+  head->keep = tail->keep;
   head->right = tail->right;
   if (head->right != no_slot) {
     if (Item* next = store_.item_at_slot(head->right)) {

@@ -2,6 +2,8 @@
 #include "ycpp/xml.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -50,18 +52,140 @@ std::string node_key(const std::optional<ID>& parent, std::string_view name, Xml
   return key;
 }
 
-// Yjs renders an attribute value through string coercion: a string stays as it is, anything else is
-// its JSON text.
-std::string attribute_text(const Any& value) {
-  return value.kind() == AnyKind::string ? std::string(value.as_string()) : to_json(value);
+// Yjs renders an attribute value by interpolating it into a template literal, which is JavaScript's
+// String(): a string as it is, a number or boolean in JavaScript's own form, an object as
+// "[object Object]", and an array as its elements joined by commas.
+std::string js_number(double value) {
+  char buffer[40];
+  const std::to_chars_result result =
+      std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general);
+  if (result.ec != std::errc()) {
+    return {};
+  }
+  return std::string(buffer, result.ptr);
+}
+
+std::string js_string(const Any& value) {
+  switch (value.kind()) {
+    case AnyKind::string:
+      return std::string(value.as_string());
+    case AnyKind::null:
+      return "null";
+    case AnyKind::undefined:
+      return "undefined";
+    case AnyKind::boolean:
+      return value.as_bool() ? "true" : "false";
+    case AnyKind::integer:
+      return std::to_string(value.as_integer());
+    case AnyKind::big_int:
+      return std::to_string(value.as_big_int());
+    case AnyKind::real:
+      return js_number(value.as_real());
+    case AnyKind::binary: {
+      std::string text;
+      for (const byte element : value.as_binary()) {
+        if (!text.empty()) {
+          text.push_back(',');
+        }
+        text.append(std::to_string(static_cast<std::uint32_t>(element)));
+      }
+      return text;
+    }
+    case AnyKind::array: {
+      std::string text;
+      for (const Any& element : value.as_array().items) {
+        if (!text.empty()) {
+          text.push_back(',');
+        }
+        // Array.prototype.toString renders a hole or a null element as nothing at all.
+        if (element.kind() != AnyKind::null && element.kind() != AnyKind::undefined) {
+          text.append(js_string(element));
+        }
+      }
+      return text;
+    }
+    case AnyKind::map:
+      return "[object Object]";
+  }
+  return {};
+}
+
+// toLocaleLowerCase for the scripts a document name or attribute realistically carries. The rest of
+// Unicode is left as it is.
+// simplify: full Unicode case folding needs a generated table; add one if a document ever needs it.
+void lower_utf8(std::string& text, std::size_t& index) {
+  const auto first = static_cast<std::uint8_t>(text[index]);
+  std::size_t length = 1;
+  std::uint32_t code = first;
+  if (first >= 0xf0) {
+    length = 4;
+    code = first & 0x07;
+  } else if (first >= 0xe0) {
+    length = 3;
+    code = first & 0x0f;
+  } else if (first >= 0xc0) {
+    length = 2;
+    code = first & 0x1f;
+  } else {
+    text[index] = static_cast<char>(std::tolower(first));
+    ++index;
+    return;
+  }
+  if (index + length > text.size()) {
+    ++index;
+    return;
+  }
+  for (std::size_t offset = 1; offset < length; ++offset) {
+    code = (code << 6) | (static_cast<std::uint8_t>(text[index + offset]) & 0x3f);
+  }
+  // The offsets below are UnicodeData.txt's simple lowercase mappings for the scripts a document
+  // name or attribute carries, as ranges of constant delta. Latin Extended-B's scattered pairs and
+  // the rest of Unicode are left alone.
+  // simplify: full Unicode case folding needs a generated table; add one if a document needs it.
+  static constexpr struct {
+    std::uint32_t first;
+    std::uint32_t last;
+    std::int32_t delta;
+  } ranges[] = {
+      {0x00c0, 0x00d6, 32},   {0x00d8, 0x00de, 32},   {0x0100, 0x0136, 1},
+      {0x0139, 0x0147, 1},    {0x014a, 0x0176, 1},    {0x0178, 0x0178, -121},
+      {0x0179, 0x017d, 1},    {0x0386, 0x0386, 38},   {0x0388, 0x038a, 37},
+      {0x038c, 0x038c, 64},   {0x038e, 0x038f, 63},   {0x0391, 0x03a1, 32},
+      {0x03a3, 0x03ab, 32},   {0x0400, 0x040f, 80},   {0x0410, 0x042f, 32},
+      {0x0460, 0x0480, 1},    {0x048a, 0x04be, 1},    {0x04c0, 0x04c0, 15},
+      {0x04c1, 0x04cd, 1},    {0x04d0, 0x04f8, 1},    {0x0531, 0x0556, 48},
+      {0x10a0, 0x10c5, 7264},
+  };
+  for (const auto& range : ranges) {
+    if (code >= range.first && code <= range.last) {
+      code = static_cast<std::uint32_t>(static_cast<std::int32_t>(code) + range.delta);
+      break;
+    }
+  }
+  const std::size_t encoded = code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+  if (encoded != length) {
+    index += length;
+    return;
+  }
+  std::size_t out = index;
+  if (code < 0x80) {
+    text[out++] = static_cast<char>(code);
+  } else if (code < 0x800) {
+    text[out++] = static_cast<char>(0xc0 | (code >> 6));
+    text[out++] = static_cast<char>(0x80 | (code & 0x3f));
+  } else {
+    text[out++] = static_cast<char>(0xe0 | (code >> 12));
+    text[out++] = static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+    text[out++] = static_cast<char>(0x80 | (code & 0x3f));
+  }
+  index += length;
 }
 
 std::string lower_text(std::string_view text) {
   std::string lowered(text);
-  for (char& character : lowered) {
-    if (character >= 'A' && character <= 'Z') {
-      character = static_cast<char>(character - 'A' + 'a');
-    }
+  std::size_t index = 0;
+  while (index < lowered.size()) {
+    lower_utf8(lowered, index);
   }
   return lowered;
 }
@@ -108,7 +232,7 @@ std::string render_run(const std::string& insert, const AnyMap& attributes) {
     std::vector<NamedAttribute> sorted;
     if (node_attributes != nullptr) {
       for (const auto& [key, value] : node_attributes->entries) {
-        sorted.push_back(NamedAttribute{std::string(key), attribute_text(value)});
+        sorted.push_back(NamedAttribute{std::string(key), js_string(value)});
       }
     }
     out.append(open_tag(name, std::move(sorted)));
@@ -132,7 +256,7 @@ std::string render_text(const std::vector<Any>& delta) {
     const AnyMap* attributes = nullptr;
     for (const auto& [key, value] : operation.as_map().entries) {
       if (key == "insert") {
-        insert = value.kind() == AnyKind::string ? std::string(value.as_string()) : to_json(value);
+        insert = js_string(value);
       } else if (key == "attributes" && value.kind() == AnyKind::map) {
         attributes = &value.as_map();
       }
@@ -308,7 +432,7 @@ std::string Doc::xml_render(std::optional<ID> parent, std::string_view name,
       }
       const std::optional<Any> value = item_any(*item, depth + 1);
       attributes.push_back(NamedAttribute{std::string(keys_.text(entry.key_slot)),
-                                          value.has_value() ? attribute_text(*value) : std::string()});
+                                          value.has_value() ? js_string(*value) : std::string()});
     }
   }
   std::string out = open_tag(node_name, std::move(attributes));
@@ -342,13 +466,13 @@ void Doc::dispatch_xml_changes(const TransactionState& state) {
         break;
       }
     }
-    std::vector<std::pair<XmlObserver, void*>> handlers;
+    std::vector<XmlObserverEntry> handlers;
     for (const XmlObserverEntry& observer : snapshot) {
       if (observer.handler == nullptr || observer.parent != type.parent ||
           (!type.parent.has_value() && observer.name != type.name)) {
         continue;
       }
-      handlers.emplace_back(observer.handler, observer.context);
+      handlers.push_back(observer);
     }
     if (handlers.empty()) {
       continue;
@@ -385,8 +509,11 @@ void Doc::dispatch_xml_changes(const TransactionState& state) {
       }
     }
     event.keys = map_changes(state, type.parent, type.name);
-    for (const auto& [handler, context] : handlers) {
-      handler(context, event);
+    for (const XmlObserverEntry& handler : handlers) {
+      if (!observer_registered(handler.id)) {
+        continue;
+      }
+      handler.handler(handler.context, event);
       if (lifetime->doc == nullptr) {
         return;
       }

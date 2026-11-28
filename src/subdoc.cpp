@@ -93,6 +93,37 @@ std::vector<std::shared_ptr<Doc>> Doc::get_subdocs() const {
   return std::vector<std::shared_ptr<Doc>>(subdocs_.begin(), subdocs_.end());
 }
 
+bool Doc::is_ancestor_of(const Doc& other) const {
+  const Doc* current = &other;
+  for (;;) {
+    if (current == this) {
+      return true;
+    }
+    const std::shared_ptr<DocLifetime> lifetime = current->parent_lifetime_.lock();
+    if (!lifetime || lifetime->doc == nullptr) {
+      return false;
+    }
+    current = lifetime->doc;
+  }
+}
+
+std::uint64_t Doc::next_subdoc_client_id() {
+  // The id only has to survive until the parent adopts the document, so mixing this document's own
+  // id with a counter is enough: two subdocuments read by one peer differ, and two peers reading the
+  // same update differ as long as their ids do. 53 bits keep it inside a JS number.
+  const std::uint64_t mixed = client_id_ * 0x9E3779B97F4A7C15ull + (++subdoc_serial_);
+  const std::uint64_t id = mixed & ((std::uint64_t{1} << 53) - 1);
+  return id == 0 ? 1 : id;
+}
+
+bool Doc::subdoc_parent_gone(const Doc& subdoc) const {
+  if (!subdoc.parent_item_.has_value()) {
+    return false;
+  }
+  const Item* item = store_.item_at(*subdoc.parent_item_);
+  return item == nullptr || item->deleted;
+}
+
 std::vector<std::string> Doc::get_subdoc_guids() const {
   std::vector<std::string> guids;
   for (const std::shared_ptr<Doc>& subdoc : subdocs_) {
@@ -156,19 +187,23 @@ void Doc::detach_subdoc(ID id, const Doc* self) {
   if (!item->deleted) {
     note_subdoc_added(replacement);
   }
-  if (previous.get() == self) {
+  if (previous.get() == self && !item->deleted) {
     note_subdoc_removed(previous);
   }
 }
 
 void Doc::dispatch_subdocs(TransactionState& state) {
+  // Yjs ContentDoc.delete: a subdoc deleted in the transaction that added it never reports "added".
+  for (auto added = state.subdocs_added.begin(); added != state.subdocs_added.end();) {
+    if (*added == nullptr || subdoc_parent_gone(**added)) {
+      added = state.subdocs_added.erase(added);
+    } else {
+      ++added;
+    }
+  }
   // Deleted entries leave the set the same way destroy() does, but they never ran through it.
   for (const std::shared_ptr<Doc>& subdoc : subdocs_) {
-    if (!subdoc->parent_item_.has_value()) {
-      continue;
-    }
-    const Item* item = store_.item_at(*subdoc->parent_item_);
-    if (item != nullptr && !item->deleted) {
+    if (!subdoc_parent_gone(*subdoc)) {
       continue;
     }
     const auto added = std::find(state.subdocs_added.begin(), state.subdocs_added.end(), subdoc);
@@ -213,7 +248,7 @@ void Doc::dispatch_subdocs(TransactionState& state) {
                                                          subdocs_observers_.end(), memory_);
     const std::shared_ptr<DocLifetime> guard = lifetime_;
     for (const SubdocsObserverEntry& observer : snapshot) {
-      if (observer.handler == nullptr) {
+      if (observer.handler == nullptr || !observer_registered(observer.id)) {
         continue;
       }
       const SubdocsEvent event{state.subdocs_added, state.subdocs_removed, state.subdocs_loaded};
@@ -223,19 +258,21 @@ void Doc::dispatch_subdocs(TransactionState& state) {
       }
     }
   }
-  for (const std::shared_ptr<Doc>& subdoc : state.subdocs_removed) {
+  // Yjs cleanupTransactions destroys every removed subdoc, cascading into its own subtree; the
+  // entry in its parent item then holds a fresh, empty handle (detach_subdoc builds it).
+  const std::vector<std::shared_ptr<Doc>> removed(state.subdocs_removed.begin(),
+                                                  state.subdocs_removed.end());
+  for (const std::shared_ptr<Doc>& subdoc : removed) {
     if (subdoc != nullptr) {
-      // The handle outlives its entry: it keeps working on its own, so only the link to a parent
-      // item that is gone is dropped. Yjs calls destroy() here, which swaps in a fresh handle.
-      subdoc->parent_item_.reset();
-      subdoc->parent_lifetime_.reset();
+      subdoc->destroy();
     }
   }
 }
 
 bool MapRef::set_doc(std::string_view key, const std::shared_ptr<Doc>& doc) {
   Doc* owner = this->doc();
-  if (owner == nullptr || doc == nullptr || doc->parent_item().has_value()) {
+  if (owner == nullptr || doc == nullptr || doc->parent_item().has_value() ||
+      doc->is_ancestor_of(*owner)) {
     return false;
   }
   if (!utf8::is_valid(key)) {
@@ -257,7 +294,8 @@ std::shared_ptr<Doc> MapRef::child_doc(std::string_view key) const {
 
 bool ArrayRef::insert_doc(std::size_t index, const std::shared_ptr<Doc>& doc) {
   Doc* owner = this->doc();
-  if (owner == nullptr || doc == nullptr || doc->parent_item().has_value()) {
+  if (owner == nullptr || doc == nullptr || doc->parent_item().has_value() ||
+      doc->is_ancestor_of(*owner)) {
     return false;
   }
   Doc::Container& box = owner->sequence_container(parent_, name_);

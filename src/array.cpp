@@ -305,16 +305,19 @@ void Doc::dispatch_array_changes(const TransactionState& state) {
       continue;
     }
     const std::vector<Any> delta = ArrayRef::delta(*this, *box, state.before, state.deletes);
-    std::vector<std::pair<ArrayObserver, void*>> handlers;
+    std::vector<ArrayObserverEntry> handlers;
     for (const ArrayObserverEntry& entry : array_observers_) {
       if (entry.parent == change.parent && entry.name == change.name && entry.handler != nullptr) {
-        handlers.emplace_back(entry.handler, entry.context);
+        handlers.push_back(entry);
       }
     }
     // Holding the control block keeps it valid if a callback destroys the document.
     const std::shared_ptr<DocLifetime> lifetime = lifetime_;
-    for (const auto& handler : handlers) {
-      handler.first(handler.second, delta);
+    for (const ArrayObserverEntry& handler : handlers) {
+      if (!observer_registered(handler.id)) {
+        continue;
+      }
+      handler.handler(handler.context, delta);
       if (lifetime->doc == nullptr) {
         return;
       }

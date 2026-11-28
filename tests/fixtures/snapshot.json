@@ -1,0 +1,342 @@
+{
+ "yjs": "13.6.33",
+ "scenarios": [
+  {
+   "name": "text with a delete, snapshots before and after",
+   "client": 6100,
+   "gc": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "root": "t",
+     "index": 0,
+     "text": "hello world"
+    },
+    {
+     "op": "snapshot",
+     "label": "filled"
+    },
+    {
+     "op": "update",
+     "label": "filled"
+    },
+    {
+     "op": "text.delete",
+     "root": "t",
+     "index": 5,
+     "len": 6
+    },
+    {
+     "op": "snapshot",
+     "label": "trimmed"
+    },
+    {
+     "op": "update",
+     "label": "trimmed"
+    },
+    {
+     "op": "text.insert",
+     "root": "t",
+     "index": 5,
+     "text": " again"
+    }
+   ],
+   "snapshots": {
+    "filled": {
+     "v1": "0001d42f0b",
+     "v2": "0001d42f0b",
+     "sv": [
+      [
+       6100,
+       11
+      ]
+     ],
+     "ds": []
+    },
+    "trimmed": {
+     "v1": "01d42f01050601d42f0b",
+     "v2": "01d42f01050501d42f0b",
+     "sv": [
+      [
+       6100,
+       11
+      ]
+     ],
+     "ds": [
+      [
+       6100,
+       [
+        [
+         5,
+         6
+        ]
+       ]
+      ]
+     ]
+    }
+   },
+   "updates": {
+    "filled": {
+     "v1": "0101d42f00040101740b68656c6c6f20776f726c6400",
+     "v2": "000002945f000001040f0c7468656c6c6f20776f726c64010b0101000001010000"
+    },
+    "trimmed": {
+     "v1": "0102d42f00040101740568656c6c6f84d42f040620776f726c6401d42f010506",
+     "v2": "000003d45f0001080003040084100c7468656c6c6f20776f726c640105060101000001020001d42f010505"
+    }
+   },
+   "contains": [
+    [
+     "filled",
+     "filled",
+     true
+    ],
+    [
+     "trimmed",
+     "filled",
+     true
+    ],
+    [
+     "filled",
+     "trimmed",
+     false
+    ],
+    [
+     "trimmed",
+     "trimmed",
+     true
+    ]
+   ]
+  },
+  {
+   "name": "two clients, deletions on both",
+   "client": 6200,
+   "gc": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "root": "t",
+     "index": 0,
+     "text": "abcdef"
+    },
+    {
+     "op": "snapshot",
+     "label": "one"
+    },
+    {
+     "op": "array.insert",
+     "root": "a",
+     "index": 0,
+     "values": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "op": "map.set",
+     "root": "m",
+     "key": "k",
+     "value": "v"
+    },
+    {
+     "op": "snapshot",
+     "label": "two"
+    },
+    {
+     "op": "text.delete",
+     "root": "t",
+     "index": 1,
+     "len": 2
+    },
+    {
+     "op": "array.delete",
+     "root": "a",
+     "index": 1,
+     "len": 1
+    },
+    {
+     "op": "map.delete",
+     "root": "m",
+     "key": "k"
+    },
+    {
+     "op": "update",
+     "label": "three"
+    },
+    {
+     "op": "snapshot",
+     "label": "three"
+    }
+   ],
+   "snapshots": {
+    "one": {
+     "v1": "0001b83006",
+     "v2": "0001b83006",
+     "sv": [
+      [
+       6200,
+       6
+      ]
+     ],
+     "ds": []
+    },
+    "two": {
+     "v1": "0001b8300a",
+     "v2": "0001b8300a",
+     "sv": [
+      [
+       6200,
+       10
+      ]
+     ],
+     "ds": []
+    },
+    "three": {
+     "v1": "01b8300301020701090101b8300a",
+     "v2": "01b8300301010400010001b8300a",
+     "sv": [
+      [
+       6200,
+       10
+      ]
+     ],
+     "ds": [
+      [
+       6200,
+       [
+        [
+         1,
+         2
+        ],
+        [
+         7,
+         1
+        ],
+        [
+         9,
+         1
+        ]
+       ]
+      ]
+     ]
+    }
+   },
+   "updates": {
+    "three": {
+     "v1": "0107b8300004010174016184b8300002626384b830020364656608010161017d0188b83006017d0288b83007017d032801016d016b0177017601b83003010207010901",
+     "v2": "000003f8600304000408020009040084010800880128110a74616263646566616d6b4100020341010101000241020107007d017d027d0377017601b83003010104000100"
+    }
+   },
+   "contains": [
+    [
+     "one",
+     "three",
+     false
+    ],
+    [
+     "two",
+     "three",
+     false
+    ],
+    [
+     "three",
+     "three",
+     true
+    ]
+   ]
+  },
+  {
+   "name": "formatted text: the formats are items too",
+   "client": 6300,
+   "gc": false,
+   "ops": [
+    {
+     "op": "text.insert",
+     "root": "t",
+     "index": 0,
+     "text": "bold"
+    },
+    {
+     "op": "text.format",
+     "root": "t",
+     "index": 0,
+     "len": 4,
+     "attributes": {
+      "bold": true
+     }
+    },
+    {
+     "op": "snapshot",
+     "label": "bold"
+    },
+    {
+     "op": "update",
+     "label": "bold"
+    },
+    {
+     "op": "text.delete",
+     "root": "t",
+     "index": 0,
+     "len": 4
+    },
+    {
+     "op": "snapshot",
+     "label": "empty"
+    }
+   ],
+   "snapshots": {
+    "bold": {
+     "v1": "00019c3106",
+     "v2": "00019c3106",
+     "sv": [
+      [
+       6300,
+       6
+      ]
+     ],
+     "ds": []
+    },
+    "empty": {
+     "v1": "019c31010006019c3106",
+     "v2": "019c31010005019c3106",
+     "sv": [
+      [
+       6300,
+       6
+      ]
+     ],
+     "ds": [
+      [
+       6300,
+       [
+        [
+         0,
+         6
+        ]
+       ]
+      ]
+     ]
+    }
+   },
+   "updates": {
+    "bold": {
+     "v1": "01039c31000401017404626f6c64469c310004626f6c640474727565869c310304626f6c64046e756c6c00",
+     "v2": "0002000203dc620101060100050400460086110d74626f6c64626f6c64626f6c6401440101010000010300787e00"
+    }
+   },
+   "contains": [
+    [
+     "bold",
+     "bold",
+     true
+    ],
+    [
+     "empty",
+     "bold",
+     true
+    ]
+   ]
+  }
+ ]
+}

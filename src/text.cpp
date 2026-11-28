@@ -1010,18 +1010,21 @@ void Doc::dispatch_text_changes(const TransactionState& state) {
       continue;
     }
     const std::vector<Any> delta = TextRef::delta(*this, *box, state.before, state.deletes);
-    // A callback may observe or disconnect: dispatch over a snapshot, as Yjs does, and one
-    // disconnected mid-dispatch is still called once.
-    std::vector<std::pair<TextObserver, void*>> handlers;
+    // A callback may observe or disconnect: dispatch over a snapshot, as Yjs does, and skip one
+    // disconnected before its turn so a callback whose context was freed is never called.
+    std::vector<TextObserverEntry> handlers;
     for (const TextObserverEntry& entry : text_observers_) {
       if (entry.parent == change.parent && entry.name == change.name && entry.handler != nullptr) {
-        handlers.emplace_back(entry.handler, entry.context);
+        handlers.push_back(entry);
       }
     }
     // Holding the control block keeps it valid if a callback destroys the document.
     const std::shared_ptr<DocLifetime> lifetime = lifetime_;
-    for (const auto& handler : handlers) {
-      handler.first(handler.second, delta);
+    for (const TextObserverEntry& handler : handlers) {
+      if (!observer_registered(handler.id)) {
+        continue;
+      }
+      handler.handler(handler.context, delta);
       if (lifetime->doc == nullptr) {
         return;
       }

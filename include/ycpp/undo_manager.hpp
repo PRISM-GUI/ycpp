@@ -1,0 +1,166 @@
+// yjs/src/utils/UndoManager.js
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory_resource>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "ycpp/any.hpp"
+#include "ycpp/delete_set.hpp"
+#include "ycpp/doc.hpp"
+#include "ycpp/id.hpp"
+
+namespace ycpp {
+
+struct Item;
+
+// One undo step: what it deletes to undo, and what it must put back. Yjs StackItem.
+struct StackItem {
+  StackItem() = default;
+  explicit StackItem(std::pmr::memory_resource* memory);
+  StackItem(DeleteSet deletions, DeleteSet insertions,
+            std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
+
+  DeleteSet deletions;
+  DeleteSet insertions;
+  // Yjs's meta Map<string, any>; the undo manager leaves it empty and a caller fills it.
+  AnyMap meta;
+
+  // Yjs StackItem.merge: union the two items, then fold their meta. Without a handler a key the left
+  // item already has keeps the left value, and `this` receives the result.
+  void merge(const StackItem& other);
+  static StackItem merge(const StackItem& left, const StackItem& right,
+                         AnyMap (*meta_handler)(void* context, const AnyMap& left,
+                                                const AnyMap& right) = nullptr,
+                         void* context = nullptr);
+};
+
+enum class StackItemType { undo, redo };
+
+// Yjs's 'stack-item-added' / '-popped' / '-updated' and 'stack-cleared' payloads.
+enum class StackEventKind { added, popped, updated, cleared };
+
+struct StackEvent {
+  StackEventKind kind = StackEventKind::added;
+  const StackItem* stack_item = nullptr;
+  StackItemType type = StackItemType::undo;
+  const Any* origin = nullptr;
+};
+
+using StackObserver = void (*)(void* context, const StackEvent& event);
+
+// The type a scope names: a root type by name, or a nested type by the item that holds it.
+struct TypeScope {
+  std::optional<ID> parent;
+  std::pmr::string name;
+
+  bool operator==(const TypeScope&) const = default;
+};
+
+struct StackObserverEntry {
+  std::uint64_t id = 0;
+  StackObserver handler = nullptr;
+  void* context = nullptr;
+};
+
+// The two Yjs filters, as C callbacks over the document: captureTransaction decides whether a
+// transaction enters the stack, deleteFilter whether a struct the undo would delete may be.
+using CaptureTransaction = bool (*)(void* context, const Doc& doc, const Any& origin);
+using DeleteFilter = bool (*)(void* context, const ID& id);
+
+// yjs/src/utils/UndoManager.js: records what a scope deletes, and puts it back on undo. Undo runs
+// through the document's own transaction, so peers receive it like any other edit.
+// UndoManager options. At namespace scope, not nested: a nested aggregate's default member
+// initializers cannot be read from a default argument inside the enclosing class.
+struct UndoOptions {
+  // How long two edits stay in one stack item: a write less than this after the previous one is
+  // folded into it. Yjs captureTimeout, in milliseconds.
+  std::uint64_t capture_timeout = 500;
+  // A map value the peer replaced is not put back by undo; Yjs ignoreRemoteMapChanges.
+  bool ignore_remote_map_changes = false;
+  // Yjs getUnixTime(), in milliseconds. Injected so a test can drive capture timeout without
+  // sleeping; null reads a monotonic clock.
+  std::uint64_t (*now)(void* context) = nullptr;
+  void* now_context = nullptr;
+};
+
+class UndoManager {
+public:
+  explicit UndoManager(Doc& doc, UndoOptions options = UndoOptions{});
+  UndoManager(const UndoManager&) = delete;
+  UndoManager& operator=(const UndoManager&) = delete;
+  ~UndoManager();
+
+  // The type a scope names: a root type by name, or a nested type by the item that holds it. The
+  // document itself is a scope of its own, which add_to_scope(Doc&) records.
+  void add_to_scope(std::optional<ID> parent, std::string_view name);
+  // Yjs getDeepChildrenTypes: the type and every type nested in it.
+  void add_to_scope(Doc& doc);
+  void expand_scope(std::optional<ID> parent, std::string_view name);
+
+  // Origins the manager records. Yjs starts with {null}, the origin of a write with none, which is
+  // what a local edit has.
+  void add_tracked_origin(const Any& origin);
+  void remove_tracked_origin(const Any& origin);
+
+  void set_capture_transaction(CaptureTransaction filter, void* context = nullptr);
+  void set_delete_filter(DeleteFilter filter, void* context = nullptr);
+
+  // What undo and redo pass as the transaction origin, so an observer can tell an undo from a local
+  // edit: the same value for one manager, and a different one for each.
+  const Any& origin() const { return origin_; }
+
+  bool can_undo() const { return !undo_stack_.empty(); }
+  bool can_redo() const { return !redo_stack_.empty(); }
+  std::span<const StackItem> undo_stack() const { return undo_stack_; }
+  std::span<const StackItem> redo_stack() const { return redo_stack_; }
+
+  // False when there was nothing to undo, or when the step changed nothing: Yjs only pops an item it
+  // performed.
+  bool undo();
+  bool redo();
+  void clear(bool clear_undo = true, bool clear_redo = true);
+  // Yjs stopCapturing: the next edit starts a new stack item.
+  void stop_capturing();
+
+  // Yjs 'stack-item-*' events. The id undoes the registration; unlike document observers these
+  // hang off the manager, so a Connection would be tied to the wrong lifetime.
+  std::uint64_t observe(StackObserver observer, void* context = nullptr);
+  void remove_observer(std::uint64_t id);
+
+private:
+  friend class Doc;
+
+  // Yjs afterTransactionHandler. Called by the document during transaction cleanup, before garbage
+  // collection, so a struct the manager keeps is still there.
+  void after_transaction(Doc& doc, Doc::TransactionState& state);
+
+  bool in_scope(const Doc& doc, std::optional<ID> parent, std::string_view name) const;
+  bool holds(const Doc& doc, const Item& item) const;
+  void keep(const Doc& doc, const Item& item);
+
+  Doc* doc_ = nullptr;
+  UndoOptions options_;
+  std::pmr::vector<TypeScope> scope_;
+  std::pmr::vector<Any> tracked_origins_;
+  CaptureTransaction capture_transaction_ = nullptr;
+  void* capture_context_ = nullptr;
+  DeleteFilter delete_filter_ = nullptr;
+  void* delete_context_ = nullptr;
+  std::pmr::vector<StackItem> undo_stack_;
+  std::pmr::vector<StackItem> redo_stack_;
+  // A stack item being applied, visible to observers through the popped event. Yjs currStackItem.
+  const StackItem* current_ = nullptr;
+  std::uint64_t last_change_ = 0;
+  bool undoing_ = false;
+  bool redoing_ = false;
+  Any origin_;
+  std::pmr::vector<StackObserverEntry> observers_;
+  std::uint64_t last_observer_ = 0;
+};
+
+}

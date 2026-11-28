@@ -5,6 +5,8 @@
 #include "ycpp/text.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <iterator>
 #include <new>
@@ -16,6 +18,9 @@
 #include "ycpp/content.hpp"
 #include "ycpp/item.hpp"
 #include "ycpp/update.hpp"
+#if YCPP_FEATURE_UNDO
+#include "ycpp/undo_manager.hpp"
+#endif
 
 #include "update_shared.hpp"
 
@@ -83,6 +88,7 @@ void Doc::invalidate_deletes() const { deletes_valid_ = false; }
 Doc::Doc(Doc&& other) noexcept
     : lifetime_(std::move(other.lifetime_)),
       client_id_(other.client_id_),
+      subdoc_serial_(other.subdoc_serial_),
       gc_(other.gc_),
       memory_(other.memory_),
       store_(std::move(other.store_)),
@@ -103,9 +109,32 @@ Doc::Doc(Doc&& other) noexcept
       no_origin_(),
       map_observers_(std::move(other.map_observers_)),
       text_observers_(std::move(other.text_observers_)),
+      array_observers_(std::move(other.array_observers_)),
+#if YCPP_FEATURE_DEEP_OBSERVE
+      deep_observers_(std::move(other.deep_observers_)),
+#endif
+#if YCPP_FEATURE_XML
+      xml_observers_(std::move(other.xml_observers_)),
+#endif
+#if YCPP_FEATURE_SUBDOC
+      subdocs_(std::move(other.subdocs_)),
+      subdocs_observers_(std::move(other.subdocs_observers_)),
+      guid_(std::move(other.guid_)),
+      parent_item_(other.parent_item_),
+      parent_lifetime_(std::move(other.parent_lifetime_)),
+      should_load_(other.should_load_),
+      auto_load_(other.auto_load_),
+      destroyed_(other.destroyed_),
+#endif
       observers_(std::move(other.observers_)),
       last_observer_(other.last_observer_),
-      marker_clock_(other.marker_clock_) {
+      marker_clock_(other.marker_clock_),
+      applying_remote_(other.applying_remote_)
+#if YCPP_FEATURE_UNDO
+      ,
+      undo_managers_(std::move(other.undo_managers_))
+#endif
+{
   lifetime_->doc = this;
   // A key index points at the document's pool, whose address just changed with the document.
   for (const std::unique_ptr<Container>& box : containers_) {
@@ -203,27 +232,57 @@ void Doc::remove_observer(std::uint64_t id) {
     deep_observers_.erase(deep);
   }
 #endif
+#if YCPP_FEATURE_XML
+  const auto typed = std::find_if(xml_observers_.begin(), xml_observers_.end(),
+                                  [id](const XmlObserverEntry& observer) {
+                                    return observer.id == id;
+                                  });
+  if (typed != xml_observers_.end()) {
+    xml_observers_.erase(typed);
+  }
+#endif
+#if YCPP_FEATURE_SUBDOC
+  const auto subdocs = std::find_if(subdocs_observers_.begin(), subdocs_observers_.end(),
+                                    [id](const SubdocsObserverEntry& observer) {
+                                      return observer.id == id;
+                                    });
+  if (subdocs != subdocs_observers_.end()) {
+    subdocs_observers_.erase(subdocs);
+  }
+#endif
+}
+
+namespace {
+
+template <class Entry>
+bool holds_observer(const std::pmr::vector<Entry>& entries, std::uint64_t id) {
+  for (const Entry& entry : entries) {
+    if (entry.id == id) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }
 
 bool Doc::observer_registered(std::uint64_t id) const {
-  const auto found = std::find_if(observers_.begin(), observers_.end(),
-                                  [id](const Observer& observer) { return observer.id == id; });
-  if (found != observers_.end()) {
-    return true;
-  }
-  const auto mapped = std::find_if(map_observers_.begin(), map_observers_.end(),
-                                   [id](const MapObserverEntry& observer) {
-                                     return observer.id == id;
-                                   });
-  if (mapped != map_observers_.end()) {
+  if (holds_observer(observers_, id) || holds_observer(map_observers_, id) ||
+      holds_observer(text_observers_, id) || holds_observer(array_observers_, id)) {
     return true;
   }
 #if YCPP_FEATURE_DEEP_OBSERVE
-  const auto deep = std::find_if(deep_observers_.begin(), deep_observers_.end(),
-                                 [id](const DeepObserverEntry& observer) {
-                                   return observer.id == id;
-                                 });
-  return deep != deep_observers_.end();
+  if (holds_observer(deep_observers_, id)) {
+    return true;
+  }
+#endif
+#if YCPP_FEATURE_XML
+  if (holds_observer(xml_observers_, id)) {
+    return true;
+  }
+#endif
+#if YCPP_FEATURE_SUBDOC
+  return holds_observer(subdocs_observers_, id);
 #else
   return false;
 #endif
@@ -234,13 +293,14 @@ void Doc::notify(std::span<const byte> update) {
     return;
   }
   // Dispatch over a snapshot: a handler may add or remove listeners, and the vector must not move
-  // under the loop. A listener removed before its turn is skipped, as Yjs's array copy does.
+  // under the loop. A listener disconnected before its turn is skipped, so a callback that freed
+  // its context is never called with it.
   const std::pmr::vector<Observer> snapshot(observers_.begin(), observers_.end(), memory_);
   // Holding the control block keeps it alive if a handler destroys the document, so the check below
   // is safe; without it the loop would keep calling into freed state.
   const std::shared_ptr<DocLifetime> lifetime = lifetime_;
   for (const Observer& observer : snapshot) {
-    if (observer.handler != nullptr) {
+    if (observer.handler != nullptr && observer_registered(observer.id)) {
       observer.handler(observer.context, update);
       if (lifetime->doc == nullptr) {
         return;
@@ -316,7 +376,7 @@ std::expected<void, Error> Doc::apply_streamed(std::span<const byte> update) {
             break;
         }
       },
-      &streamed);
+      &streamed, this);
   if (!deletes) {
     // stream_update validated the bytes before handing over any struct, so nothing was applied.
     applying_remote_ = was_applying;
@@ -1144,6 +1204,15 @@ void Doc::run_cleanup(TransactionState& state) {
 }
 
 void Doc::finish_cleanup(TransactionState& state) {
+#if YCPP_FEATURE_UNDO
+  // Yjs runs afterTransaction listeners here: after the observers, and before garbage collection,
+  // because an undo manager marks the content it still refers to as kept (Yjs Item.keep) right
+  // there. A transaction one of them opens is queued behind this one and cleaned up by the outer
+  // loop, as Yjs's transactionCleanups queue does.
+  for (UndoManager* manager : undo_managers_) {
+    manager->after_transaction(*this, state);
+  }
+#endif
   // Encoded after the dispatch, so an observer registered while it ran still gets the bytes, and
   // before the garbage collection, which would rewrite the structs the encoder walks.
   std::vector<byte> update;
@@ -1478,7 +1547,8 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
     }
     for (const DeepObserverEntry& observer : snapshot) {
       if (observer.handler == nullptr || observer.parent != scope.parent ||
-          (!scope.parent.has_value() && observer.name != scope.name)) {
+          (!scope.parent.has_value() && observer.name != scope.name) ||
+          !observer_registered(observer.id)) {
         continue;
       }
       std::pmr::vector<Event> events(memory_);
@@ -1654,7 +1724,8 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
     }
     for (const MapObserverEntry& observer : snapshot) {
       if (observer.handler == nullptr || observer.parent != type.parent ||
-          (!type.parent.has_value() && observer.name != type.name)) {
+          (!type.parent.has_value() && observer.name != type.name) ||
+          !observer_registered(observer.id)) {
         continue;
       }
       const std::pmr::vector<MapChange> changes = map_changes(state, type.parent, type.name);

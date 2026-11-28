@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory_resource>
 #include <optional>
 #include <span>
@@ -91,7 +92,14 @@ public:
 
 private:
   StructReader(Codec codec, std::pmr::memory_resource* memory, bool filter_skips)
-      : codec_(std::move(codec)), keys_(memory), filter_skips_(filter_skips) {}
+      : codec_(std::move(codec)),
+        keys_(memory),
+        filter_skips_(filter_skips),
+        subdocs_(std::numeric_limits<std::size_t>::max()) {
+    // Converting and merging only re-encode a ContentDoc from its guid and options, so a document is
+    // never delivered and never has to exist: no budget, and none is built.
+    subdocs_.build = false;
+  }
 
   std::expected<void, Error> next_struct() {
     while (structs_left_ == 0) {
@@ -127,7 +135,7 @@ private:
     if (!info) {
       return std::unexpected(Error::malformed);
     }
-    auto value = read_struct_body(codec_, *info, client_, clock_, keys_, nullptr);
+    auto value = read_struct_body(codec_, *info, client_, clock_, keys_, nullptr, &subdocs_);
     if (!value) {
       return std::unexpected(value.error());
     }
@@ -150,6 +158,7 @@ private:
   std::uint32_t clock_ = 0;
   std::uint64_t decoded_ = 0;
   std::uint64_t struct_limit_ = 0;
+  update_detail::SubdocUnits subdocs_;
   std::optional<Struct> current_;
 };
 

@@ -116,7 +116,8 @@ public:
   // A stable identity within the document, for maps and sets of nodes.
   std::string key() const;
 
-  // YXmlElement.toString: a lowercased tag, attributes sorted by key, then the children.
+  // YXmlElement.toString: a lowercased tag, attributes sorted by key, then the children. Like Yjs,
+  // the text and attribute values are not escaped, so this is a rendering and not well-formed XML.
   std::string to_string() const;
 
   Connection observe(XmlObserver observer, void* context = nullptr);

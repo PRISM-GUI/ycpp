@@ -38,6 +38,12 @@ struct Item {
   Slot left = no_slot;
   Slot right = no_slot;
   bool deleted = false;
+  // Yjs Item.redone: the id of the item the undo manager wrote in its place after it was undone.
+  // Redo, relative positions and the undo walks follow this link instead of the deleted struct.
+  std::optional<ID> redone;
+  // Yjs Item.keep: set on everything an undo manager still refers to, so cleanup neither merges it
+  // away nor throws its content out.
+  bool keep = false;
 };
 
 struct Gc {
