@@ -759,6 +759,16 @@ TEST_CASE("xml: attribute values render as JavaScript stringifies them") {
   CHECK(div->to_string() ==
         "<div a=\"3\" b=\"true\" c=\"null\" d=\"1,2\" e=\"[object Object]\" f=\"x\"></div>");
 
+  // Numbers as JavaScript's String() writes them: no exponent below 1e21, shortest digits.
+  std::optional<XmlElementRef> nums = fragment.insert_element(1, "n");
+  REQUIRE(nums.has_value());
+  REQUIRE(nums->set_attribute("a", Any{1e20}));
+  REQUIRE(nums->set_attribute("b", Any{1e21}));
+  REQUIRE(nums->set_attribute("c", Any{0.1}));
+  REQUIRE(nums->set_attribute("d", Any{-1.5e-7}));
+  CHECK(nums->to_string() ==
+        "<n a=\"100000000000000000000\" b=\"1e+21\" c=\"0.1\" d=\"-1.5e-7\"></n>");
+
   // The same coercion applies to the formatting attributes of an xml text.
   std::optional<XmlTextRef> node = fragment.insert_text(1);
   REQUIRE(node.has_value());

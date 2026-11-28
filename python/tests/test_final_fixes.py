@@ -197,7 +197,7 @@ def test_a_deep_observer_sees_the_undo_origin():
 
 
 def test_unobserving_while_another_thread_delivers():
-    if sys._is_gil_enabled():
+    if getattr(sys, "_is_gil_enabled", lambda: True)():  # 3.13+; older Pythons always hold it
         pytest.skip("free-threaded only: the GIL serializes delivery and unobserve")
 
     doc = Doc(allow_multithreading=True)

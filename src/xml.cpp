@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -16,6 +15,8 @@
 #include "ycpp/encoding.hpp"
 #include "ycpp/id.hpp"
 #include "ycpp/utf8.hpp"
+
+#include "number_text.hpp"
 #if YCPP_FEATURE_ARRAY
 #include "ycpp/array.hpp"
 #endif
@@ -55,15 +56,7 @@ std::string node_key(const std::optional<ID>& parent, std::string_view name, Xml
 // Yjs renders an attribute value by interpolating it into a template literal, which is JavaScript's
 // String(): a string as it is, a number or boolean in JavaScript's own form, an object as
 // "[object Object]", and an array as its elements joined by commas.
-std::string js_number(double value) {
-  char buffer[40];
-  const std::to_chars_result result =
-      std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general);
-  if (result.ec != std::errc()) {
-    return {};
-  }
-  return std::string(buffer, result.ptr);
-}
+std::string js_number(double value) { return js_number_string(value); }
 
 std::string js_string(const Any& value) {
   switch (value.kind()) {

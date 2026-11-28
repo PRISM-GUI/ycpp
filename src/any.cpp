@@ -1,6 +1,8 @@
 // lib0/encoding.js writeAny and lib0/decoding.js readAny.
 #include "ycpp/any.hpp"
 
+#include "number_text.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -582,6 +584,13 @@ std::optional<Error> check_value(const Any& value, std::size_t depth, std::size_
 
 std::optional<Error> any_writable(const Any& value, std::size_t limit) {
   return check_value(value, 0, limit);
+}
+
+
+std::string js_number_string(double value) {
+  if (std::isnan(value)) return "NaN";
+  if (std::isinf(value)) return value > 0 ? "Infinity" : "-Infinity";
+  return number_to_json(value);
 }
 
 }
