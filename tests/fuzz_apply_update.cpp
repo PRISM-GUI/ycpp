@@ -56,10 +56,25 @@ void probe_text(ycpp::Doc& doc, std::span<const byte> data) {
   (void)text.to_delta();
 }
 
+// The same bytes through the v2 decoder, on its own: most inputs are not valid v1, and the v2 path
+// must see them all. What it accepts must survive a round trip through its own encoding.
+void check_v2(std::span<const byte> update) {
+  ycpp::Doc decoded(3, true);
+  if (!decoded.apply_update_v2(update).has_value()) return;
+  const std::vector<ycpp::byte> state = decoded.encode_state_as_update_v2();
+  ycpp::Doc copy(4, true);
+  if (state.empty() || !copy.apply_update_v2(state).has_value() ||
+      copy.to_json("root") != decoded.to_json("root")) {
+    __builtin_trap();
+  }
+}
+
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size) {
   const std::span<const byte> update(reinterpret_cast<const byte*>(raw), size);
+
+  check_v2(update);
 
   ycpp::Doc doc(1, true);
   if (!doc.apply_update(update).has_value()) {
@@ -69,7 +84,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size)
   // Applying the same update twice must change nothing: the second call is what a peer that
   // redelivers a packet does, and a receiver that grew on it would diverge for ever.
   const std::vector<ycpp::byte> once = doc.encode_state_as_update();
-  doc.apply_update(update);
+  (void)doc.apply_update(update);
   if (doc.encode_state_as_update() != once) {
     __builtin_trap();
   }
@@ -79,7 +94,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size)
   // then the live document keeps the values written afterwards while its own encoding deletes them.
   // Yjs behaves the same way, so the post-probe state is not something to compare.
   ycpp::Doc copy(2, true);
-  copy.apply_update(doc.encode_state_as_update());
+  (void)copy.apply_update(doc.encode_state_as_update());
   if (copy.to_json("root") != doc.to_json("root")) {
     __builtin_trap();
   }

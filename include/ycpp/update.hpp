@@ -5,6 +5,7 @@
 #include <expected>
 #include <memory_resource>
 #include <span>
+#include <vector>
 
 #include "ycpp/delete_set.hpp"
 #include "ycpp/encoding.hpp"
@@ -45,5 +46,19 @@ std::expected<DeleteSet, Error> stream_update(std::span<const byte> data,
 // own structs.
 void write_state_as_update(Encoder& encoder, const StructStore& store, const DeleteSet& deletes,
                            const StateVector& state, std::span<const Struct> pending = {});
+
+// Update encoding v2: same structs, with the clock, key and length streams run-length encoded
+// (yjs/src/utils/UpdateEncoder.js UpdateEncoderV2). Decoding is untrusted input, so every wire count
+// is validated before it is used. The document-side entry points are Doc::encode_state_as_update_v2
+// and Doc::apply_update_v2.
+std::expected<std::vector<byte>, Error> merge_updates_v2(
+    std::span<const std::span<const byte>> updates);
+
+std::expected<std::vector<byte>, Error> encode_state_vector_from_update_v2(
+    std::span<const byte> update);
+
+std::expected<std::vector<byte>, Error> convert_update_v1_to_v2(std::span<const byte> update);
+
+std::expected<std::vector<byte>, Error> convert_update_v2_to_v1(std::span<const byte> update);
 
 }

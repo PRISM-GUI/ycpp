@@ -16,6 +16,8 @@
 #include "ycpp/item.hpp"
 #include "ycpp/update.hpp"
 
+#include "update_shared.hpp"
+
 namespace ycpp {
 
 namespace {
@@ -246,6 +248,21 @@ std::pmr::vector<Struct> merge_pending_runs(std::pmr::vector<Struct> older,
 }
 
 std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
+  return apply_streamed<UpdateDecoderV1>(update);
+}
+
+std::expected<void, Error> Doc::apply_update_v2(std::span<const byte> update,
+                                                const Any& origin) {
+  // A nested apply joins the open transaction, whose origin is already fixed; only the outer call
+  // may set it, as transact does.
+  if (local_depth_ == 0) {
+    pending_origin_ = origin;
+  }
+  return apply_streamed<UpdateDecoderV2>(update);
+}
+
+template <class Codec>
+std::expected<void, Error> Doc::apply_streamed(std::span<const byte> update) {
   begin_local(false);
   // A peer's structs invalidate the markers they land in front of, even when this apply runs
   // inside a user transaction (which would otherwise make the whole transaction look local).
@@ -253,7 +270,7 @@ std::expected<void, Error> Doc::apply_update(std::span<const byte> update) {
   applying_remote_ = true;
   StreamedApply streamed{this, std::pmr::vector<Struct>(memory_), std::pmr::vector<ID>(memory_),
                         false};
-  auto deletes = stream_update(
+  auto deletes = update_detail::stream_update_codec<Codec>(
       update, memory_,
       // The structs are integrated as they are read: a full state never sits in a second store.
       +[](void* raw, Struct& value, bool) {
@@ -853,6 +870,18 @@ std::vector<byte> Doc::encode_state_as_update(const StateVector& state) const {
   return {encoder.bytes().begin(), encoder.bytes().end()};
 }
 
+std::vector<byte> Doc::encode_state_as_update_v2(const StateVector& state) const {
+  UpdateEncoderV2 codec(memory_);
+  if (pending_deletes_.empty()) {
+    update_detail::write_state_as_update(codec, store_, deletes(), state, canonical_pending());
+    return codec.finish();
+  }
+  DeleteSet merged(memory_);
+  merged.merge(deletes());
+  merged.merge(pending_deletes_);
+  update_detail::write_state_as_update(codec, store_, merged, state, canonical_pending());
+  return codec.finish();
+}
 std::string Doc::to_json(std::string_view root) const { return container_json(std::nullopt, root); }
 
 void Doc::begin_local(bool local) {

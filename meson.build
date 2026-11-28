@@ -41,6 +41,7 @@ ycpp_sources = files(
   'src/index.cpp',
   'src/store.cpp',
   'src/update.cpp',
+  'src/update_v2.cpp',
   'src/integrate.cpp',
   'src/doc.cpp',
   'src/map.cpp',

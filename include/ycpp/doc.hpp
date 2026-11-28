@@ -104,6 +104,11 @@ public:
 
   std::expected<void, Error> apply_update(std::span<const byte> update);
 
+  // Update encoding v2 (yjs UpdateEncoderV2 / UpdateDecoderV2): the same document, with the clock,
+  // key and length streams run-length encoded. `origin` is what observers see while the apply runs.
+  std::expected<void, Error> apply_update_v2(std::span<const byte> update,
+                                             const Any& origin = Any{std::nullptr_t{}});
+
   StateVector state_vector() const;
 
   std::vector<byte> encode_state_as_update(const StateVector& state = StateVector{}) const;
@@ -111,6 +116,8 @@ public:
   // The same bytes straight into a caller's encoder, so a binding need not copy the result again.
   void encode_state_as_update(Encoder& encoder,
                               const StateVector& state = StateVector{}) const;
+
+  std::vector<byte> encode_state_as_update_v2(const StateVector& state = StateVector{}) const;
 
   // Every root type the document knows: one written here, or one first seen in an update.
   std::vector<std::string> root_names() const;
@@ -355,6 +362,9 @@ private:
   bool merge_content(Content& left, Content& right);
   void reserve_content(Content& target, std::uint64_t added);
   Take take_struct(Struct& value);
+  // applyUpdate, once with a v1 decoder and once with a v2 one: the body is shared.
+  template <class Codec>
+  std::expected<void, Error> apply_streamed(std::span<const byte> update);
   // The pending structs as the encoder needs them: sorted by client and clock, with a struct a later
   // update covers whole dropped and one it covers partly trimmed, which is what mergeUpdatesV2 does.
   std::pmr::vector<Struct> canonical_pending() const;
