@@ -33,6 +33,10 @@ public:
   bool connected() const { return doc() != nullptr; }
   bool same_as(const ArrayRef& other) const;
 
+  // The container this array lives in, the way an undo manager scope names it; see MapRef.
+  std::optional<ID> scope_parent() const { return parent_; }
+  std::string_view scope_name() const { return name_; }
+
   std::size_t length() const;
   std::string to_json() const;
 

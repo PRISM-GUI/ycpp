@@ -85,6 +85,60 @@ const DeleteSet& Doc::deletes() const {
 
 void Doc::invalidate_deletes() const { deletes_valid_ = false; }
 
+// The redone map is sorted by (client, clock): one item per undone struct, so a binary search is
+// cheaper than the index a slot-keyed table would need.
+namespace {
+
+bool redone_before(const std::pair<ID, ID>& entry, ID key) {
+  return entry.first.client < key.client ||
+         (entry.first.client == key.client && entry.first.clock < key.clock);
+}
+
+}  // namespace
+
+const ID* Doc::redone_of(ID id) const {
+  const auto found = std::lower_bound(redone_.begin(), redone_.end(), id, redone_before);
+  return found != redone_.end() && found->first == id ? &found->second : nullptr;
+}
+
+void Doc::set_redone(ID id, ID target) {
+  const auto found = std::lower_bound(redone_.begin(), redone_.end(), id, redone_before);
+  if (found != redone_.end() && found->first == id) {
+    found->second = target;
+    return;
+  }
+  redone_.insert(found, std::pair<ID, ID>{id, target});
+}
+
+void Doc::forget_redone(ID id) {
+  const auto found = std::lower_bound(redone_.begin(), redone_.end(), id, redone_before);
+  if (found != redone_.end() && found->first == id) {
+    redone_.erase(found);
+  }
+}
+
+// yjs Item.followRedone: walk redo links while they last, carrying the offset the queried clock has
+// inside each item. The step bound is the number of slots ever allocated, so a corrupted link cannot
+// loop forever.
+Doc::RedoneWalk Doc::follow_redone(ID id) const {
+  RedoneWalk walk;
+  for (std::size_t steps = 0; steps <= store_.slot_count(); ++steps) {
+    id.clock = static_cast<std::uint32_t>(id.clock + walk.diff);
+    const Item* item = store_.item_containing(id);
+    if (item == nullptr) {
+      return walk;
+    }
+    walk.item = item;
+    walk.diff = id.clock - item->id.clock;
+    const ID* link = redone_of(item->id);
+    if (link == nullptr) {
+      return walk;
+    }
+    id = *link;
+  }
+  return walk;
+}
+
 Doc::Doc(Doc&& other) noexcept
     : lifetime_(std::move(other.lifetime_)),
       client_id_(other.client_id_),
@@ -97,6 +151,7 @@ Doc::Doc(Doc&& other) noexcept
       container_table_(std::move(other.container_table_)),
       pending_structs_(std::move(other.pending_structs_)),
       pending_missing_(std::move(other.pending_missing_)),
+      redone_(std::move(other.redone_)),
       deletes_cache_(std::move(other.deletes_cache_)),
       deletes_valid_(other.deletes_valid_),
       pending_deletes_(std::move(other.pending_deletes_)),
@@ -106,7 +161,7 @@ Doc::Doc(Doc&& other) noexcept
       local_depth_(other.local_depth_),
       pending_origin_(std::move(other.pending_origin_)),
       active_origin_(nullptr),
-      no_origin_(),
+      no_origin_(nullptr),
       map_observers_(std::move(other.map_observers_)),
       text_observers_(std::move(other.text_observers_)),
       array_observers_(std::move(other.array_observers_)),
@@ -184,6 +239,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       container_table_(memory),
       pending_structs_(memory),
       pending_missing_(memory),
+      redone_(memory),
       deletes_cache_(memory),
       pending_deletes_(memory),
       transactions_(memory),
@@ -984,10 +1040,12 @@ void Doc::begin_local(bool local) {
     (void)state->before.set(block.client, store_.state_of(block.client));
   }
   state->local = local;
-  state->origin = pending_origin_;
-  pending_origin_ = Any{};
+  state->origin = local_origin_.kind() == AnyKind::null ? pending_origin_ : local_origin_;
+  pending_origin_ = Any{nullptr};
   transactions_.push_back(std::move(state));
 }
+
+void Doc::set_local_origin(const Any& origin) { local_origin_ = origin; }
 
 bool Doc::local_transaction() const {
   return transactions_.empty() || transactions_.back()->local;

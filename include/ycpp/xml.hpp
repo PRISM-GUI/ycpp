@@ -37,6 +37,10 @@ public:
   bool connected() const;
   bool same_as(const XmlFragmentRef& other) const;
 
+  // The container this fragment lives in, the way an undo manager scope names it; see MapRef.
+  std::optional<ID> scope_parent() const { return parent_; }
+  std::string_view scope_name() const { return name_; }
+
   std::size_t length() const;
   std::optional<XmlNodeRef> get(std::size_t index) const;
   std::vector<XmlNodeRef> to_array() const;

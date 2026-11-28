@@ -53,10 +53,12 @@ struct StackEvent {
 
 using StackObserver = void (*)(void* context, const StackEvent& event);
 
-// The type a scope names: a root type by name, or a nested type by the item that holds it.
+// The type a scope names: a root type by name, or a nested type by the item that holds it. A whole
+// document scope has neither, which no root name can stand for on its own.
 struct TypeScope {
   std::optional<ID> parent;
   std::pmr::string name;
+  bool entire_doc = false;
 
   bool operator==(const TypeScope&) const = default;
 };
@@ -113,6 +115,13 @@ public:
   // What undo and redo pass as the transaction origin, so an observer can tell an undo from a local
   // edit: the same value for one manager, and a different one for each.
   const Any& origin() const { return origin_; }
+  // Replaces that token, and the tracked entry that names it. A caller that hashes its own origin
+  // values (the Python binding) picks the token, so the value its observers see is the one it chose.
+  void set_origin(const Any& origin);
+
+  // Yjs initUndoStack/initRedoStack: steps a caller restored from a serialized stack.
+  void push_undo(StackItem item);
+  void push_redo(StackItem item);
 
   bool can_undo() const { return !undo_stack_.empty(); }
   bool can_redo() const { return !redo_stack_.empty(); }
@@ -141,7 +150,28 @@ private:
 
   bool in_scope(const Doc& doc, std::optional<ID> parent, std::string_view name) const;
   bool holds(const Doc& doc, const Item& item) const;
-  void keep(const Doc& doc, const Item& item);
+  // Yjs keepItem: set the bit on the item and on every ancestor that does not already hold it.
+  void keep(Doc& doc, const Item& item, bool value);
+  // Yjs iterateDeletedStructs: split each delete range at its edges and hand out the structs it
+  // covers, in the order the set names its clients.
+  std::pmr::vector<const Struct*> deleted_structs(Doc& doc, const DeleteSet& set);
+  // Yjs popStackItem: apply the next stack item that changes something, and report whether it did.
+  bool pop_stack_item(Doc& doc, std::pmr::vector<StackItem>& stack, StackItemType type);
+  // The body of one popStackItem pass: restore the stack item's deletions and delete its insertions.
+  bool apply_stack_item(Doc& doc, const StackItem& item);
+  // Yjs redoItem: write, under this document's client id, the item that replaces a deleted one.
+  const Item* redo_item(Doc& doc, const Item& item, const std::pmr::vector<ID>& redo_ids,
+                        const DeleteSet& insertions, bool ignore_remote, std::uint32_t depth);
+  // The item a redo link names, split so it starts exactly there. Yjs getItemCleanStart.
+  const Item* item_from_redone(Doc& doc, ID redone);
+  // redoItem's neighbour search: the first item left or right of `from` whose parent item is the
+  // one being redone, following redo links as Yjs does.
+  const Item* trace_neighbour(Doc& doc, const Item* from, std::optional<ID> target_parent,
+                              bool forward);
+  void drop_keep(Doc& doc, const StackItem& item);
+  bool scope_touched(Doc& doc, const Doc::TransactionState& state) const;
+  bool tracked(const Any& origin) const;
+  void emit(StackEventKind kind, const StackItem* item, StackItemType type, const Any* origin);
 
   Doc* doc_ = nullptr;
   UndoOptions options_;

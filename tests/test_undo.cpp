@@ -429,7 +429,7 @@ TEST_CASE("undo: the recorded bytes match Yjs") {
   for (const Any& scenario : scenarios) {
     CAPTURE(string_field(scenario, "name"));
     Doc doc(static_cast<std::uint64_t>(field(scenario, "client").as_integer()),
-            !field(scenario, "gc").as_bool());
+            field(scenario, "gc").as_bool());
     const Any& scope = field(scenario, "scope");
     UndoOptions options;
     options.capture_timeout = static_cast<std::uint64_t>(field(scenario, "captureTimeout").as_integer());

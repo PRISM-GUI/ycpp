@@ -352,7 +352,7 @@ TEST_CASE("snapshot: encodings match Yjs") {
   for (const Any& scenario : scenarios) {
     CAPTURE(string_field(scenario, "name"));
     Doc doc(static_cast<std::uint64_t>(field(scenario, "client").as_integer()),
-            !field(scenario, "gc").as_bool());
+            field(scenario, "gc").as_bool());
     const Any& snapshots = field(scenario, "snapshots");
     const Any& updates = field(scenario, "updates");
     std::vector<Snapshot> taken;
@@ -463,6 +463,7 @@ TEST_CASE("snapshot: an empty snapshot has nothing in it") {
   CHECK(snapshot.sv.size() == 0);
   CHECK(equal_snapshots(snapshot, empty_snapshot()));
   Doc doc(16);
+  must(doc.text("t").insert(0, "x"));
   CHECK_FALSE(equal_snapshots(snapshot, doc.snapshot()));
 }
 

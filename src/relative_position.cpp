@@ -125,9 +125,6 @@ std::optional<RelativePosition> Doc::relative_position(std::optional<ID> parent,
 
 std::optional<AbsolutePosition> Doc::absolute_position(const RelativePosition& position,
                                                        bool follow_undone) const {
-  // simplify: Yjs's followRedone follows Item.redone, which the undo manager (task 7) is what
-  // populates. Until then a deleted item has no redone twin and both paths land on the item itself.
-  (void)follow_undone;
   AbsolutePosition absolute;
   absolute.assoc = position.assoc;
   if (position.item.has_value()) {
@@ -135,7 +132,16 @@ std::optional<AbsolutePosition> Doc::absolute_position(const RelativePosition& p
     if (store_.state_of(right_id.client) <= right_id.clock) {
       return std::nullopt;
     }
-    const Item* right = store_.item_containing(right_id);
+    // followUndoneDeletions: an undone character is not where its deleted struct sits any more, but
+    // where the item the undo wrote in its place sits.
+    RedoneWalk walk;
+    if (follow_undone) {
+      walk = follow_redone(right_id);
+    } else {
+      walk.item = store_.item_containing(right_id);
+      walk.diff = walk.item == nullptr ? 0 : right_id.clock - walk.item->id.clock;
+    }
+    const Item* right = walk.item;
     if (right == nullptr) {
       return std::nullopt;
     }
@@ -151,10 +157,9 @@ std::optional<AbsolutePosition> Doc::absolute_position(const RelativePosition& p
     const Item* type_item = item_parent == nullptr ? nullptr : store_.item_at(item_parent->id);
     const bool type_alive = item_parent == nullptr || (type_item != nullptr && !type_item->deleted);
     if (type_alive) {
-      const std::uint32_t diff = right_id.clock - right->id.clock;
       absolute.index = right->deleted || !content_countable(right->content)
                            ? 0
-                           : diff + (position.assoc >= 0 ? 0u : 1u);
+                           : walk.diff + (position.assoc >= 0 ? 0u : 1u);
       for (Slot cursor = right->left; cursor != no_slot;) {
         const Item* item = store_.item_at_slot(cursor);
         if (item == nullptr) {
@@ -182,6 +187,9 @@ std::optional<AbsolutePosition> Doc::absolute_position(const RelativePosition& p
     return std::nullopt;
   }
   const Item* item = store_.item_containing(type_id);
+  if (follow_undone) {
+    item = follow_redone(type_id).item;
+  }
   if (item == nullptr || std::get_if<ContentType>(&item->content) == nullptr) {
     return std::nullopt;
   }

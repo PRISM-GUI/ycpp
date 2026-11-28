@@ -254,6 +254,12 @@ public:
 
   TransactionGuard transact(const Any& origin = Any{std::nullptr_t{}});
 
+  // An origin every local transaction carries until it is cleared, for a caller that holds a group
+  // open across several writes of its own (the Python transaction block). Null clears it. Yjs reads
+  // the origin from the one transaction that wraps the group; this document commits each write on
+  // its own, so the group has to hand its origin to each of them.
+  void set_local_origin(const Any& origin);
+
   // What Yjs calls transaction.origin, while an observer callback runs; undefined otherwise.
   const Any& origin() const;
 
@@ -566,6 +572,18 @@ private:
   bool delete_range(ID id, std::uint32_t len);
   const DeleteSet& deletes() const;
   void invalidate_deletes() const;
+
+  // The redone table: a sorted (undone id -> redone id) map, empty until an undo manager redid
+  // something. follow_redone is Yjs followRedone: the item a chain of redo links lands on, and the
+  // offset of the queried clock inside it.
+  struct RedoneWalk {
+    const Item* item = nullptr;
+    std::uint32_t diff = 0;
+  };
+  const ID* redone_of(ID id) const;
+  void set_redone(ID id, ID target);
+  void forget_redone(ID id);
+  RedoneWalk follow_redone(ID id) const;
   bool delete_span(ID id, std::uint32_t len,
                    std::pmr::vector<std::pair<ID, std::uint32_t>>& pending);
   void collect_children(ID parent, std::pmr::vector<ID>& ids);
@@ -773,6 +791,10 @@ private:
   mutable std::string_view last_container_name_;
   std::pmr::vector<Struct> pending_structs_;
   std::pmr::vector<ID> pending_missing_;
+  // Yjs Item.redone: the id of the item an undo manager wrote in its place after it was undone,
+  // keyed by the undone item's id. Beside the store rather than in Item, which every struct pays
+  // for and which an undone item is the only one to use.
+  std::pmr::vector<std::pair<ID, ID>> redone_;
   // A full state's delete set is a function of the store, and a sync stream asks for one encoding
   // per update: derive it once and rebuild only when a range of clocks changes its deletedness.
   mutable DeleteSet deletes_cache_;
@@ -789,13 +811,16 @@ private:
   bool dispatching_ = false;
   // How many begin_local() calls are open: the inner ones join the transaction the outer one opened.
   std::uint32_t local_depth_ = 0;
-  // Set by transact() before it opens the transaction the state is copied into.
-  Any pending_origin_;
+  // Set by transact() before it opens the transaction the state is copied into. Null, not empty: an
+  // empty Any is undefined, and a local write with no origin reports null to observers.
+  Any pending_origin_{nullptr};
+  // Carried by every local write while a caller holds a group open; see set_local_origin.
+  Any local_origin_{nullptr};
   // The origin of the transaction being dispatched, so origin() can answer from an observer.
   const Any* active_origin_ = nullptr;
   // What origin() hands out between transactions. A member, not a function-local static: a static
   // with a destructor registers an atexit hook, and a bare-metal link has no fini array.
-  Any no_origin_;
+  Any no_origin_{nullptr};
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<TextObserverEntry> text_observers_;
   std::pmr::vector<ArrayObserverEntry> array_observers_;

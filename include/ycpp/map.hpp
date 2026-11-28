@@ -30,6 +30,11 @@ public:
   bool connected() const { return doc() != nullptr; }
   bool same_as(const MapRef& other) const { return doc() == other.doc() && parent_ == other.parent_; }
 
+  // The container this map lives in, the way an undo manager scope names it: a root type has no
+  // parent, and a nested one is named by the item that holds it.
+  std::optional<ID> scope_parent() const { return parent_; }
+  std::string_view scope_name() const { return name_; }
+
   std::size_t size() const;
   bool contains(std::string_view key) const;
   // The value as an Any. A nested map arrives as a snapshot of its live entries, at most

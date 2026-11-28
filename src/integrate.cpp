@@ -370,16 +370,19 @@ std::optional<Slot> Doc::split_at(ID id) {
   right.origin = ID{item->id.client, static_cast<std::uint32_t>(id.clock - 1)};
   // splitItem shifts the redone link into the right half; the left half keeps pointing at the same
   // item, which is now the first character only.
-  if (right.redone.has_value()) {
-    right.redone = ID{right.redone->client,
-                      static_cast<std::uint32_t>(right.redone->clock + diff)};
-  }
+  const ID* redone = redone_of(item->id);
+  const ID shifted_redone =
+      redone == nullptr ? ID{}
+                        : ID{redone->client, static_cast<std::uint32_t>(redone->clock + diff)};
   right.content = content_suffix(item->content, diff, memory_);
   right.left = slot;
   right.right = next;
   Content head_content = content_prefix(item->content, diff, memory_);
 
   const Slot right_slot = store_.insert(std::move(right));
+  if (redone != nullptr) {
+    set_redone(id, shifted_redone);
+  }
   Item* head = store_.item_at_slot(slot);
   head->content = std::move(head_content);
   head->right = right_slot;
@@ -781,6 +784,8 @@ void Doc::gc_item(ID id, bool parent_gc) {
   } else {
     store_.item_at_slot(*slot)->content = Content{ContentDeleted{length}};
   }
+  // The struct that carried a redo link is gone; the link would name an item that no longer exists.
+  forget_redone(id);
   invalidate_deletes();
 }
 
@@ -920,7 +925,7 @@ bool Doc::mergeable(Slot left, Slot right) const {
     return false;
   }
   // Item.mergeWith: a struct an undo manager has already redone keeps its own identity.
-  if (head->redone.has_value() || tail->redone.has_value()) {
+  if (redone_of(head->id) != nullptr || redone_of(tail->id) != nullptr) {
     return false;
   }
   if (head->id.client != tail->id.client || head->right != right) {

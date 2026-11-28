@@ -21,9 +21,11 @@ py.install_sources(
   'ycpp/_doc.py',
   'ycpp/_event.py',
   'ycpp/_map.py',
+  'ycpp/_snapshot.py',
   'ycpp/_sticky_index.py',
   'ycpp/_text.py',
   'ycpp/_transaction.py',
+  'ycpp/_undo.py',
   'ycpp/_xml.py',
   subdir: 'ycpp',
 )

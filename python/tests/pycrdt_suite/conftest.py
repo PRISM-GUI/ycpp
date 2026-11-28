@@ -45,13 +45,10 @@ NOT_YET = {
     "test_model.py",
     "test_provider.py",
     "test_provider_shutdown.py",
-    "test_snapshot.py",
     "test_sync.py",
-    "test_thread_gc.py",
     "test_transaction.py",
     "test_typed.py",
     "test_types.py",
-    "test_undo.py",
     "test_update.py",
 }
 

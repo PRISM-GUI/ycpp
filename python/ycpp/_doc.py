@@ -28,6 +28,17 @@ def _new_client_id() -> int:
     return int.from_bytes(os.urandom(4), "little")
 
 
+def _empty_root(root):
+    """An empty root of the same kind, so a restored document names its roots like the origin."""
+    if isinstance(root, Text):
+        return Text()
+    if isinstance(root, Array):
+        return Array()
+    if type(root) is XmlFragment:
+        return XmlFragment()
+    return Map()
+
+
 class _Dispatcher:
     """Routes low-level observer calls back to the owning Doc.
 
@@ -137,6 +148,16 @@ class Doc:
         wrapped._setup(low, low.guid())
         return wrapped
 
+    @classmethod
+    def from_snapshot(cls, snapshot, doc: "Doc") -> "Doc":
+        """A new document as it was at the snapshot, with the origin's client id, gc and guid."""
+        restored = cls.__new__(cls)
+        low = _ycpp.Doc.from_snapshot(snapshot._snapshot, doc._doc)
+        restored._setup(low, low.guid())
+        for key, root in doc._roots.items():
+            restored[key] = _empty_root(root)
+        return restored
+
     @property
     def client_id(self) -> int:
         return self._doc.client_id()
@@ -236,7 +257,12 @@ class Doc:
         invoke(self, callback, argc, event)
 
     def _event_transaction(self) -> Transaction:
-        return self._current_transaction() or Transaction(self, None)
+        current = self._current_transaction()
+        if current is not None:
+            return current
+        # No Python transaction block is open: the origin the write carried natively is the one an
+        # undo or redo ran under, and an observer must see it.
+        return Transaction(self, self._doc.event_origin())
 
     def _dispatch_text(self, observer: int, delta: list) -> None:
         entry = self._text_observers.get(observer)

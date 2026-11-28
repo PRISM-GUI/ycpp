@@ -39,6 +39,10 @@ public:
 
   bool connected() const { return doc() != nullptr; }
 
+  // The container this text lives in, the way an undo manager scope names it; see MapRef.
+  std::optional<ID> scope_parent() const { return parent_; }
+  std::string_view scope_name() const { return name_; }
+
   // UTF-16 code units a reader sees.
   std::size_t length() const;
 

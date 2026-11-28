@@ -9,8 +9,10 @@
 #include <ycpp/doc.hpp>
 #include <ycpp/encoding.hpp>
 #include <ycpp/map.hpp>
+#include <ycpp/snapshot.hpp>
 #include <ycpp/state_vector.hpp>
 #include <ycpp/text.hpp>
+#include <ycpp/undo_manager.hpp>
 #include <ycpp/xml.hpp>
 
 #include <atomic>
@@ -270,6 +272,10 @@ class LowArray;
 class LowXmlFragment;
 class LowXmlElement;
 class LowXmlText;
+class LowIdSet;
+class LowSnapshot;
+class LowStackItem;
+class LowUndoManager;
 
 // What a queued event, or an observer, belongs to.
 enum class Kind { document, map, text, array, subdocs, xml_fragment, xml_element, xml_text };
@@ -646,6 +652,7 @@ class LowDoc {
   friend class LowXmlFragment;
   friend class LowXmlElement;
   friend class LowXmlText;
+  friend class LowUndoManager;
 
 public:
   LowDoc(std::uint64_t client_id, bool gc)
@@ -950,6 +957,21 @@ public:
 
   bool should_load() const { return doc_->should_load(); }
   void set_should_load(bool value) { doc_->set_should_load(value); }
+
+  // The origin every local transaction carries while a Python transaction block is open; None
+  // clears it. Yjs reads it off the one transaction wrapping the block, this document has one
+  // transaction per write.
+  void set_local_origin(nb::handle origin);
+
+  // The document's snapshot, copied out of the document's own buffers so it outlives it.
+  LowSnapshot snapshot_copy();
+
+  // The origin of the transaction that queued the most recent event, as the observsers of that
+  // event must see it: the Python token a transaction carried, or None for a write with no origin.
+  nb::object event_origin() const;
+
+  // A new document restored to the snapshot, with this document's client id, gc setting and guid.
+  std::unique_ptr<LowDoc> restore_snapshot(LowSnapshot& snapshot);
   bool auto_load() const { return doc_->auto_load(); }
   void set_auto_load(bool value) { doc_->set_auto_load(value); }
   bool is_destroyed() const { return doc_->is_destroyed(); }
@@ -1102,12 +1124,23 @@ public:
     }
   }
 
+  // Queues one event, remembering whose transaction it came from: the observer it reaches runs
+  // after that transaction has ended, so the origin cannot be read off the document then.
+  void enqueue(QueuedEvent event) {
+    const Any& origin = doc_->origin();
+    event_origin_absent_ = origin.kind() != AnyKind::integer;
+    if (!event_origin_absent_) {
+      event_origin_ = origin.as_integer();
+    }
+    queue_.push_back(std::move(event));
+  }
+
   void queue_doc_event(int id, std::span<const byte> update) {
     QueuedEvent event;
     event.observer = id;
     event.kind = Kind::document;
     event.update.assign(update.begin(), update.end());
-    queue_.push_back(std::move(event));
+    enqueue(std::move(event));
   }
 
   void queue_text_event(int id, std::span<const Any> delta) {
@@ -1118,7 +1151,7 @@ public:
     event.observer = id;
     event.kind = Kind::text;
     event.delta.assign(delta.begin(), delta.end());
-    queue_.push_back(std::move(event));
+    enqueue(std::move(event));
   }
 
   void queue_array_event(int id, std::span<const Any> delta) {
@@ -1129,7 +1162,7 @@ public:
     event.observer = id;
     event.kind = Kind::array;
     event.delta.assign(delta.begin(), delta.end());
-    queue_.push_back(std::move(event));
+    enqueue(std::move(event));
   }
 
   static std::size_t delta_count(const Any& value) {
@@ -1179,7 +1212,7 @@ public:
     event.delta.assign(source.delta.begin(), source.delta.end());
     fill_map_changes(attributes, source.keys, event.changes);
     collect_nodes(children, event.delta, event.nodes);
-    queue_.push_back(std::move(event));
+    enqueue(std::move(event));
   }
 
   static void add_guids(const std::vector<std::shared_ptr<Doc>>& docs,
@@ -1198,7 +1231,7 @@ public:
     add_guids(source.added, event.added);
     add_guids(source.removed, event.removed);
     add_guids(source.loaded, event.loaded);
-    queue_.push_back(std::move(event));
+    enqueue(std::move(event));
   }
 
   void fill_map_changes(const MapRef& map, std::span<const MapChange> changes,
@@ -1226,7 +1259,7 @@ public:
     event.observer = id;
     event.kind = Kind::map;
     fill_map_changes(map, changes, event.changes);
-    queue_.push_back(std::move(event));
+    enqueue(std::move(event));
   }
 
   void queue_deep_event(int id, std::span<const Event> events) {
@@ -1567,6 +1600,10 @@ private:
   std::shared_ptr<Doc> doc_;
   std::shared_ptr<DocRuntime> runtime_;
   std::vector<std::unique_ptr<ObserverEntry>> observers_;
+  // The origin of the transaction that queued the newest event, read by the Python transaction the
+  // event exposes (its observers run after the transaction ended).
+  std::int64_t event_origin_ = 0;
+  bool event_origin_absent_ = true;
   DocMutex& mutex_;
   std::deque<QueuedEvent>& queue_;
   std::vector<byte>& pending_before_;
@@ -2780,6 +2817,294 @@ std::size_t LowText::cleanup_formatting() {
   return removed;
 }
 
+// A Python origin as a native one: an integer token, or None for the null origin (a local write with
+// no origin, which is what an undo manager tracks by default).
+ycpp::Any origin_value(nb::handle origin) {
+  if (origin.is_none()) {
+    return ycpp::Any{nullptr};
+  }
+  if (!PyLong_Check(origin.ptr())) {
+    throw nb::type_error("origin must be an int or None");
+  }
+  return ycpp::Any{nb::cast<std::int64_t>(origin)};
+}
+
+// A delete set as pycrdt exposes it: the bytes of a stack item's deletions or insertions.
+class LowIdSet {
+public:
+  LowIdSet() = default;
+  explicit LowIdSet(ycpp::DeleteSet set) : set_(std::move(set)) {}
+
+  const ycpp::DeleteSet& set() const { return set_; }
+
+  nb::bytes encode() const {
+    ycpp::Encoder encoder;
+    set_.encode(encoder);
+    const std::span<const byte> bytes = encoder.bytes();
+    return nb::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+  }
+
+  static LowIdSet decode(nb::handle data) {
+    const Buffer buffer(data);
+    ycpp::Decoder decoder(buffer.bytes());
+    std::expected<ycpp::DeleteSet, Error> decoded = ycpp::DeleteSet::decode(decoder);
+    if (!decoded.has_value()) {
+      throw nb::value_error(error_name(decoded.error()));
+    }
+    return LowIdSet(std::move(*decoded));
+  }
+
+private:
+  ycpp::DeleteSet set_;
+};
+
+class LowSnapshot {
+public:
+  LowSnapshot() = default;
+  explicit LowSnapshot(ycpp::Snapshot snapshot) : snapshot_(std::move(snapshot)) {}
+
+  const ycpp::Snapshot& snapshot() const { return snapshot_; }
+
+  nb::bytes encode() const {
+    const std::vector<byte> bytes = ycpp::encode_snapshot(snapshot_);
+    return nb::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+  }
+
+  static LowSnapshot decode(nb::handle data) {
+    const Buffer buffer(data);
+    std::expected<ycpp::Snapshot, Error> decoded = ycpp::decode_snapshot(buffer.bytes());
+    if (!decoded.has_value()) {
+      throw nb::value_error(error_name(decoded.error()));
+    }
+    return LowSnapshot(std::move(*decoded));
+  }
+
+private:
+  ycpp::Snapshot snapshot_;
+};
+
+class LowStackItem {
+public:
+  LowStackItem(LowIdSet& deletions, LowIdSet& insertions)
+      : item_(ycpp::DeleteSet(deletions.set()), ycpp::DeleteSet(insertions.set())) {}
+  explicit LowStackItem(ycpp::StackItem item) : item_(std::move(item)) {}
+
+  const ycpp::StackItem& item() const { return item_; }
+
+  LowIdSet deletions() const { return LowIdSet(ycpp::DeleteSet(item_.deletions)); }
+  LowIdSet insertions() const { return LowIdSet(ycpp::DeleteSet(item_.insertions)); }
+
+  static LowStackItem merge(const LowStackItem& left, const LowStackItem& right) {
+    return LowStackItem(ycpp::StackItem::merge(left.item_, right.item_));
+  }
+
+private:
+  ycpp::StackItem item_;
+};
+
+// The Python timestamp callable, called from inside the document's transaction cleanup with the
+// document locked: the GIL is taken only for the call itself, and nothing else in this binding calls
+// Python while holding that lock.
+struct TimestampClock {
+  nb::object callable;
+
+  static std::uint64_t now(void* context) {
+    const nb::gil_scoped_acquire gil;
+    return nb::cast<std::uint64_t>(static_cast<TimestampClock*>(context)->callable());
+  }
+};
+
+class LowUndoManager {
+public:
+  LowUndoManager(nb::handle doc, std::uint64_t capture_timeout_millis, nb::object timestamp,
+                 nb::list undo_stack, nb::list redo_stack)
+      : owner_(nb::borrow<nb::object>(doc)) {
+    LowDoc& low = nb::cast<LowDoc&>(doc);
+    doc_ = low.shared();
+    mutex_ = &low.mutex_;
+    ycpp::UndoOptions options;
+    options.capture_timeout = capture_timeout_millis;
+    if (!timestamp.is_none()) {
+      clock_ = std::make_unique<TimestampClock>(TimestampClock{std::move(timestamp)});
+      options.now = &TimestampClock::now;
+      options.now_context = clock_.get();
+    }
+    {
+      const Work work(*mutex_);
+      manager_ = std::make_unique<ycpp::UndoManager>(*doc_, options);
+    }
+    for (nb::handle entry : undo_stack) {
+      push_undo(nb::cast<LowStackItem&>(entry));
+    }
+    for (nb::handle entry : redo_stack) {
+      push_redo(nb::cast<LowStackItem&>(entry));
+    }
+  }
+
+  LowUndoManager(const LowUndoManager&) = delete;
+  LowUndoManager& operator=(const LowUndoManager&) = delete;
+
+  void set_origin(std::int64_t token) {
+    const Work work(*mutex_);
+    manager_->set_origin(ycpp::Any{token});
+  }
+
+  std::int64_t origin() const {
+    const DocLock guard(*mutex_);
+    return manager_->origin().as_integer();
+  }
+
+  void add_scope(nb::handle scope) { apply_scope(scope, false); }
+  void expand_scope(nb::handle scope) { apply_scope(scope, true); }
+
+  void add_tracked_origin(nb::handle origin) {
+    const Work work(*mutex_);
+    manager_->add_tracked_origin(origin_value(origin));
+  }
+
+  void remove_tracked_origin(nb::handle origin) {
+    const Work work(*mutex_);
+    manager_->remove_tracked_origin(origin_value(origin));
+  }
+
+  bool can_undo() const {
+    const DocLock guard(*mutex_);
+    return manager_->can_undo();
+  }
+
+  bool can_redo() const {
+    const DocLock guard(*mutex_);
+    return manager_->can_redo();
+  }
+
+  bool undo() { return run(true); }
+  bool redo() { return run(false); }
+
+  void clear() {
+    {
+      const Work work(*mutex_);
+      manager_->clear();
+    }
+    low().drain();
+  }
+
+  nb::list undo_stack() const { return stack_list(true); }
+  nb::list redo_stack() const { return stack_list(false); }
+
+  void push_undo(LowStackItem& item) { push(item, true); }
+  void push_redo(LowStackItem& item) { push(item, false); }
+
+private:
+  LowDoc& low() const { return nb::cast<LowDoc&>(owner_); }
+
+  void apply_scope(nb::handle scope, bool expand) {
+    const Work work(*mutex_);
+    if (nb::isinstance<LowText>(scope)) {
+      add(nb::cast<LowText&>(scope).ref(), expand);
+    } else if (nb::isinstance<LowArray>(scope)) {
+      add(nb::cast<LowArray&>(scope).ref(), expand);
+    } else if (nb::isinstance<LowMap>(scope)) {
+      add(nb::cast<LowMap&>(scope).ref(), expand);
+    } else if (nb::isinstance<LowXmlFragment>(scope)) {
+      add(nb::cast<LowXmlFragment&>(scope).ref(), expand);
+    } else {
+      throw nb::type_error("scope must be a Text, Array, Map or XmlFragment");
+    }
+  }
+
+  template <typename Ref>
+  void add(const Ref& ref, bool expand) {
+    if (expand) {
+      manager_->expand_scope(ref.scope_parent(), ref.scope_name());
+    } else {
+      manager_->add_to_scope(ref.scope_parent(), ref.scope_name());
+    }
+  }
+
+  bool run(bool undoing) {
+    bool done = false;
+    {
+      const Work work(*mutex_);
+      done = undoing ? manager_->undo() : manager_->redo();
+    }
+    low().drain();
+    return done;
+  }
+
+  void push(LowStackItem& item, bool undoing) {
+    ycpp::StackItem copy(item.item());
+    const Work work(*mutex_);
+    if (undoing) {
+      manager_->push_undo(std::move(copy));
+    } else {
+      manager_->push_redo(std::move(copy));
+    }
+  }
+
+  nb::list stack_list(bool undoing) const {
+    std::vector<ycpp::StackItem> items;
+    {
+      const Work work(*mutex_);
+      const std::span<const ycpp::StackItem> stack =
+          undoing ? manager_->undo_stack() : manager_->redo_stack();
+      items.assign(stack.begin(), stack.end());
+    }
+    nb::list out;
+    for (const ycpp::StackItem& item : items) {
+      out.append(nb::cast(LowStackItem(item)));
+    }
+    return out;
+  }
+
+  nb::object owner_;
+  std::shared_ptr<Doc> doc_;
+  DocMutex* mutex_ = nullptr;
+  std::unique_ptr<TimestampClock> clock_;
+  std::unique_ptr<ycpp::UndoManager> manager_;
+};
+
+void LowDoc::set_local_origin(nb::handle origin) {
+  const ycpp::Any value = origin_value(origin);
+  const DocLock guard(mutex_);
+  doc_->set_local_origin(value);
+}
+
+LowSnapshot LowDoc::snapshot_copy() {
+  ycpp::Snapshot made = [this] {
+    const Work work(mutex_);
+    return doc_->snapshot();
+  }();
+  drain();
+  // The snapshot the document returned lives in the document's arena; the handle outlives it.
+  return LowSnapshot(ycpp::Snapshot(ycpp::DeleteSet(made.ds), ycpp::StateVector(made.sv)));
+}
+
+nb::object LowDoc::event_origin() const {
+  const DocLock guard(mutex_);
+  if (event_origin_absent_) {
+    return nb::none();
+  }
+  return nb::int_(event_origin_);
+}
+
+std::unique_ptr<LowDoc> LowDoc::restore_snapshot(LowSnapshot& snapshot) {
+  auto target = std::make_shared<Doc>(doc_->client_id(), doc_->gc());
+  target->set_guid(doc_->guid());
+  std::optional<Error> failure;
+  {
+    const Work work(mutex_);
+    const std::expected<void, Error> restored =
+        ycpp::create_doc_from_snapshot(*doc_, snapshot.snapshot(), *target);
+    if (!restored.has_value()) {
+      failure = restored.error();
+    }
+  }
+  if (failure.has_value()) {
+    throw nb::value_error(error_name(*failure));
+  }
+  return std::make_unique<LowDoc>(std::move(target));
+}
+
 }  // namespace
 
 NB_MODULE(_ycpp, module) {
@@ -2831,6 +3156,15 @@ NB_MODULE(_ycpp, module) {
       .def("load", &LowDoc::load)
       .def("destroy", &LowDoc::destroy)
       .def("sticky_offset", &LowDoc::sticky_offset, "data"_a)
+      .def("set_local_origin", &LowDoc::set_local_origin, "origin"_a.none())
+      .def("snapshot", &LowDoc::snapshot_copy)
+      .def("event_origin", &LowDoc::event_origin)
+      .def_static(
+          "from_snapshot",
+          [](LowSnapshot& snapshot, LowDoc& doc) {
+            return doc.restore_snapshot(snapshot).release();
+          },
+          nb::rv_policy::take_ownership, "snapshot"_a, "doc"_a)
       .def("unobserve", &LowDoc::unobserve, "observer"_a);
 
   nb::class_<LowMap>(module, "MapRef")
@@ -2953,4 +3287,39 @@ NB_MODULE(_ycpp, module) {
       .def("insert_attribute", &LowXmlText::insert_attribute, "key"_a, "value"_a)
       .def("remove_attribute", &LowXmlText::remove_attribute, "key"_a)
       .def("attributes", &LowXmlText::attributes);
+
+  nb::class_<LowIdSet>(module, "IdSet")
+      .def(nb::init<>())
+      .def("encode", &LowIdSet::encode)
+      .def_static("decode", &LowIdSet::decode, "data"_a);
+
+  nb::class_<LowSnapshot>(module, "Snapshot")
+      .def("encode", &LowSnapshot::encode)
+      .def_static("decode", &LowSnapshot::decode, "data"_a);
+
+  nb::class_<LowStackItem>(module, "StackItem")
+      .def(nb::init<LowIdSet&, LowIdSet&>(), "deletions"_a, "insertions"_a)
+      .def("deletions", &LowStackItem::deletions)
+      .def("insertions", &LowStackItem::insertions)
+      .def_static("merge", &LowStackItem::merge, "left"_a, "right"_a);
+
+  nb::class_<LowUndoManager>(module, "UndoManager")
+      .def(nb::init<nb::handle, std::uint64_t, nb::object, nb::list, nb::list>(), "doc"_a,
+           "capture_timeout_millis"_a = 500, "timestamp"_a.none() = nb::none(),
+           "undo_stack"_a = nb::list(), "redo_stack"_a = nb::list())
+      .def("set_origin", &LowUndoManager::set_origin, "token"_a)
+      .def("origin", &LowUndoManager::origin)
+      .def("add_scope", &LowUndoManager::add_scope, "scope"_a)
+      .def("expand_scope", &LowUndoManager::expand_scope, "scope"_a)
+      .def("add_tracked_origin", &LowUndoManager::add_tracked_origin, "origin"_a.none())
+      .def("remove_tracked_origin", &LowUndoManager::remove_tracked_origin, "origin"_a.none())
+      .def("can_undo", &LowUndoManager::can_undo)
+      .def("can_redo", &LowUndoManager::can_redo)
+      .def("undo", &LowUndoManager::undo)
+      .def("redo", &LowUndoManager::redo)
+      .def("clear", &LowUndoManager::clear)
+      .def("undo_stack", &LowUndoManager::undo_stack)
+      .def("redo_stack", &LowUndoManager::redo_stack)
+      .def("push_undo", &LowUndoManager::push_undo, "item"_a)
+      .def("push_redo", &LowUndoManager::push_redo, "item"_a);
 }
