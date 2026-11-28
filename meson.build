@@ -104,6 +104,13 @@ ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))
 # scalar (and small).
 simd_choice = get_option('simd')
 cpp_compiler = meson.get_compiler('cpp')
+# GCC 14 reports std::variant alternatives (Any, a path step) as maybe used uninitialized once it
+# inlines their copies at -O2 or under sanitizers: false positives, and a consumer building with
+# -Werror (PRISM's wheels and sanitizer jobs) fails on them. Clang, which has no such warning, still
+# checks the same code with -Werror in CI.
+if cpp_compiler.get_id() == 'gcc'
+  add_project_arguments('-Wno-maybe-uninitialized', language: 'cpp')
+endif
 simd_args = []
 simd_deps = []
 if simd_choice != 'none'

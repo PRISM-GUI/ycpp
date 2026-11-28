@@ -23,7 +23,7 @@ jobs:
         # utf8_check compares the UTF-8 helpers with a plain copy of the WHATWG decoder; at the default
         # `simd=none` it is a self-check of the portable path, and it is the only place the check runs
         # without the SIMD workflow paying for a second build.
-        run: CXX=g++-14 meson setup builddir --buildtype=release -Dutf8_check=true
+        run: CXX=g++-14 meson setup builddir --buildtype=release -Dutf8_check=true -Dwerror=true
       - name: Build
         run: ninja -C builddir
       - name: Test
@@ -43,7 +43,7 @@ jobs:
           sudo apt-get install -y g++-14
           python -m pip install --upgrade pip meson ninja
       - name: Configure
-        run: CXX=g++-14 meson setup builddir --buildtype=release -Dtext=disabled -Darray=disabled
+        run: CXX=g++-14 meson setup builddir --buildtype=release -Dtext=disabled -Darray=disabled -Dwerror=true
       - name: Build
         run: ninja -C builddir
       - name: Test

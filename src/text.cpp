@@ -547,7 +547,7 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
   // Yrs clamps the range to the text: formatting past the end must not append the newline Quill
   // padding would, unlike a retain in apply_delta.
   const std::uint32_t size = box().length;
-  length = index >= size ? 0 : std::min(length, size - index);
+  length = index >= size ? 0 : std::min<std::size_t>(length, size - index);
   if (length == 0) {
     return {};
   }
