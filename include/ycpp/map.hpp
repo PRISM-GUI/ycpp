@@ -66,7 +66,9 @@ public:
   Connection observe(MapObserver handler, void* context = nullptr);
 
   // observeDeep: one call per transaction, with every event under this map.
+#if YCPP_FEATURE_DEEP_OBSERVE
   Connection observe_deep(DeepObserver handler, void* context = nullptr);
+#endif
 
 private:
   friend class Doc;

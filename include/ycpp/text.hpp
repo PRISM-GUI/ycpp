@@ -12,6 +12,9 @@
 #include <expected>
 
 #include "ycpp/doc.hpp"
+#if YCPP_FEATURE_TEXT
+#include "ycpp/relative_position.hpp"
+#endif
 
 namespace ycpp {
 
@@ -55,10 +58,14 @@ public:
   Connection observe(TextObserver observer, void* context = nullptr);
 
   // observeDeep: one call per transaction, with every event under this text.
+#if YCPP_FEATURE_DEEP_OBSERVE
   Connection observe_deep(DeepObserver observer, void* context = nullptr);
+#endif
 
+#if YCPP_FEATURE_TEXT
   // YText.sticky_index: the position at `index`, in a form later edits carry along.
   std::optional<RelativePosition> sticky_index(std::size_t index, std::int32_t assoc = 0) const;
+#endif
 
   bool same_as(const TextRef& other) const;
 

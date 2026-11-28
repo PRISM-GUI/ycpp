@@ -18,9 +18,11 @@ ycpp_include = include_directories('include')
 # consumer that looks at <ycpp/config.hpp> sees the configuration the library was built with.
 text_enabled = get_option('text').enabled()
 array_enabled = get_option('array').enabled()
+observe_deep_enabled = get_option('observe_deep').enabled()
 ycpp_config = configuration_data()
 ycpp_config.set10('YCPP_FEATURE_TEXT', text_enabled)
 ycpp_config.set10('YCPP_FEATURE_ARRAY', array_enabled)
+ycpp_config.set10('YCPP_FEATURE_DEEP_OBSERVE', observe_deep_enabled)
 # Generated into <builddir>/include/ycpp/config.hpp, which include_directories('include') covers.
 subdir('include/ycpp')
 
@@ -49,7 +51,6 @@ ycpp_sources = files(
   # The store-side half of the text type: Yjs runs it on every transaction, so it stays compiled even
   # when the text API is off (see src/text_cleanup.cpp).
   'src/text_cleanup.cpp',
-  'src/relative_position.cpp',
 )
 
 if text_enabled
@@ -58,6 +59,12 @@ endif
 
 if array_enabled
   ycpp_sources += files('src/array.cpp')
+endif
+
+# Relative positions name a list position, so only a build with a list has one: a map-only image does
+# not pay for the walk or for the JSON form.
+if text_enabled or array_enabled
+  ycpp_sources += files('src/relative_position.cpp')
 endif
 
 ycpp_depth_arg = '-DYCPP_MAX_ANY_DEPTH=@0@'.format(get_option('max_any_depth'))

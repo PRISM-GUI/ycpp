@@ -12,6 +12,9 @@
 #include "ycpp/any.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
+#if YCPP_FEATURE_ARRAY
+#include "ycpp/relative_position.hpp"
+#endif
 
 namespace ycpp {
 
@@ -57,10 +60,14 @@ public:
   Connection observe(ArrayObserver observer, void* context = nullptr);
 
   // observeDeep: one call per transaction, with every event under this array.
+#if YCPP_FEATURE_DEEP_OBSERVE
   Connection observe_deep(DeepObserver observer, void* context = nullptr);
+#endif
 
+#if YCPP_FEATURE_ARRAY
   // YArray.sticky_index: the position at `index`, in a form later edits carry along.
   std::optional<RelativePosition> sticky_index(std::size_t index, std::int32_t assoc = 0) const;
+#endif
 
   // YEvent.changes for a YArray: `retain` / `insert` / `delete` over the elements the transaction
   // touched, with a trailing retain left out.

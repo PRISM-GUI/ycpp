@@ -162,7 +162,9 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       map_observers_(memory),
       text_observers_(memory),
       array_observers_(memory),
+#if YCPP_FEATURE_DEEP_OBSERVE
       deep_observers_(memory),
+#endif
       observers_(memory) {}
 
 void Doc::remove_observer(std::uint64_t id) {
@@ -192,6 +194,7 @@ void Doc::remove_observer(std::uint64_t id) {
   if (arrayed != array_observers_.end()) {
     array_observers_.erase(arrayed);
   }
+#if YCPP_FEATURE_DEEP_OBSERVE
   const auto deep = std::find_if(deep_observers_.begin(), deep_observers_.end(),
                                  [id](const DeepObserverEntry& observer) {
                                    return observer.id == id;
@@ -199,6 +202,7 @@ void Doc::remove_observer(std::uint64_t id) {
   if (deep != deep_observers_.end()) {
     deep_observers_.erase(deep);
   }
+#endif
 }
 
 bool Doc::observer_registered(std::uint64_t id) const {
@@ -214,11 +218,15 @@ bool Doc::observer_registered(std::uint64_t id) const {
   if (mapped != map_observers_.end()) {
     return true;
   }
+#if YCPP_FEATURE_DEEP_OBSERVE
   const auto deep = std::find_if(deep_observers_.begin(), deep_observers_.end(),
                                  [id](const DeepObserverEntry& observer) {
                                    return observer.id == id;
                                  });
   return deep != deep_observers_.end();
+#else
+  return false;
+#endif
 }
 
 void Doc::notify(std::span<const byte> update) {
@@ -1068,12 +1076,14 @@ void Doc::run_cleanup(TransactionState& state) {
   if (guard->doc == nullptr) {
     return;
   }
+#if YCPP_FEATURE_DEEP_OBSERVE
   if (!deep_observers_.empty()) {
     dispatch_deep_changes(state);
   }
   if (guard->doc == nullptr) {
     return;
   }
+#endif
   if (state.need_formatting_cleanup) {
     // Transaction.js runs this right after the observers, in a transaction of its own, and before
     // the garbage collection below.
@@ -1141,7 +1151,11 @@ void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::stri
 
 void Doc::note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
+#if YCPP_FEATURE_DEEP_OBSERVE
   if (map_observers_.empty() && deep_observers_.empty()) {
+#else
+  if (map_observers_.empty()) {
+#endif
     return;
   }
   note_type_change(parent, name);
@@ -1168,12 +1182,14 @@ std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view n
   return last_observer_;
 }
 
+#if YCPP_FEATURE_DEEP_OBSERVE
 std::uint64_t Doc::add_deep_observer(std::optional<ID> parent, std::string_view name,
                                      DeepObserver handler, void* context) {
   deep_observers_.push_back(DeepObserverEntry{++last_observer_, parent,
                                               std::pmr::string(name, memory_), handler, context});
   return last_observer_;
 }
+#endif
 
 std::uint32_t Doc::type_ref_of(std::optional<ID> parent, std::string_view name) const {
   if (parent.has_value()) {
@@ -1188,6 +1204,7 @@ std::uint32_t Doc::type_ref_of(std::optional<ID> parent, std::string_view name) 
   return box == nullptr ? array_ref : box->type_ref;
 }
 
+#if YCPP_FEATURE_DEEP_OBSERVE
 std::optional<std::pmr::vector<PathStep>> Doc::path_between(std::optional<ID> from_parent,
                                                             std::string_view from_name,
                                                             std::optional<ID> target_parent,
@@ -1416,6 +1433,7 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
     }
   }
 }
+#endif
 
 std::pmr::vector<Doc::ListChange>& Doc::current_lists() {
   return transactions_.back()->changed_lists;
@@ -1427,7 +1445,11 @@ Doc::TransactionState& Doc::current_state() {
 
 void Doc::note_list_change(std::optional<ID> parent, std::string_view name) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
+#if YCPP_FEATURE_DEEP_OBSERVE
   if (text_observers_.empty() && array_observers_.empty() && deep_observers_.empty()) {
+#else
+  if (text_observers_.empty() && array_observers_.empty()) {
+#endif
     return;
   }
   for (const ListChange& change : current_lists()) {

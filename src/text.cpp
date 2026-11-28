@@ -886,12 +886,14 @@ Connection TextRef::observe(TextObserver observer, void* context) {
   return Connection{doc()->lifetime_, doc()->add_text_observer(parent_, name_, observer, context)};
 }
 
+#if YCPP_FEATURE_DEEP_OBSERVE
 Connection TextRef::observe_deep(DeepObserver observer, void* context) {
   if (doc() == nullptr) {
     return Connection{};
   }
   return Connection{doc()->lifetime_, doc()->add_deep_observer(parent_, name_, observer, context)};
 }
+#endif
 
 std::optional<RelativePosition> TextRef::sticky_index(std::size_t index,
                                                       std::int32_t assoc) const {

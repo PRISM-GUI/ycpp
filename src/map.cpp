@@ -258,11 +258,13 @@ Connection MapRef::observe(MapObserver handler, void* context) {
   return Connection{doc()->lifetime_, doc()->add_map_observer(parent_, name_, handler, context)};
 }
 
+#if YCPP_FEATURE_DEEP_OBSERVE
 Connection MapRef::observe_deep(DeepObserver handler, void* context) {
   if (doc() == nullptr) {
     return Connection{};
   }
   return Connection{doc()->lifetime_, doc()->add_deep_observer(parent_, name_, handler, context)};
 }
+#endif
 
 }

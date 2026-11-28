@@ -18,7 +18,9 @@
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
 #include "ycpp/index.hpp"
+#if YCPP_FEATURE_TEXT || YCPP_FEATURE_ARRAY
 #include "ycpp/relative_position.hpp"
+#endif
 #include "ycpp/state_vector.hpp"
 #include "ycpp/store.hpp"
 #include "ycpp/update.hpp"
@@ -83,6 +85,7 @@ using TextObserver = void (*)(void* context, std::span<const Any> delta);
 using ArrayObserver = void (*)(void* context, std::span<const Any> delta);
 
 // What kind of type an event reports on: YEvent.target.
+#if YCPP_FEATURE_DEEP_OBSERVE
 enum class EventKind : std::uint8_t { map, array, text };
 
 // One step from the type a deep observer watches to the type that changed: a map key, or an index in
@@ -124,6 +127,7 @@ private:
 
 // Called once per transaction, with every event under the observed type; Yjs's observeDeep.
 using DeepObserver = void (*)(void* context, std::span<const Event> events);
+#endif
 
 class Doc {
 public:
@@ -229,6 +233,7 @@ public:
   TextRef text_handle(std::optional<ID> parent, std::string_view name);
 
   // createRelativePositionFromTypeIndex: a position in a list that later edits carry along.
+#if YCPP_FEATURE_TEXT || YCPP_FEATURE_ARRAY
   std::optional<RelativePosition> relative_position(std::optional<ID> parent,
                                                     std::string_view name, std::size_t index,
                                                     std::int32_t assoc = 0) const;
@@ -236,6 +241,7 @@ public:
   // createAbsolutePositionFromRelativePosition, against this document's current state.
   std::optional<AbsolutePosition> absolute_position(const RelativePosition& position,
                                                     bool follow_undone = true) const;
+#endif
 
 private:
   // A position already walked to: Yjs ArraySearchMarker. An id rather than a slot, because a merge
@@ -332,6 +338,7 @@ private:
     void* context = nullptr;
   };
 
+#if YCPP_FEATURE_DEEP_OBSERVE
   struct DeepObserverEntry {
     std::uint64_t id = 0;
     std::optional<ID> parent;
@@ -339,6 +346,7 @@ private:
     DeepObserver handler = nullptr;
     void* context = nullptr;
   };
+#endif
 
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
@@ -494,21 +502,27 @@ private:
   bool observer_registered(std::uint64_t id) const;
   void note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key);
   void dispatch_map_changes(const TransactionState& state);
+#if YCPP_FEATURE_DEEP_OBSERVE
   void dispatch_deep_changes(const TransactionState& state);
+#endif
   void note_type_change(std::optional<ID> parent, std::string_view name);
   std::pmr::vector<MapChange> map_changes(const TransactionState& state, std::optional<ID> parent,
                                           std::string_view name) const;
   std::uint32_t type_ref_of(std::optional<ID> parent, std::string_view name) const;
+#if YCPP_FEATURE_DEEP_OBSERVE
   // YEvent.path: the key or index of every type between `from` and `target`, outermost first.
   // Nothing when `target` is not `from` or one of its descendants.
   std::optional<std::pmr::vector<PathStep>> path_between(std::optional<ID> from_parent,
                                                          std::string_view from_name,
                                                          std::optional<ID> target_parent,
                                                          std::string_view target_name) const;
+#endif
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
+#if YCPP_FEATURE_DEEP_OBSERVE
   std::uint64_t add_deep_observer(std::optional<ID> parent, std::string_view name,
                                   DeepObserver handler, void* context);
+#endif
   std::pmr::vector<ListChange>& current_lists();
   TransactionState& current_state();
   void note_list_change(std::optional<ID> parent, std::string_view name);
@@ -607,7 +621,9 @@ private:
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<TextObserverEntry> text_observers_;
   std::pmr::vector<ArrayObserverEntry> array_observers_;
+#if YCPP_FEATURE_DEEP_OBSERVE
   std::pmr::vector<DeepObserverEntry> deep_observers_;
+#endif
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;
   // Yjs globalSearchMarkerTimestamp: markers are recycled newest-last, so an old one is overwritten

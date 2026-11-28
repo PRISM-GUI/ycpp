@@ -31,6 +31,7 @@ cat > "$build/include/ycpp/config.hpp" <<'EOF'
 
 #define YCPP_FEATURE_TEXT 0
 #define YCPP_FEATURE_ARRAY 0
+#define YCPP_FEATURE_DEEP_OBSERVE 0
 EOF
 
 # A board build has no exception runtime and no host headers, so the program only uses what ycpp
@@ -138,7 +139,7 @@ mkdir -p "$build/ycpp" "$build/deps"
 objects=""
 for source in "$root"/src/*.cpp; do
   case "$(basename "$source")" in
-    text.cpp | array.cpp) continue ;;
+    text.cpp | array.cpp | relative_position.cpp) continue ;;
   esac
   object="$build/ycpp/$(basename "$source" .cpp).o"
   # shellcheck disable=SC2086

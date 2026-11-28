@@ -43,7 +43,9 @@ endif
 if text_enabled and array_enabled
   test_sources += {'array': 'test_array.cpp'}
   test_sources += {'map': 'test_map.cpp'}
-  test_sources += {'deep_observe': 'test_deep_observe.cpp'}
+  if observe_deep_enabled
+    test_sources += {'deep_observe': 'test_deep_observe.cpp'}
+  endif
   test_sources += {'relative_position': 'test_relative_position.cpp'}
 endif
 
