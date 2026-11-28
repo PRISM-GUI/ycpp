@@ -1,0 +1,603 @@
+import pytest
+from pycrdt import Array, Doc, IdSet, Map, StackItem, Text, UndoManager
+
+
+def undo_redo(data, undo_manager, val0, val1, val3):
+    assert undo_manager.can_undo()
+    undone = undo_manager.undo()
+    assert undone
+    assert data.to_py() == val1
+    assert undo_manager.can_undo()
+    undone = undo_manager.undo()
+    assert undone
+    assert data.to_py() == val0
+    assert not undo_manager.can_undo()
+    undone = undo_manager.undo()
+    assert not undone
+    assert undo_manager.can_redo()
+    redone = undo_manager.redo()
+    assert redone
+    assert data.to_py() == val1
+    assert undo_manager.can_redo()
+    redone = undo_manager.redo()
+    assert redone
+    assert data.to_py() == val3
+    assert not undo_manager.can_redo()
+    redone = undo_manager.redo()
+    assert not redone
+    assert undo_manager.can_undo()
+    undo_manager.clear()
+    assert not undo_manager.can_undo()
+
+
+def test_text_undo():
+    doc = Doc()
+    doc["data"] = data = Text()
+    undo_manager = UndoManager(scopes=[data], capture_timeout_millis=0)
+    val0 = ""
+    val1 = "Hello"
+    val2 = ", World!"
+    val3 = val1 + val2
+    data += val1
+    assert data.to_py() == val1
+    data += val2
+    assert data.to_py() == val3
+    undo_redo(data, undo_manager, val0, val1, val3)
+
+
+def test_array_undo():
+    doc = Doc()
+    doc["data"] = data = Array()
+    undo_manager = UndoManager(scopes=[data], capture_timeout_millis=0)
+    val0 = []
+    val1 = ["foo"]
+    val2 = ["bar"]
+    val3 = val1 + val2
+    data += val1
+    assert data.to_py() == val1
+    data += val2
+    assert data.to_py() == val3
+    undo_redo(data, undo_manager, val0, val1, val3)
+
+
+def test_map_undo():
+    doc = Doc()
+    doc["data"] = data = Map()
+    undo_manager = UndoManager(scopes=[data], capture_timeout_millis=0)
+    val0 = {}
+    val1 = {"key0": "val0"}
+    val2 = {"key1": "val1"}
+    val3 = dict(**val1, **val2)
+    data.update(val1)
+    assert data.to_py() == val1
+    data.update(val2)
+    assert data.to_py() == val3
+    undo_redo(data, undo_manager, val0, val1, val3)
+
+
+def test_scopes():
+    doc = Doc()
+    doc["text"] = text = Text()
+    doc["array"] = array = Array()
+    doc["map"] = map = Map()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    text += "Hello"
+    text += ", World!"
+    assert str(text) == "Hello, World!"
+    undo_manager.undo()
+    assert str(text) == "Hello"
+
+    array.append(0)
+    assert array.to_py() == [0]
+    undo_manager.undo()
+    assert array.to_py() == [0]
+    undo_manager.expand_scope(array)
+    array.append(1)
+    assert array.to_py() == [0, 1]
+    undo_manager.undo()
+    assert array.to_py() == [0]
+
+    map["key0"] = "val0"
+    assert map.to_py() == {"key0": "val0"}
+    undo_manager.undo()
+    assert map.to_py() == {"key0": "val0"}
+    undo_manager.expand_scope(map)
+    map["key1"] = "val1"
+    assert map.to_py() == {"key0": "val0", "key1": "val1"}
+    undo_manager.undo()
+    assert map.to_py() == {"key0": "val0"}
+
+
+def test_undo_redo_stacks():
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+    assert len(undo_manager.undo_stack) == 0
+    assert len(undo_manager.redo_stack) == 0
+    text += "Hello"
+    assert len(undo_manager.undo_stack) == 1
+    assert len(undo_manager.redo_stack) == 0
+    text += ", World!"
+    assert len(undo_manager.undo_stack) == 2
+    assert len(undo_manager.redo_stack) == 0
+    undo_manager.undo()
+    assert len(undo_manager.undo_stack) == 1
+    assert len(undo_manager.redo_stack) == 1
+    undo_manager.undo()
+    assert len(undo_manager.undo_stack) == 0
+    assert len(undo_manager.redo_stack) == 2
+
+
+def test_origin():
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    class Origin:
+        pass
+
+    origin = Origin()
+    undo_manager.include_origin(origin)
+    text += "Hello"
+    assert not undo_manager.can_undo()
+    with doc.transaction(origin=origin):
+        text += ", World!"
+    assert str(text) == "Hello, World!"
+    assert undo_manager.can_undo()
+    undo_manager.undo()
+    assert str(text) == "Hello"
+    assert not undo_manager.can_undo()
+    undo_manager.exclude_origin(origin)
+    text += ", World!"
+    assert str(text) == "Hello, World!"
+    assert undo_manager.can_undo()
+    undo_manager.undo()
+    assert str(text) == "Hello"
+    assert not undo_manager.can_undo()
+
+
+def test_origin_in_observer_during_undo_redo():
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+    origin = undo_manager.origin
+    assert isinstance(origin, int)
+    other_manager = UndoManager()
+    assert other_manager.origin != origin
+    origins = []
+
+    def callback(event, txn):
+        origins.append(txn.origin)
+
+    text.observe(callback)
+    text += "Hello"
+    undo_manager.undo()
+    undo_manager.redo()
+
+    assert origins[0] is None
+    assert origins[1] == origin
+    assert origins[2] == origin
+    assert undo_manager.origin == origin
+
+
+def test_timestamp():
+    timestamp = 0
+    timestamp_called = 0
+
+    def timestamp_callback():
+        nonlocal timestamp, timestamp_called
+        timestamp_called += 1
+        return timestamp
+
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(
+        scopes=[text], capture_timeout_millis=1, timestamp=timestamp_callback
+    )
+    text += "a"
+    timestamp += 1
+    text += "b"
+    text += "c"
+    timestamp += 1
+    undo_manager.undo()
+    assert str(text) == "a"
+    assert timestamp_called == 4
+
+
+def test_stack_item_serialization():
+    """Test serializing and deserializing a StackItem"""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    # Make some changes
+    text += "Hello"
+    text += ", World!"
+
+    # Get a stack item
+    undo_stack = undo_manager.undo_stack
+    assert len(undo_stack) == 2
+    original_item = undo_stack[0]
+
+    # Serialize IdSets
+    deletions_bytes = original_item.deletions.encode()
+    insertions_bytes = original_item.insertions.encode()
+    assert isinstance(deletions_bytes, bytes)
+    assert isinstance(insertions_bytes, bytes)
+
+    # Deserialize and reconstruct StackItem
+    deletions = IdSet.decode(deletions_bytes)
+    insertions = IdSet.decode(insertions_bytes)
+    restored_item = StackItem(doc, deletions, insertions)
+    assert restored_item is not None
+
+    # Verify the deletions and insertions are preserved
+    assert original_item.deletions.encode() == restored_item.deletions.encode()
+    assert original_item.insertions.encode() == restored_item.insertions.encode()
+
+
+def test_stack_item_deletions_insertions():
+    """Test accessing deletions and insertions from StackItem"""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    # Make a change
+    text += "Hello"
+
+    # Get the stack item
+    undo_stack = undo_manager.undo_stack
+    assert len(undo_stack) == 1
+    item = undo_stack[0]
+
+    # Access deletions and insertions (now properties)
+    deletions = item.deletions
+    insertions = item.insertions
+
+    # They should be IdSet objects
+    assert deletions is not None
+    assert insertions is not None
+
+    # They should be encodable
+    deletions_bytes = deletions.encode()
+    insertions_bytes = insertions.encode()
+    assert isinstance(deletions_bytes, bytes)
+    assert isinstance(insertions_bytes, bytes)
+
+
+def test_stack_item_multiple_changes():
+    """Test serialization with multiple types of changes"""
+    doc = Doc()
+    doc["text"] = text = Text()
+    doc["array"] = array = Array()
+    undo_manager = UndoManager(scopes=[text, array], capture_timeout_millis=0)
+
+    # Make various changes
+    text += "Hello"
+    array.append(1)
+    array.append(2)
+    text += " World"
+
+    # Get all stack items
+    undo_stack = undo_manager.undo_stack
+    assert len(undo_stack) == 4
+
+    # Serialize and deserialize all items
+    for original_item in undo_stack:
+        deletions_bytes = original_item.deletions.encode()
+        insertions_bytes = original_item.insertions.encode()
+        deletions = IdSet.decode(deletions_bytes)
+        insertions = IdSet.decode(insertions_bytes)
+        restored_item = StackItem(doc, deletions, insertions)
+
+        # Verify they match
+        assert original_item.deletions.encode() == restored_item.deletions.encode()
+        assert original_item.insertions.encode() == restored_item.insertions.encode()
+
+
+def test_undo_from_restored_stack():
+    """Test restoring a StackItem and using it in a new UndoManager"""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    # Make some changes
+    text += "Hello"
+    text += ", World!"
+
+    # Get and save the first stack item
+    assert len(undo_manager.undo_stack) == 2
+    saved_item = undo_manager.undo_stack[0]
+
+    # Serialize IdSets
+    deletions_bytes = saved_item.deletions.encode()
+    insertions_bytes = saved_item.insertions.encode()
+
+    # Clear the undo manager
+    undo_manager.clear()
+    assert len(undo_manager.undo_stack) == 0
+    assert str(text) == "Hello, World!"
+
+    # Restore the item from bytes with the correct doc GUID
+    deletions = IdSet.decode(deletions_bytes)
+    insertions = IdSet.decode(insertions_bytes)
+    restored_item = StackItem(doc, deletions, insertions)
+
+    # Create new undo manager with the restored stack
+    undo_manager = UndoManager(
+        scopes=[text],
+        undo_stack=[restored_item],
+        redo_stack=[],
+        capture_timeout_millis=0,
+    )
+    assert len(undo_manager.undo_stack) == 1
+
+    # Verify we can undo with the restored item
+    assert undo_manager.can_undo()
+    undo_manager.undo()
+    assert str(text) == ", World!"
+
+
+def test_undo_multiple_from_restored():
+    """Test restoring multiple StackItems"""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    # Make changes
+    text += "First"
+    text += " Second"
+    text += " Third"
+
+    # Save all items
+    assert len(undo_manager.undo_stack) == 3
+    saved_items = [item for item in undo_manager.undo_stack]
+
+    # Clear and restore
+    undo_manager.clear()
+    assert len(undo_manager.undo_stack) == 0
+
+    # Create new undo manager with all saved items
+    undo_manager = UndoManager(
+        scopes=[text],
+        undo_stack=saved_items,
+        redo_stack=[],
+        capture_timeout_millis=0,
+    )
+
+    assert len(undo_manager.undo_stack) == 3
+
+    # Undo all changes
+    undo_manager.undo()
+    assert str(text) == "First Second"
+    undo_manager.undo()
+    assert str(text) == "First"
+    undo_manager.undo()
+    assert str(text) == ""
+
+
+def test_undo_from_restored_stack_deletion():
+    """Restore a deletion StackItem and undo to restore deleted content."""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    # Insert initial content -> first stack item
+    text += "Hello world"
+    assert str(text) == "Hello world"
+    assert len(undo_manager.undo_stack) == 1
+
+    # Perform deletion of suffix -> second stack item represents deletion
+    del text[6:]
+    assert str(text) == "Hello "
+    assert len(undo_manager.undo_stack) == 2
+    deletion_item = undo_manager.undo_stack[-1]
+
+    # Serialize the deletion stack item
+    deletions_bytes = deletion_item.deletions.encode()
+    insertions_bytes = deletion_item.insertions.encode()
+    # Clear manager state (drops both items but leaves document as-is)
+    undo_manager.clear()
+    assert len(undo_manager.undo_stack) == 0
+    assert str(text) == "Hello "
+
+    # Recreate StackItem from bytes with the correct doc GUID
+    deletions = IdSet.decode(deletions_bytes)
+    insertions = IdSet.decode(insertions_bytes)
+    restored = StackItem(doc, deletions, insertions)
+    undo_manager = UndoManager(
+        scopes=[text],
+        undo_stack=[restored],
+        redo_stack=[],
+        capture_timeout_millis=0,
+    )
+    assert len(undo_manager.undo_stack) == 1
+    assert undo_manager.can_undo()
+
+    # Undo should revert the deletion restoring original content
+    undo_manager.undo()
+    assert str(text) == "Hello world"
+    assert not undo_manager.can_undo()
+
+
+def test_stack_item_merge_and_undo():
+    """Merging two stack items should allow undoing both changes at once."""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    text += "Hello"
+    text += " world"
+    assert len(undo_manager.undo_stack) == 2
+    item1, item2 = undo_manager.undo_stack
+
+    merged = StackItem.merge(item1, item2)
+
+    # Clear existing items and create new manager with merged item
+    undo_manager.clear()
+    undo_manager = UndoManager(
+        scopes=[text],
+        undo_stack=[merged],
+        redo_stack=[],
+        capture_timeout_millis=0,
+    )
+    assert len(undo_manager.undo_stack) == 1
+    assert str(text) == "Hello world"
+
+    # Undo should remove both insertions
+    assert undo_manager.can_undo()
+    undo_manager.undo()
+    assert str(text) == ""
+    assert not undo_manager.can_undo()
+
+
+def test_stack_item_merge_with_meta_handler():
+    """Test merging two stack items with conflicting metadata using dicts (yjs-like)."""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    text += "Hello"
+    text += " world"
+    assert len(undo_manager.undo_stack) == 2
+    item1, item2 = undo_manager.undo_stack
+
+    # Create new stack items with conflicting metadata (using dicts like yjs)
+    meta1 = {"cursor": 5, "user": "alice"}
+    meta2 = {"cursor": 11, "user": "bob"}
+    item_with_meta1 = StackItem[dict](doc, item1.deletions, item1.insertions, meta1)
+    item_with_meta2 = StackItem[dict](doc, item2.deletions, item2.insertions, meta2)
+
+    # Verify the items have different metadata
+    assert item_with_meta1.meta == meta1
+    assert item_with_meta2.meta == meta2
+
+    # Create a handler that resolves conflicts by merging dicts
+    def meta_conflict_handler(meta_a: dict, meta_b: dict) -> dict:
+        # Merge two metadata dicts, preferring values from meta_b
+        result = {}
+        if meta_a:
+            result.update(meta_a)
+        if meta_b:
+            result.update(meta_b)
+        return result
+
+    # Merge with handler
+    merged = StackItem.merge(item_with_meta1, item_with_meta2, meta_conflict_handler)
+
+    # Verify the metadata was merged according to the handler
+    assert merged.meta == {"cursor": 11, "user": "bob"}
+
+    # Verify merged item works correctly in undo operations
+    undo_manager.clear()
+    undo_manager = UndoManager(
+        scopes=[text],
+        undo_stack=[merged],
+        redo_stack=[],
+        capture_timeout_millis=0,
+    )
+    assert len(undo_manager.undo_stack) == 1
+    assert str(text) == "Hello world"
+
+    # Undo should still work correctly
+    assert undo_manager.can_undo()
+    undo_manager.undo()
+    assert str(text) == ""
+
+
+def test_stack_item_merge_without_meta_handler():
+    """Test merging two stack items with conflicting metadata - default resolution."""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    text += "Hello"
+    text += " world"
+    assert len(undo_manager.undo_stack) == 2
+    item1, item2 = undo_manager.undo_stack
+
+    # Create new stack items with conflicting metadata (using dicts like yjs)
+    meta1 = {"cursor": 5, "user": "alice"}
+    meta2 = {"cursor": 11, "user": "bob"}
+    item_with_meta1 = StackItem[dict](doc, item1.deletions, item1.insertions, meta1)
+    item_with_meta2 = StackItem[dict](doc, item2.deletions, item2.insertions, meta2)
+
+    # Verify the items have different metadata
+    assert item_with_meta1.meta == meta1
+    assert item_with_meta2.meta == meta2
+
+    # Merge with handler
+    merged = StackItem.merge(item_with_meta1, item_with_meta2)
+
+    # Verify the metadata was merged using the default (first item's metadata wins)
+    assert merged.meta == {"cursor": 5, "user": "alice"}
+
+
+def test_stack_item_merge_handler_error():
+    """Test that errors in merge handler are propagated."""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    text += "Hello"
+    text += " world"
+    assert len(undo_manager.undo_stack) == 2
+    item1, item2 = undo_manager.undo_stack
+
+    # Create items with metadata
+    item_with_meta1 = StackItem(doc, item1.deletions, item1.insertions, {"value": 1})
+    item_with_meta2 = StackItem(doc, item2.deletions, item2.insertions, {"value": 2})
+
+    # Handler that raises an exception
+    def failing_handler(meta_a, meta_b):
+        raise ValueError("Handler failed intentionally")
+
+    # Merge should propagate the error
+    with pytest.raises(ValueError, match="Handler failed intentionally"):
+        StackItem.merge(item_with_meta1, item_with_meta2, failing_handler)
+
+
+def test_stack_item_constructor_with_metadata():
+    """Test creating StackItems with custom metadata using the constructor."""
+    doc = Doc()
+    doc["text"] = text = Text()
+    undo_manager = UndoManager(scopes=[text], capture_timeout_millis=0)
+
+    # Make a change to create a stack item
+    text += "Hello"
+    assert len(undo_manager.undo_stack) == 1
+    original_item = undo_manager.undo_stack[0]
+
+    # Create a new StackItem with custom metadata
+    item_with_metadata = StackItem[str](
+        doc, original_item.deletions, original_item.insertions, "cursor_position:5"
+    )
+
+    # Verify metadata is set correctly
+    assert item_with_metadata.meta == "cursor_position:5"
+
+    # Create another with different metadata
+    item_with_metadata2 = StackItem(
+        doc, original_item.deletions, original_item.insertions, "user:alice"
+    )
+    assert item_with_metadata2.meta == "user:alice"
+
+    # Verify items without explicit metadata get None
+    item_without_meta = StackItem(doc, original_item.deletions, original_item.insertions)
+    assert item_without_meta.meta is None
+
+    # Verify it can be used in an UndoManager
+    undo_manager.clear()
+    undo_manager = UndoManager(
+        scopes=[text],
+        undo_stack=[item_with_metadata],
+        redo_stack=[],
+        capture_timeout_millis=0,
+    )
+
+    # Verify undo works with item with metadata
+    assert str(text) == "Hello"
+    assert undo_manager.can_undo()
+    undo_manager.undo()
+    assert str(text) == ""
