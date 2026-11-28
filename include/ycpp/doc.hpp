@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "ycpp/any.hpp"
@@ -17,6 +18,7 @@
 #include "ycpp/encoding.hpp"
 #include "ycpp/error.hpp"
 #include "ycpp/index.hpp"
+#include "ycpp/relative_position.hpp"
 #include "ycpp/state_vector.hpp"
 #include "ycpp/store.hpp"
 #include "ycpp/update.hpp"
@@ -79,6 +81,49 @@ using TextObserver = void (*)(void* context, std::span<const Any> delta);
 // Called once per transaction that changed an observed array, with Yjs's YArrayEvent delta: the same
 // `insert` / `retain` / `delete` operations as a text event, over array elements instead of text.
 using ArrayObserver = void (*)(void* context, std::span<const Any> delta);
+
+// What kind of type an event reports on: YEvent.target.
+enum class EventKind : std::uint8_t { map, array, text };
+
+// One step from the type a deep observer watches to the type that changed: a map key, or an index in
+// an array or a text.
+using PathStep = std::variant<std::pmr::string, std::size_t>;
+
+// One changed type as one deep observer sees it: yjs/src/utils/YEvent.js, with `path` relative to the
+// observed type (the event's currentTarget) instead of relative to the changed type.
+class Event {
+public:
+  Event() = default;
+
+  EventKind target_kind() const { return kind_; }
+  // The changed type: the id of the type item that holds it, or nothing when it is a root type.
+  std::optional<ID> target_parent() const { return parent_; }
+  // The changed type's root name, empty for a nested type.
+  std::string_view target_name() const { return name_; }
+  // YEvent.path, outermost step first: keys are strings, indexes are sizes.
+  std::span<const PathStep> path() const { return path_; }
+  // YEvent.keys for a map target; empty for a list target.
+  std::span<const MapChange> keys() const { return keys_; }
+  // YEvent.delta for an array or text target; empty for a map target.
+  std::span<const Any> delta() const { return delta_; }
+
+private:
+  friend class Doc;
+
+  // The storage belongs to the document's memory resource, so an Event copies and moves with it.
+  explicit Event(std::pmr::memory_resource* memory)
+      : name_(memory), path_(memory), keys_(memory), delta_(memory) {}
+
+  EventKind kind_ = EventKind::map;
+  std::optional<ID> parent_;
+  std::pmr::string name_;
+  std::pmr::vector<PathStep> path_;
+  std::pmr::vector<MapChange> keys_;
+  std::pmr::vector<Any> delta_;
+};
+
+// Called once per transaction, with every event under the observed type; Yjs's observeDeep.
+using DeepObserver = void (*)(void* context, std::span<const Event> events);
 
 class Doc {
 public:
@@ -177,6 +222,21 @@ public:
   // The shared array type: yjs/src/types/YArray.js. Built only when the `array` feature is on.
   ArrayRef array(std::string_view root_name);
 
+  // Handles for a type a caller already knows the place of: a nested type by the item that holds it,
+  // a root type by name. A binding gets exactly that pair from an event target.
+  MapRef map_handle(std::optional<ID> parent, std::string_view name);
+  ArrayRef array_handle(std::optional<ID> parent, std::string_view name);
+  TextRef text_handle(std::optional<ID> parent, std::string_view name);
+
+  // createRelativePositionFromTypeIndex: a position in a list that later edits carry along.
+  std::optional<RelativePosition> relative_position(std::optional<ID> parent,
+                                                    std::string_view name, std::size_t index,
+                                                    std::int32_t assoc = 0) const;
+
+  // createAbsolutePositionFromRelativePosition, against this document's current state.
+  std::optional<AbsolutePosition> absolute_position(const RelativePosition& position,
+                                                    bool follow_undone = true) const;
+
 private:
   // A position already walked to: Yjs ArraySearchMarker. An id rather than a slot, because a merge
   // frees the slot on its right and the marker would then point at a released struct.
@@ -213,6 +273,9 @@ private:
     // Yjs type._hasFormatting: whether a format item was ever integrated here. Only such a list can
     // hold redundant formatting that a remote transaction has to clean up.
     bool has_formatting = false;
+    // The type of the container: array_ref, map_ref or text_ref. A root type learns it from the
+    // accessor that named it, a nested one from the ContentType item that holds it.
+    std::uint32_t type_ref = 0;
   };
 
   struct Observer {
@@ -246,6 +309,13 @@ private:
     std::pmr::string name;
   };
 
+  // One type a transaction touched, in the order it was first touched: Yjs transaction.changed's
+  // insertion order, which decides the order observers are called in.
+  struct TypeRef {
+    std::optional<ID> parent;
+    std::pmr::string name;
+  };
+
   struct TextObserverEntry {
     std::uint64_t id = 0;
     std::optional<ID> parent;
@@ -262,16 +332,25 @@ private:
     void* context = nullptr;
   };
 
+  struct DeepObserverEntry {
+    std::uint64_t id = 0;
+    std::optional<ID> parent;
+    std::pmr::string name;
+    DeepObserver handler = nullptr;
+    void* context = nullptr;
+  };
+
   // One transaction's own bookkeeping. Yjs keeps the same three things per transaction; a
   // transaction opened from an observer callback is queued here and cleaned up afterwards.
   struct TransactionState {
     explicit TransactionState(std::pmr::memory_resource* memory, bool local = true)
-        : before(memory), changed_keys(memory), changed_lists(memory), deletes(memory),
-          deleted(memory), origin{}, local(local), touched(memory) {}
+        : before(memory), changed_keys(memory), changed_lists(memory), changed_types(memory),
+          deletes(memory), deleted(memory), origin{}, local(local), touched(memory) {}
 
     StateVector before;
     std::pmr::vector<KeyChange> changed_keys;
     std::pmr::vector<ListChange> changed_lists;
+    std::pmr::vector<TypeRef> changed_types;
     DeleteSet deletes;
     // The structs `deletes` covers, in the order they were deleted. Yjs iterates its delete set in
     // that order and the formatting cleanup is order sensitive, while DeleteSet sorts by client.
@@ -415,8 +494,21 @@ private:
   bool observer_registered(std::uint64_t id) const;
   void note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key);
   void dispatch_map_changes(const TransactionState& state);
+  void dispatch_deep_changes(const TransactionState& state);
+  void note_type_change(std::optional<ID> parent, std::string_view name);
+  std::pmr::vector<MapChange> map_changes(const TransactionState& state, std::optional<ID> parent,
+                                          std::string_view name) const;
+  std::uint32_t type_ref_of(std::optional<ID> parent, std::string_view name) const;
+  // YEvent.path: the key or index of every type between `from` and `target`, outermost first.
+  // Nothing when `target` is not `from` or one of its descendants.
+  std::optional<std::pmr::vector<PathStep>> path_between(std::optional<ID> from_parent,
+                                                         std::string_view from_name,
+                                                         std::optional<ID> target_parent,
+                                                         std::string_view target_name) const;
   std::uint64_t add_map_observer(std::optional<ID> parent, std::string_view name,
                                  MapObserver handler, void* context);
+  std::uint64_t add_deep_observer(std::optional<ID> parent, std::string_view name,
+                                  DeepObserver handler, void* context);
   std::pmr::vector<ListChange>& current_lists();
   TransactionState& current_state();
   void note_list_change(std::optional<ID> parent, std::string_view name);
@@ -515,6 +607,7 @@ private:
   std::pmr::vector<MapObserverEntry> map_observers_;
   std::pmr::vector<TextObserverEntry> text_observers_;
   std::pmr::vector<ArrayObserverEntry> array_observers_;
+  std::pmr::vector<DeepObserverEntry> deep_observers_;
   std::pmr::vector<Observer> observers_;
   std::uint64_t last_observer_ = 0;
   // Yjs globalSearchMarkerTimestamp: markers are recycled newest-last, so an old one is overwritten

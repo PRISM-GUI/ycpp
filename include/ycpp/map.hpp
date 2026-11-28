@@ -65,6 +65,9 @@ public:
 
   Connection observe(MapObserver handler, void* context = nullptr);
 
+  // observeDeep: one call per transaction, with every event under this map.
+  Connection observe_deep(DeepObserver handler, void* context = nullptr);
+
 private:
   friend class Doc;
   friend class ArrayRef;

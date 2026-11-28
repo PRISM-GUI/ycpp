@@ -43,6 +43,8 @@ endif
 if text_enabled and array_enabled
   test_sources += {'array': 'test_array.cpp'}
   test_sources += {'map': 'test_map.cpp'}
+  test_sources += {'deep_observe': 'test_deep_observe.cpp'}
+  test_sources += {'relative_position': 'test_relative_position.cpp'}
 endif
 
 foreach name, source : test_sources

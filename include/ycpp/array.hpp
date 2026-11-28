@@ -56,6 +56,12 @@ public:
   // One call per transaction that changed this array, with Yjs's YArrayEvent delta.
   Connection observe(ArrayObserver observer, void* context = nullptr);
 
+  // observeDeep: one call per transaction, with every event under this array.
+  Connection observe_deep(DeepObserver observer, void* context = nullptr);
+
+  // YArray.sticky_index: the position at `index`, in a form later edits carry along.
+  std::optional<RelativePosition> sticky_index(std::size_t index, std::int32_t assoc = 0) const;
+
   // YEvent.changes for a YArray: `retain` / `insert` / `delete` over the elements the transaction
   // touched, with a trailing retain left out.
   static std::vector<Any> delta(Doc& doc, const Doc::Container& box, const StateVector& before,

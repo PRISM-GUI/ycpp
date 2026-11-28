@@ -3,6 +3,7 @@ from __future__ import annotations
 from . import _ycpp
 from ._event import Subscription, arg_count
 from ._map import _ARRAY, _MAP, _MISSING, _TEXT, _VALUE, Map
+from ._sticky_index import Assoc, StickyIndex
 from ._text import Text
 
 
@@ -97,7 +98,9 @@ class Array:
         values = []
         for index in range(len(self._ref)):
             value = self._value_at(index)
-            values.append(value.to_py() if isinstance(value, (Map, Text, Array)) else value)
+            values.append(
+                value.to_py() if isinstance(value, (Map, Text, Array)) else value
+            )
         return values
 
     def insert(self, index: int, value) -> None:
@@ -139,6 +142,10 @@ class Array:
                 self._ref.insert(len(self), items)
         finally:
             doc._raise_observer_errors()
+
+    def __iadd__(self, values):
+        self.extend(values)
+        return self
 
     def __len__(self) -> int:
         return len(self.integrated)
@@ -206,6 +213,16 @@ class Array:
         self._doc._array_observers[observer] = (self, callback, arg_count(callback))
         self._subscriptions.append(subscription)
         return subscription
+
+    def observe_deep(self, callback) -> Subscription:
+        observer = self.doc._observe_deep_array(self.integrated)
+        subscription = Subscription(self.doc, observer)
+        self._doc._deep_observers[observer] = (callback, arg_count(callback))
+        self._subscriptions.append(subscription)
+        return subscription
+
+    def sticky_index(self, index: int, assoc: Assoc = Assoc.AFTER) -> StickyIndex:
+        return StickyIndex.new(self, index, assoc)
 
     def unobserve(self, subscription) -> None:
         self._subscriptions.remove(subscription)

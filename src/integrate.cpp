@@ -226,11 +226,19 @@ Doc::Container& Doc::container_root(std::string_view name) {
 }
 
 Doc::Container& Doc::container_item(ID parent) {
-  if (Container* existing = find_container(parent, {})) {
-    return *existing;
+  Container* box = find_container(parent, {});
+  if (box == nullptr) {
+    add_container(parent, {});
+    box = containers_.back().get();
   }
-  add_container(parent, {});
-  return *containers_.back();
+  // A nested type's kind is the ContentType item that holds it; reading it here keeps every caller
+  // (handles, updates, sequences) from having to pass it again.
+  if (const Item* item = store_.item_at(parent); item != nullptr) {
+    if (const auto* type = std::get_if<ContentType>(&item->content)) {
+      box->type_ref = type->type_ref;
+    }
+  }
+  return *box;
 }
 
 void Doc::add_container(std::optional<ID> parent, std::string_view name) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ._event import Subscription, arg_count
+from ._sticky_index import Assoc, StickyIndex
 
 
 def _merged(delta: list) -> list[tuple]:
@@ -188,6 +189,17 @@ class Text:
         subscription = Subscription(doc, observer)
         self._subscriptions.append(subscription)
         return subscription
+
+    def observe_deep(self, callback) -> Subscription:
+        doc = self.doc
+        observer = doc._observe_deep_text(self.integrated)
+        doc._deep_observers[observer] = (callback, arg_count(callback))
+        subscription = Subscription(doc, observer)
+        self._subscriptions.append(subscription)
+        return subscription
+
+    def sticky_index(self, index: int, assoc: Assoc = Assoc.AFTER) -> StickyIndex:
+        return StickyIndex.new(self, index, assoc)
 
     def unobserve(self, subscription) -> None:
         self._subscriptions.remove(subscription)

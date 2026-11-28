@@ -886,6 +886,18 @@ Connection TextRef::observe(TextObserver observer, void* context) {
   return Connection{doc()->lifetime_, doc()->add_text_observer(parent_, name_, observer, context)};
 }
 
+Connection TextRef::observe_deep(DeepObserver observer, void* context) {
+  if (doc() == nullptr) {
+    return Connection{};
+  }
+  return Connection{doc()->lifetime_, doc()->add_deep_observer(parent_, name_, observer, context)};
+}
+
+std::optional<RelativePosition> TextRef::sticky_index(std::size_t index,
+                                                      std::int32_t assoc) const {
+  return doc() == nullptr ? std::nullopt : doc()->relative_position(parent_, name_, index, assoc);
+}
+
 bool TextRef::same_as(const TextRef& other) const {
   return doc() == other.doc() && parent_ == other.parent_ && name_ == other.name_;
 }
@@ -893,7 +905,20 @@ TextRef Doc::text(std::string_view root_name) {
   if (!utf8::is_valid(root_name)) {
     return TextRef{};
   }
+  container_root(root_name).type_ref = text_ref;
   return TextRef{lifetime_, std::nullopt, root_name};
+}
+
+TextRef Doc::text_handle(std::optional<ID> parent, std::string_view name) {
+  if (!utf8::is_valid(name)) {
+    return TextRef{};
+  }
+  if (parent.has_value()) {
+    container_item(*parent);
+  } else {
+    container_root(name).type_ref = text_ref;
+  }
+  return TextRef{lifetime_, parent, name};
 }
 
 void Doc::dispatch_text_changes(const TransactionState& state) {

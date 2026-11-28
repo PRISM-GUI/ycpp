@@ -319,21 +319,21 @@ def test_observer_error_is_raised_when_transaction_exits():
     assert root.to_py() == {"a": 1.0}
 
 
-def test_observer_can_write_to_the_same_document():
+def test_observer_cannot_write_to_the_same_document():
+    """The Python layer keeps pycrdt's read-only-transaction contract for observers."""
     doc = ycpp.Doc(client_id=3)
     root = doc.get("m", type=ycpp.Map)
-    mirrored = []
+    seen = []
 
     def mirror(event):
-        value = event.keys.get("a", {}).get("newValue")
-        if value is not None:
-            root["mirror"] = value
-            mirrored.append(value)
+        seen.append(event)
+        with pytest.raises(RuntimeError, match="Read-only transaction"):
+            root["mirror"] = 1
 
     root.observe(mirror)
     root["a"] = "x"
-    assert root.to_py() == {"a": "x", "mirror": "x"}
-    assert mirrored == ["x"]
+    assert root.to_py() == {"a": "x"}
+    assert len(seen) == 1
 
 
 def test_transaction_origin_and_nesting():

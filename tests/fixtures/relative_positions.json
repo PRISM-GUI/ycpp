@@ -1,0 +1,1023 @@
+{
+ "yjs": "13.6.33",
+ "scenarios": [
+  {
+   "name": "root text, every position and association",
+   "gc": false,
+   "client": 6000,
+   "ops": [
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "text": "abc"
+    }
+   ],
+   "positions": [
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": -1,
+     "bytes": "01017441",
+     "json": {
+      "tname": "t",
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": 0,
+     "bytes": "00f02e0000",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 0
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": 1,
+     "bytes": "00f02e0001",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 0
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 1,
+     "assoc": -1,
+     "bytes": "00f02e0041",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 0
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 1,
+     "assoc": 0,
+     "bytes": "00f02e0100",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 1
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 1,
+     "assoc": 1,
+     "bytes": "00f02e0101",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 1
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 2,
+     "assoc": -1,
+     "bytes": "00f02e0141",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 1
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 2,
+     "assoc": 0,
+     "bytes": "00f02e0200",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 2
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 2,
+     "assoc": 1,
+     "bytes": "00f02e0201",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 2
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 3,
+     "assoc": -1,
+     "bytes": "00f02e0241",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6000,
+       "clock": 2
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 3,
+     "assoc": 0,
+     "bytes": "01017400",
+     "json": {
+      "tname": "t",
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 3,
+     "assoc": 1,
+     "bytes": "01017401",
+     "json": {
+      "tname": "t",
+      "assoc": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "text built by repeated inserts at the front",
+   "gc": false,
+   "client": 6010,
+   "ops": [
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "text": "1"
+    },
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "text": "abc"
+    },
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "text": "z"
+    },
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "text": "y"
+    },
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "text": "x"
+    }
+   ],
+   "positions": [
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": -1,
+     "bytes": "01017441",
+     "json": {
+      "tname": "t",
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": 0,
+     "bytes": "00fa2e0600",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 6
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": 1,
+     "bytes": "00fa2e0601",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 6
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 1,
+     "assoc": -1,
+     "bytes": "00fa2e0641",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 6
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 1,
+     "assoc": 0,
+     "bytes": "00fa2e0500",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 5
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 1,
+     "assoc": 1,
+     "bytes": "00fa2e0501",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 5
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 2,
+     "assoc": -1,
+     "bytes": "00fa2e0541",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 5
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 2,
+     "assoc": 0,
+     "bytes": "00fa2e0400",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 4
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 2,
+     "assoc": 1,
+     "bytes": "00fa2e0401",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 4
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 3,
+     "assoc": -1,
+     "bytes": "00fa2e0441",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 4
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 3,
+     "assoc": 0,
+     "bytes": "00fa2e0100",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 1
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 3,
+     "assoc": 1,
+     "bytes": "00fa2e0101",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 1
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 4,
+     "assoc": -1,
+     "bytes": "00fa2e0141",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 1
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 4,
+     "assoc": 0,
+     "bytes": "00fa2e0200",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 2
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 4,
+     "assoc": 1,
+     "bytes": "00fa2e0201",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 2
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 5,
+     "assoc": -1,
+     "bytes": "00fa2e0241",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 2
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 5,
+     "assoc": 0,
+     "bytes": "00fa2e0300",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 3
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 5,
+     "assoc": 1,
+     "bytes": "00fa2e0301",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 3
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 6,
+     "assoc": -1,
+     "bytes": "00fa2e0341",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 3
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 6,
+     "assoc": 0,
+     "bytes": "00fa2e0000",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 0
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 6,
+     "assoc": 1,
+     "bytes": "00fa2e0001",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 0
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 7,
+     "assoc": -1,
+     "bytes": "00fa2e0041",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 0
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 7,
+     "assoc": 0,
+     "bytes": "01017400",
+     "json": {
+      "tname": "t",
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 7,
+     "assoc": 1,
+     "bytes": "01017401",
+     "json": {
+      "tname": "t",
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 8,
+     "assoc": -1,
+     "bytes": "00fa2e0041",
+     "json": {
+      "tname": "t",
+      "item": {
+       "client": 6010,
+       "clock": 0
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 8,
+     "assoc": 0,
+     "bytes": "01017400",
+     "json": {
+      "tname": "t",
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 8,
+     "assoc": 1,
+     "bytes": "01017401",
+     "json": {
+      "tname": "t",
+      "assoc": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "nested text in a map: the scope is a type item",
+   "gc": false,
+   "client": 6020,
+   "ops": [
+    {
+     "do": "insert",
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 0,
+     "text": "abcde"
+    }
+   ],
+   "positions": [
+    {
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 0,
+     "assoc": -1,
+     "bytes": "02842f0041",
+     "json": {
+      "type": {
+       "client": 6020,
+       "clock": 0
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 2,
+     "assoc": 0,
+     "bytes": "00842f0300",
+     "json": {
+      "type": {
+       "client": 6020,
+       "clock": 0
+      },
+      "item": {
+       "client": 6020,
+       "clock": 3
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 2,
+     "assoc": -1,
+     "bytes": "00842f0241",
+     "json": {
+      "type": {
+       "client": 6020,
+       "clock": 0
+      },
+      "item": {
+       "client": 6020,
+       "clock": 2
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 5,
+     "assoc": 1,
+     "bytes": "02842f0001",
+     "json": {
+      "type": {
+       "client": 6020,
+       "clock": 0
+      },
+      "assoc": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "empty text: the scope is the root name",
+   "gc": false,
+   "client": 6030,
+   "ops": [],
+   "positions": [
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": -1,
+     "bytes": "01017441",
+     "json": {
+      "tname": "t",
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": 0,
+     "bytes": "01017400",
+     "json": {
+      "tname": "t",
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "text",
+     "target": "t",
+     "index": 0,
+     "assoc": 1,
+     "bytes": "01017401",
+     "json": {
+      "tname": "t",
+      "assoc": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "root array",
+   "gc": false,
+   "client": 6040,
+   "ops": [
+    {
+     "do": "insert",
+     "kind": "array",
+     "target": "a",
+     "index": 0,
+     "values": [
+      1,
+      "x",
+      true
+     ]
+    }
+   ],
+   "positions": [
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 0,
+     "assoc": -1,
+     "bytes": "01016141",
+     "json": {
+      "tname": "a",
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 0,
+     "assoc": 0,
+     "bytes": "00982f0000",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 0
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 0,
+     "assoc": 1,
+     "bytes": "00982f0001",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 0
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 1,
+     "assoc": -1,
+     "bytes": "00982f0041",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 0
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 1,
+     "assoc": 0,
+     "bytes": "00982f0100",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 1
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 1,
+     "assoc": 1,
+     "bytes": "00982f0101",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 1
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 2,
+     "assoc": -1,
+     "bytes": "00982f0141",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 1
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 2,
+     "assoc": 0,
+     "bytes": "00982f0200",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 2
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 2,
+     "assoc": 1,
+     "bytes": "00982f0201",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 2
+      },
+      "assoc": 1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 3,
+     "assoc": -1,
+     "bytes": "00982f0241",
+     "json": {
+      "tname": "a",
+      "item": {
+       "client": 6040,
+       "clock": 2
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 3,
+     "assoc": 0,
+     "bytes": "01016100",
+     "json": {
+      "tname": "a",
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "array",
+     "target": "a",
+     "index": 3,
+     "assoc": 1,
+     "bytes": "01016101",
+     "json": {
+      "tname": "a",
+      "assoc": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "nested array in a map",
+   "gc": false,
+   "client": 6050,
+   "ops": [
+    {
+     "do": "insert",
+     "kind": "array",
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 0,
+     "values": [
+      1,
+      2
+     ]
+    }
+   ],
+   "positions": [
+    {
+     "kind": "array",
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 0,
+     "assoc": 0,
+     "bytes": "00a22f0100",
+     "json": {
+      "type": {
+       "client": 6050,
+       "clock": 0
+      },
+      "item": {
+       "client": 6050,
+       "clock": 1
+      },
+      "assoc": 0
+     }
+    },
+    {
+     "kind": "array",
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 1,
+     "assoc": -1,
+     "bytes": "00a22f0141",
+     "json": {
+      "type": {
+       "client": 6050,
+       "clock": 0
+      },
+      "item": {
+       "client": 6050,
+       "clock": 1
+      },
+      "assoc": -1
+     }
+    },
+    {
+     "kind": "array",
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 2,
+     "assoc": 1,
+     "bytes": "02a22f0001",
+     "json": {
+      "type": {
+       "client": 6050,
+       "clock": 0
+      },
+      "assoc": 1
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -49,6 +49,7 @@ ycpp_sources = files(
   # The store-side half of the text type: Yjs runs it on every transaction, so it stays compiled even
   # when the text API is off (see src/text_cleanup.cpp).
   'src/text_cleanup.cpp',
+  'src/relative_position.cpp',
 )
 
 if text_enabled

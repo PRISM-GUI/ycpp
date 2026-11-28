@@ -14,6 +14,7 @@ from ._event import (
     TransactionEvent,
     arg_count,
     invoke,
+    invoke_deep,
 )
 from ._array import Array
 from ._map import Map
@@ -60,6 +61,11 @@ class _Dispatcher:
         if doc is not None:
             doc._dispatch_array(observer, delta)
 
+    def deep_event(self, observer: int, payloads: list) -> None:
+        doc = self._doc()
+        if doc is not None:
+            doc._dispatch_deep(observer, payloads)
+
 
 class Doc:
     """A shared document, shaped like pycrdt's Doc."""
@@ -92,6 +98,7 @@ class Doc:
         self._map_observers = {}
         self._text_observers = {}
         self._array_observers = {}
+        self._deep_observers = {}
         for key, value in (init or {}).items():
             self[key] = value
 
@@ -154,6 +161,7 @@ class Doc:
         self._map_observers.pop(observer, None)
         self._text_observers.pop(observer, None)
         self._array_observers.pop(observer, None)
+        self._deep_observers.pop(observer, None)
         self._doc.unobserve(observer)
 
     def _observe_map(self, ref) -> int:
@@ -164,6 +172,15 @@ class Doc:
 
     def _observe_array(self, ref) -> int:
         return self._doc.observe_array(ref, self._dispatcher.array_event)
+
+    def _observe_deep_map(self, ref) -> int:
+        return self._doc.observe_deep_map(ref, self._dispatcher.deep_event)
+
+    def _observe_deep_text(self, ref) -> int:
+        return self._doc.observe_deep_text(ref, self._dispatcher.deep_event)
+
+    def _observe_deep_array(self, ref) -> int:
+        return self._doc.observe_deep_array(ref, self._dispatcher.deep_event)
 
     def _dispatch_doc(self, observer: int, update, before, after) -> None:
         entry = self._doc_observers.get(observer)
@@ -199,6 +216,32 @@ class Doc:
         target, callback, argc = entry
         event = ArrayEvent(target, delta, self)
         invoke(self, callback, argc, event)
+
+    def _wrap_target(self, target):
+        if isinstance(target, _ycpp.MapRef):
+            return Map(_doc=self, _integrated=target)
+        if isinstance(target, _ycpp.TextRef):
+            return Text(_doc=self, _integrated=target)
+        return Array(_doc=self, _integrated=target)
+
+    def _dispatch_deep(self, observer: int, payloads: list) -> None:
+        entry = self._deep_observers.get(observer)
+        if entry is None:
+            return
+        callback, argc = entry
+        events = []
+        for payload in payloads:
+            target = self._wrap_target(payload["target"])
+            path = payload["path"]
+            if payload["kind"] == "map":
+                events.append(
+                    MapEvent(target, self._wrap_map_values(payload["keys"]), self, path)
+                )
+            elif payload["kind"] == "text":
+                events.append(TextEvent(target, payload["delta"], self, path))
+            else:
+                events.append(ArrayEvent(target, payload["delta"], self, path))
+        invoke_deep(self, callback, argc, events)
 
     def _wrap_map_values(self, payload: dict) -> dict:
         for change in payload.values():

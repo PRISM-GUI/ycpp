@@ -54,6 +54,12 @@ public:
   // One call per transaction that changed this text, with that transaction's delta.
   Connection observe(TextObserver observer, void* context = nullptr);
 
+  // observeDeep: one call per transaction, with every event under this text.
+  Connection observe_deep(DeepObserver observer, void* context = nullptr);
+
+  // YText.sticky_index: the position at `index`, in a form later edits carry along.
+  std::optional<RelativePosition> sticky_index(std::size_t index, std::int32_t assoc = 0) const;
+
   bool same_as(const TextRef& other) const;
 
 private:

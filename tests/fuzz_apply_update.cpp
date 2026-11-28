@@ -3,6 +3,7 @@
 // survive, and a local edit after it must land on a valid position.
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/map.hpp"
+#include "ycpp/relative_position.hpp"
 #include "ycpp/text.hpp"
 
 namespace {
@@ -69,12 +71,33 @@ void check_v2(std::span<const byte> update) {
   }
 }
 
+// Relative-position decoding is a second reader of untrusted bytes: whatever it accepts must
+// re-encode, resolve and re-read its own JSON without walking off the end of the store.
+void check_sticky(std::span<const byte> data) {
+  const std::optional<ycpp::RelativePosition> position = ycpp::decode_relative_position(data);
+  if (!position.has_value()) return;
+  const std::vector<ycpp::byte> encoded = ycpp::encode_relative_position(*position);
+  const std::optional<ycpp::RelativePosition> again = ycpp::decode_relative_position(encoded);
+  if (!again.has_value() || !(*again == *position)) {
+    __builtin_trap();
+  }
+  const std::optional<ycpp::RelativePosition> from_json =
+      ycpp::relative_position_from_json(ycpp::relative_position_to_json(*position));
+  if (!from_json.has_value() || !(*from_json == *position)) {
+    __builtin_trap();
+  }
+  ycpp::Doc doc(5, false);
+  (void)doc.text("t").insert(0, "abc");
+  (void)doc.absolute_position(*position);
+}
+
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* raw, std::size_t size) {
   const std::span<const byte> update(reinterpret_cast<const byte*>(raw), size);
 
   check_v2(update);
+  check_sticky(update);
 
   ycpp::Doc doc(1, true);
   if (!doc.apply_update(update).has_value()) {

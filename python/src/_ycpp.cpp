@@ -18,9 +18,11 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace nb = nanobind;
@@ -39,9 +41,12 @@ using ycpp::Decoder;
 using ycpp::Doc;
 using ycpp::Encoder;
 using ycpp::Error;
+using ycpp::Event;
+using ycpp::EventKind;
 using ycpp::MapAction;
 using ycpp::MapChange;
 using ycpp::MapRef;
+using ycpp::PathStep;
 using ycpp::StateVector;
 using ycpp::TextRef;
 
@@ -342,6 +347,8 @@ public:
   void format(std::size_t index, std::size_t length, nb::handle attributes);
   void apply_delta(nb::handle delta, bool sanitize);
   std::size_t cleanup_formatting();
+  // YText.sticky_index: the position at `index` as bytes, so a handle may outlive this one.
+  nb::bytes sticky_index(std::size_t index, std::int32_t assoc) const;
 
 private:
   LowDoc* doc_ = nullptr;
@@ -374,6 +381,8 @@ public:
   bool erase(std::size_t index, std::size_t length);
   void clear();
   nb::str to_json() const;
+  // YArray.sticky_index: the position at `index` as bytes.
+  nb::bytes sticky_index(std::size_t index, std::int32_t assoc) const;
 
 private:
   LowDoc* doc_ = nullptr;
@@ -391,14 +400,28 @@ struct QueuedChange {
 struct QueuedEvent {
   int observer = 0;
   Kind kind = Kind::document;
+  bool deep = false;
   std::vector<byte> update;
   std::vector<QueuedChange> changes;
   std::vector<Any> delta;
+  // One changed type as a deep observer sees it: a target handle, the path from the observed type
+  // to it, and the keys or delta of that change.
+  struct Nested {
+    Kind kind = Kind::map;
+    std::optional<LowMap> map;
+    std::optional<LowText> text;
+    std::optional<LowArray> array;
+    std::vector<std::variant<std::string, std::size_t>> path;
+    std::vector<QueuedChange> changes;
+    std::vector<Any> delta;
+  };
+  std::vector<Nested> nested;
 };
 
 struct ObserverEntry {
   int id = 0;
   Kind kind = Kind::document;
+  bool deep = false;
   nb::object callback;
   Connection connection;
   MapRef map;
@@ -548,6 +571,74 @@ public:
     return observers_.back()->id;
   }
 
+  int observe_deep_map(LowMap map, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::map);
+    entry->deep = true;
+    entry->map = map.ref();
+    if (!entry->map.connected()) {
+      return 0;
+    }
+    entry->connection = entry->map.observe_deep(&LowDoc::on_deep_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_deep_text(LowText text, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::text);
+    entry->deep = true;
+    entry->text = text.ref();
+    if (!entry->text.connected()) {
+      return 0;
+    }
+    entry->connection = entry->text.observe_deep(&LowDoc::on_deep_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  int observe_deep_array(LowArray array, nb::object callback) {
+    DocLock guard(mutex_);
+    std::unique_ptr<ObserverEntry> entry = make_entry(callback, Kind::array);
+    entry->deep = true;
+    entry->array = array.ref();
+    if (!entry->array.connected()) {
+      return 0;
+    }
+    entry->connection = entry->array.observe_deep(&LowDoc::on_deep_update, entry->context.get());
+    observers_.push_back(std::move(entry));
+    return observers_.back()->id;
+  }
+
+  // A pycrdt observer runs inside a read-only transaction: the document may not be written until
+  // the callback has returned.
+  void check_writable() const {
+    if (in_callback_) {
+      throw std::runtime_error(
+          "Read-only transaction cannot be used to modify document structure");
+    }
+  }
+
+  std::int64_t sticky_offset(nb::handle data) {
+    const Buffer buffer(data);
+    std::optional<std::size_t> index;
+    {
+      const Work work(mutex_);
+      const std::optional<ycpp::RelativePosition> position =
+          ycpp::decode_relative_position(buffer.bytes(), doc_.memory());
+      if (position.has_value()) {
+        const std::optional<ycpp::AbsolutePosition> absolute = doc_.absolute_position(*position);
+        if (absolute.has_value()) {
+          index = absolute->index;
+        }
+      }
+    }
+    if (!index.has_value()) {
+      throw nb::value_error("malformed data");
+    }
+    return static_cast<std::int64_t>(*index);
+  }
+
   void unobserve(int id) {
     DocLock guard(mutex_);
     for (auto entry = observers_.begin(); entry != observers_.end(); ++entry) {
@@ -582,7 +673,9 @@ public:
           after = encode_state();
         }
       }
+      in_callback_ = true;
       invoke(event, callback, before, after);
+      in_callback_ = false;
     }
   }
 
@@ -623,10 +716,8 @@ public:
     queue_.push_back(std::move(event));
   }
 
-  void queue_map_event(int id, const MapRef& map, std::span<const MapChange> changes) {
-    QueuedEvent event;
-    event.observer = id;
-    event.kind = Kind::map;
+  void fill_map_changes(const MapRef& map, std::span<const MapChange> changes,
+                        std::vector<QueuedChange>& out) {
     for (const MapChange& change : changes) {
       QueuedChange queued;
       queued.key = std::string(change.key);
@@ -641,9 +732,49 @@ public:
           queued.new_value = map.get(change.key);
         }
       }
-      event.changes.push_back(std::move(queued));
+      out.push_back(std::move(queued));
     }
+  }
+
+  void queue_map_event(int id, const MapRef& map, std::span<const MapChange> changes) {
+    QueuedEvent event;
+    event.observer = id;
+    event.kind = Kind::map;
+    fill_map_changes(map, changes, event.changes);
     queue_.push_back(std::move(event));
+  }
+
+  void queue_deep_event(int id, std::span<const Event> events) {
+    QueuedEvent queued;
+    queued.observer = id;
+    queued.deep = true;
+    for (const Event& event : events) {
+      QueuedEvent::Nested nested;
+      if (event.target_kind() == EventKind::map) {
+        nested.kind = Kind::map;
+        nested.map.emplace(this, doc_.map_handle(event.target_parent(), event.target_name()));
+      } else if (event.target_kind() == EventKind::array) {
+        nested.kind = Kind::array;
+        nested.array.emplace(this, doc_.array_handle(event.target_parent(), event.target_name()));
+      } else {
+        nested.kind = Kind::text;
+        nested.text.emplace(this, doc_.text_handle(event.target_parent(), event.target_name()));
+      }
+      for (const PathStep& step : event.path()) {
+        if (const auto* key = std::get_if<std::pmr::string>(&step)) {
+          nested.path.emplace_back(std::string(*key));
+        } else {
+          nested.path.emplace_back(std::get<std::size_t>(step));
+        }
+      }
+      if (nested.kind == Kind::map && nested.map.has_value()) {
+        fill_map_changes(nested.map->ref(), event.keys(), nested.changes);
+      } else {
+        nested.delta.assign(event.delta().begin(), event.delta().end());
+      }
+      queued.nested.push_back(std::move(nested));
+    }
+    queue_.push_back(std::move(queued));
   }
 
   std::vector<byte> encode_state() const {
@@ -679,6 +810,11 @@ private:
     context->owner->queue_array_event(context->id, delta);
   }
 
+  static void on_deep_update(void* raw, std::span<const Event> events) {
+    Ctx* context = static_cast<Ctx*>(raw);
+    context->owner->queue_deep_event(context->id, events);
+  }
+
   std::unique_ptr<ObserverEntry> make_entry(nb::object callback, Kind kind) {
     // The id alone is handed to ycpp, so the entry can be dropped while a queued event still names
     // it: the dispatcher simply skips an observer it no longer knows.
@@ -708,17 +844,17 @@ private:
     return false;
   }
 
-  static nb::list delta_payload(const QueuedEvent& event) {
+  static nb::list delta_payload(const std::vector<Any>& delta) {
     nb::list items;
-    for (const Any& item : event.delta) {
+    for (const Any& item : delta) {
       items.append(delta_op(item));
     }
     return items;
   }
 
-  static nb::dict map_payload(const QueuedEvent& event) {
+  static nb::dict map_payload(const std::vector<QueuedChange>& changes) {
     nb::dict keys;
-    for (const QueuedChange& change : event.changes) {
+    for (const QueuedChange& change : changes) {
       nb::dict item;
       switch (change.action) {
         case MapAction::added:
@@ -748,15 +884,51 @@ private:
     return keys;
   }
 
+  static nb::list deep_payload(const QueuedEvent& event) {
+    nb::list events;
+    for (const QueuedEvent::Nested& nested : event.nested) {
+      nb::dict payload;
+      if (nested.kind == Kind::map) {
+        payload["kind"] = nb::str("map");
+        payload["target"] = nb::cast(*nested.map);
+      } else if (nested.kind == Kind::text) {
+        payload["kind"] = nb::str("text");
+        payload["target"] = nb::cast(*nested.text);
+      } else {
+        payload["kind"] = nb::str("array");
+        payload["target"] = nb::cast(*nested.array);
+      }
+      nb::list path;
+      for (const std::variant<std::string, std::size_t>& step : nested.path) {
+        if (const auto* key = std::get_if<std::string>(&step)) {
+          path.append(nb::str(key->data(), key->size()));
+        } else {
+          path.append(nb::int_(std::get<std::size_t>(step)));
+        }
+      }
+      payload["path"] = path;
+      if (nested.kind == Kind::map) {
+        payload["keys"] = map_payload(nested.changes);
+      } else {
+        payload["delta"] = delta_payload(nested.delta);
+      }
+      events.append(payload);
+    }
+    return events;
+  }
+
   static void invoke(const QueuedEvent& event, const nb::object& callback,
                      const std::vector<byte>& before, const std::vector<byte>& after) {
     try {
       const nb::int_ observer(event.observer);
-      if (event.kind == Kind::map) {
-        nb::object result = callback(observer, map_payload(event));
+      if (event.deep) {
+        nb::object result = callback(observer, deep_payload(event));
+        (void)result;
+      } else if (event.kind == Kind::map) {
+        nb::object result = callback(observer, map_payload(event.changes));
         (void)result;
       } else if (event.kind == Kind::text || event.kind == Kind::array) {
-        nb::object result = callback(observer, delta_payload(event));
+        nb::object result = callback(observer, delta_payload(event.delta));
         (void)result;
       } else {
         nb::object result = callback(observer, nb::bytes(event.update.data(), event.update.size()),
@@ -776,7 +948,41 @@ private:
   std::deque<QueuedEvent> queue_;
   std::vector<byte> pending_before_;
   int last_observer_ = 0;
+  // Set while a Python observer callback runs: pycrdt forbids writing from one.
+  bool in_callback_ = false;
 };
+
+std::int32_t sticky_assoc(nb::handle data) {
+  const Buffer buffer(data);
+  const std::optional<ycpp::RelativePosition> position =
+      ycpp::decode_relative_position(buffer.bytes());
+  if (!position.has_value()) {
+    throw nb::value_error("malformed data");
+  }
+  return position->assoc;
+}
+
+nb::str sticky_json(nb::handle data) {
+  const Buffer buffer(data);
+  const std::optional<ycpp::RelativePosition> position =
+      ycpp::decode_relative_position(buffer.bytes());
+  if (!position.has_value()) {
+    throw nb::value_error("malformed data");
+  }
+  const std::string json = ycpp::relative_position_to_json(*position);
+  return nb::str(json.data(), json.size());
+}
+
+nb::bytes sticky_from_json(nb::handle json) {
+  const std::string text = nb::cast<std::string>(nb::str(json));
+  const std::optional<ycpp::RelativePosition> position =
+      ycpp::relative_position_from_json(text);
+  if (!position.has_value()) {
+    throw nb::value_error("malformed data");
+  }
+  const std::vector<byte> bytes = ycpp::encode_relative_position(*position);
+  return nb::bytes(bytes.data(), bytes.size());
+}
 
 std::size_t LowMap::size() const {
   const Work work(doc_->mutex_);
@@ -877,6 +1083,7 @@ nb::tuple LowMap::lookup(nb::handle key) const {
 }
 
 void LowMap::set(nb::handle key, nb::handle value) {
+  doc_->check_writable();
   const std::string_view name = to_key(key);
   const Any converted = to_any(value);
   {
@@ -888,6 +1095,7 @@ void LowMap::set(nb::handle key, nb::handle value) {
 }
 
 bool LowMap::erase(nb::handle key) {
+  doc_->check_writable();
   const std::string_view name = to_key(key);
   bool erased = false;
   {
@@ -900,6 +1108,7 @@ bool LowMap::erase(nb::handle key) {
 }
 
 void LowMap::clear() {
+  doc_->check_writable();
   {
     const Work work(doc_->mutex_);
     doc_->capture_before();
@@ -919,6 +1128,7 @@ LowMap LowMap::child(nb::handle key) const {
 }
 
 LowMap LowMap::make_child(nb::handle key) {
+  doc_->check_writable();
   const std::string_view name = to_key(key);
   MapRef child;
   {
@@ -1066,6 +1276,7 @@ nb::list LowArray::slice(std::ptrdiff_t start, std::ptrdiff_t stop) const {
 }
 
 void LowArray::insert(std::size_t index, nb::handle values) {
+  doc_->check_writable();
   nb::object sequence = nb::steal<nb::object>(PySequence_Fast(values.ptr(), "values must be a sequence"));
   const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence.ptr());
   std::vector<Any> converted;
@@ -1086,6 +1297,7 @@ void LowArray::insert(std::size_t index, nb::handle values) {
 }
 
 void LowArray::insert_one(std::size_t index, nb::handle value) {
+  doc_->check_writable();
   const Any converted = to_any(value);
   bool inserted = false;
   {
@@ -1100,6 +1312,7 @@ void LowArray::insert_one(std::size_t index, nb::handle value) {
 }
 
 void LowArray::append_one(nb::handle value) {
+  doc_->check_writable();
   const Any converted = to_any(value);
   bool inserted = false;
   {
@@ -1114,6 +1327,7 @@ void LowArray::append_one(nb::handle value) {
 }
 
 bool LowArray::erase(std::size_t index, std::size_t length) {
+  doc_->check_writable();
   bool erased = false;
   {
     const Work work(doc_->mutex_);
@@ -1125,6 +1339,7 @@ bool LowArray::erase(std::size_t index, std::size_t length) {
 }
 
 void LowArray::clear() {
+  doc_->check_writable();
   const std::size_t total = length();
   if (total != 0) {
     (void)erase(0, total);
@@ -1138,6 +1353,19 @@ nb::str LowArray::to_json() const {
     text = ref_.to_json();
   }
   return nb::str(text.data(), text.size());
+}
+
+nb::bytes LowArray::sticky_index(std::size_t index, std::int32_t assoc) const {
+  std::optional<ycpp::RelativePosition> position;
+  {
+    const Work work(doc_->mutex_);
+    position = ref_.sticky_index(index, assoc);
+  }
+  if (!position.has_value()) {
+    throw nb::value_error("malformed data");
+  }
+  const std::vector<byte> bytes = ycpp::encode_relative_position(*position);
+  return nb::bytes(bytes.data(), bytes.size());
 }
 
 LowMap LowArray::child_map(std::size_t index) const {
@@ -1156,6 +1384,7 @@ LowArray LowArray::child_array(std::size_t index) const {
 }
 
 LowMap LowArray::insert_map(std::size_t index) {
+  doc_->check_writable();
   MapRef child;
   {
     const Work work(doc_->mutex_);
@@ -1167,6 +1396,7 @@ LowMap LowArray::insert_map(std::size_t index) {
 }
 
 LowText LowArray::insert_text(std::size_t index) {
+  doc_->check_writable();
   TextRef child;
   {
     const Work work(doc_->mutex_);
@@ -1190,6 +1420,7 @@ LowArray LowMap::child_array(nb::handle key) const {
 }
 
 LowText LowMap::make_text(nb::handle key) {
+  doc_->check_writable();
   const std::string_view name = to_key(key);
   TextRef child;
   {
@@ -1202,6 +1433,7 @@ LowText LowMap::make_text(nb::handle key) {
 }
 
 LowArray LowMap::make_array(nb::handle key) {
+  doc_->check_writable();
   const std::string_view name = to_key(key);
   ArrayRef child;
   {
@@ -1214,6 +1446,7 @@ LowArray LowMap::make_array(nb::handle key) {
 }
 
 LowArray LowArray::insert_array(std::size_t index) {
+  doc_->check_writable();
   ArrayRef child;
   {
     const Work work(doc_->mutex_);
@@ -1238,6 +1471,19 @@ nb::str LowText::to_string() const {
   return nb::str(text.data(), text.size());
 }
 
+nb::bytes LowText::sticky_index(std::size_t index, std::int32_t assoc) const {
+  std::optional<ycpp::RelativePosition> position;
+  {
+    const Work work(doc_->mutex_);
+    position = ref_.sticky_index(index, assoc);
+  }
+  if (!position.has_value()) {
+    throw nb::value_error("malformed data");
+  }
+  const std::vector<byte> bytes = ycpp::encode_relative_position(*position);
+  return nb::bytes(bytes.data(), bytes.size());
+}
+
 nb::list LowText::to_delta() const {
   std::vector<Any> delta;
   {
@@ -1252,6 +1498,7 @@ nb::list LowText::to_delta() const {
 }
 
 void LowText::insert(std::size_t index, nb::handle value, nb::handle attributes) {
+  doc_->check_writable();
   const std::string_view text = utf8(value);
   // No attributes means "inherit the run's formatting", like Yjs; a dict, even {}, replaces them.
   // The conversion has to happen before Work, which drops the GIL on free-threaded builds.
@@ -1269,6 +1516,7 @@ void LowText::insert(std::size_t index, nb::handle value, nb::handle attributes)
 }
 
 void LowText::insert_embed(std::size_t index, nb::handle value, nb::handle attributes) {
+  doc_->check_writable();
   const Any embed = to_any(value);
   // YText.insertEmbed passes `attributes || {}`, so an embed never inherits the run's formatting.
   // Converted before Work, which drops the GIL on free-threaded builds.
@@ -1284,6 +1532,7 @@ void LowText::insert_embed(std::size_t index, nb::handle value, nb::handle attri
 }
 
 void LowText::erase(std::size_t index, std::size_t length) {
+  doc_->check_writable();
   {
     const Work work(doc_->mutex_);
     doc_->capture_before();
@@ -1293,6 +1542,7 @@ void LowText::erase(std::size_t index, std::size_t length) {
 }
 
 void LowText::format(std::size_t index, std::size_t length, nb::handle attributes) {
+  doc_->check_writable();
   const AnyMap attrs = to_attributes(attributes);
   std::expected<void, Error> result;
   {
@@ -1333,6 +1583,7 @@ Any delta_item(nb::handle item) {
 }
 
 void LowText::apply_delta(nb::handle delta, bool sanitize) {
+  doc_->check_writable();
   std::vector<Any> operations;
   if (!PyList_Check(delta.ptr())) {
     throw nb::type_error("Delta must be a list");
@@ -1353,6 +1604,7 @@ void LowText::apply_delta(nb::handle delta, bool sanitize) {
 }
 
 std::size_t LowText::cleanup_formatting() {
+  doc_->check_writable();
   std::size_t removed = 0;
   {
     const Work work(doc_->mutex_);
@@ -1368,6 +1620,10 @@ std::size_t LowText::cleanup_formatting() {
 NB_MODULE(_ycpp, module) {
   using namespace nb::literals;
 
+  module.def("sticky_assoc", &sticky_assoc, "data"_a);
+  module.def("sticky_json", &sticky_json, "data"_a);
+  module.def("sticky_from_json", &sticky_from_json, "json"_a);
+
   nb::class_<LowDoc>(module, "Doc")
       .def(nb::init<std::uint64_t, bool>(), "client_id"_a, "gc"_a = true)
       .def("client_id", &LowDoc::client_id)
@@ -1381,6 +1637,10 @@ NB_MODULE(_ycpp, module) {
       .def("observe_map", &LowDoc::observe_map, "map"_a, "callback"_a)
       .def("observe_text", &LowDoc::observe_text, "text"_a, "callback"_a)
       .def("observe_array", &LowDoc::observe_array, "array"_a, "callback"_a)
+      .def("observe_deep_map", &LowDoc::observe_deep_map, "map"_a, "callback"_a)
+      .def("observe_deep_text", &LowDoc::observe_deep_text, "text"_a, "callback"_a)
+      .def("observe_deep_array", &LowDoc::observe_deep_array, "array"_a, "callback"_a)
+      .def("sticky_offset", &LowDoc::sticky_offset, "data"_a)
       .def("unobserve", &LowDoc::unobserve, "observer"_a);
 
   nb::class_<LowMap>(module, "MapRef")
@@ -1423,6 +1683,7 @@ NB_MODULE(_ycpp, module) {
       .def("insert", &LowArray::insert, "index"_a, "values"_a)
       .def("erase", &LowArray::erase, "index"_a, "length"_a)
       .def("clear", &LowArray::clear)
+      .def("sticky_index", &LowArray::sticky_index, "index"_a, "assoc"_a = -1)
       .def("to_json", &LowArray::to_json);
 
   nb::class_<LowText>(module, "TextRef")
@@ -1439,5 +1700,6 @@ NB_MODULE(_ycpp, module) {
       .def("erase", &LowText::erase, "index"_a, "length"_a)
       .def("format", &LowText::format, "index"_a, "length"_a, "attributes"_a.none() = nb::none())
       .def("apply_delta", &LowText::apply_delta, "delta"_a, "sanitize"_a = true)
-      .def("cleanup_formatting", &LowText::cleanup_formatting);
+      .def("cleanup_formatting", &LowText::cleanup_formatting)
+      .def("sticky_index", &LowText::sticky_index, "index"_a, "assoc"_a = -1);
 }

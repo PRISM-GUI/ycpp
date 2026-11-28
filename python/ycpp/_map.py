@@ -215,6 +215,13 @@ class Map:
         self._subscriptions.append(subscription)
         return subscription
 
+    def observe_deep(self, callback) -> Subscription:
+        observer = self._doc._observe_deep_map(self.integrated)
+        self._doc._deep_observers[observer] = (callback, arg_count(callback))
+        subscription = Subscription(self._doc, observer)
+        self._subscriptions.append(subscription)
+        return subscription
+
     def unobserve(self, subscription) -> None:
         self._subscriptions.remove(subscription)
         subscription.drop()

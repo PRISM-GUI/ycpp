@@ -36,8 +36,20 @@ MapRef Doc::map(std::string_view root_name) {
   if (!utf8::is_valid(root_name)) {
     return MapRef{};
   }
-  container_root(root_name);
+  container_root(root_name).type_ref = map_ref;
   return MapRef{lifetime_, std::nullopt, root_name};
+}
+
+MapRef Doc::map_handle(std::optional<ID> parent, std::string_view name) {
+  if (!utf8::is_valid(name)) {
+    return MapRef{};
+  }
+  if (parent.has_value()) {
+    container_item(*parent);
+  } else {
+    container_root(name).type_ref = map_ref;
+  }
+  return MapRef{lifetime_, parent, name};
 }
 
 const Item* MapRef::value_item(std::string_view key) const {
@@ -244,6 +256,13 @@ Connection MapRef::observe(MapObserver handler, void* context) {
     return Connection{};
   }
   return Connection{doc()->lifetime_, doc()->add_map_observer(parent_, name_, handler, context)};
+}
+
+Connection MapRef::observe_deep(DeepObserver handler, void* context) {
+  if (doc() == nullptr) {
+    return Connection{};
+  }
+  return Connection{doc()->lifetime_, doc()->add_deep_observer(parent_, name_, handler, context)};
 }
 
 }

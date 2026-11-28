@@ -1,0 +1,1116 @@
+{
+ "yjs": "13.6.33",
+ "scenarios": [
+  {
+   "name": "a nested map and its parent",
+   "gc": false,
+   "clients": [
+    8000
+   ],
+   "ops": [
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-root-deep",
+     "deep": true,
+     "kind": "map",
+     "target": "root"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-root-shallow",
+     "deep": false,
+     "kind": "map",
+     "target": "root"
+    },
+    {
+     "do": "map_create",
+     "peer": 0,
+     "target": "root",
+     "key": "inner",
+     "kind": "map"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-inner-deep",
+     "deep": true,
+     "kind": "map",
+     "target": {
+      "root": "root",
+      "key": "inner"
+     }
+    },
+    {
+     "do": "map_set",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "inner"
+     },
+     "key": "k",
+     "value": 1
+    },
+    {
+     "do": "map_set",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "inner"
+     },
+     "key": "k",
+     "value": 2
+    },
+    {
+     "do": "map_delete",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "inner"
+     },
+     "key": "k"
+    }
+   ],
+   "timeline": [
+    [
+     {
+      "observer": "p0-root-shallow",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "inner": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "inner": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-inner-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "k": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [
+         "inner"
+        ],
+        "keys": {
+         "k": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-inner-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "k": {
+          "action": "update",
+          "oldValue": 1
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [
+         "inner"
+        ],
+        "keys": {
+         "k": {
+          "action": "update",
+          "oldValue": 1
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-inner-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "k": {
+          "action": "delete",
+          "oldValue": 2
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [
+         "inner"
+        ],
+        "keys": {
+         "k": {
+          "action": "delete",
+          "oldValue": 2
+         }
+        }
+       }
+      ]
+     }
+    ]
+   ],
+   "finals": [
+    {
+     "map": "{\"inner\":{}}",
+     "array": "[]",
+     "text": "\"\"",
+     "state": "0102c03e00270104726f6f7405696e6e6572012800c03e00016b027d017d0201c03e010102"
+    }
+   ]
+  },
+  {
+   "name": "arrays nested in arrays and in maps",
+   "gc": false,
+   "clients": [
+    8010
+   ],
+   "ops": [
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-a-deep",
+     "deep": true,
+     "kind": "array",
+     "target": "a"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-a-shallow",
+     "deep": false,
+     "kind": "array",
+     "target": "a"
+    },
+    {
+     "do": "array_insert",
+     "peer": 0,
+     "target": "a",
+     "index": 0,
+     "values": [
+      "head"
+     ]
+    },
+    {
+     "do": "array_insert_map",
+     "peer": 0,
+     "target": "a",
+     "index": 1,
+     "writes": [
+      [
+       "x",
+       1
+      ]
+     ]
+    },
+    {
+     "do": "map_set",
+     "peer": 0,
+     "target": {
+      "root": "a",
+      "index": 1
+     },
+     "key": "later",
+     "value": 2
+    },
+    {
+     "do": "map_create",
+     "peer": 0,
+     "target": "root",
+     "key": "arr",
+     "kind": "array"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-arr-deep",
+     "deep": true,
+     "kind": "array",
+     "target": {
+      "root": "root",
+      "key": "arr"
+     }
+    },
+    {
+     "do": "array_insert",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 0,
+     "values": [
+      1,
+      2
+     ]
+    },
+    {
+     "do": "array_insert",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "arr"
+     },
+     "index": 1,
+     "values": [
+      "mid"
+     ]
+    },
+    {
+     "do": "array_insert_text",
+     "peer": 0,
+     "target": "a",
+     "index": 2,
+     "text": "hi"
+    }
+   ],
+   "timeline": [
+    [
+     {
+      "observer": "p0-a-shallow",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "insert": [
+           "head"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "insert": [
+           "head"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-shallow",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [
+         1
+        ],
+        "keys": {
+         "x": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [
+         1
+        ],
+        "keys": {
+         "later": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-arr-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "insert": [
+           1,
+           2
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-arr-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           "mid"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-shallow",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 2
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 2
+         },
+         {
+          "insert": [
+           {}
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [
+         2
+        ],
+        "delta": [
+         {
+          "insert": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   ],
+   "finals": [
+    {
+     "map": "{\"arr\":[1,\"mid\",2]}",
+     "array": "[\"head\",{\"x\":1,\"later\":2},\"hi\"]",
+     "text": "\"\"",
+     "state": "010aca3e00080101610177046865616487ca3e00012800ca3e010178017d012800ca3e01056c61746572017d02270104726f6f7403617272000800ca3e04017d0188ca3e05017d02c8ca3e05ca3e060177036d696487ca3e01020400ca3e0802686900"
+    }
+   ]
+  },
+  {
+   "name": "text nested in a map",
+   "gc": false,
+   "clients": [
+    8020
+   ],
+   "ops": [
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-root-deep",
+     "deep": true,
+     "kind": "map",
+     "target": "root"
+    },
+    {
+     "do": "map_create",
+     "peer": 0,
+     "target": "root",
+     "key": "txt",
+     "kind": "text"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-txt-deep",
+     "deep": true,
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     }
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-txt-shallow",
+     "deep": false,
+     "kind": "text",
+     "target": {
+      "root": "root",
+      "key": "txt"
+     }
+    },
+    {
+     "do": "text_insert",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 0,
+     "text": "hey"
+    },
+    {
+     "do": "text_insert",
+     "peer": 0,
+     "target": {
+      "root": "root",
+      "key": "txt"
+     },
+     "index": 0,
+     "text": "o"
+    }
+   ],
+   "timeline": [
+    [
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "txt": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-txt-shallow",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [],
+        "delta": [
+         {
+          "insert": "hey"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-txt-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [],
+        "delta": [
+         {
+          "insert": "hey"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [
+         "txt"
+        ],
+        "delta": [
+         {
+          "insert": "hey"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-txt-shallow",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [],
+        "delta": [
+         {
+          "insert": "o"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-txt-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [],
+        "delta": [
+         {
+          "insert": "o"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "text",
+        "path": [
+         "txt"
+        ],
+        "delta": [
+         {
+          "insert": "o"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   ],
+   "finals": [
+    {
+     "map": "{\"txt\":\"ohey\"}",
+     "array": "[]",
+     "text": "\"\"",
+     "state": "0103d43e00270104726f6f7403747874020400d43e000368657944d43e01016f00"
+    }
+   ]
+  },
+  {
+   "name": "one transaction, shallow before deep, shorter paths first",
+   "gc": true,
+   "clients": [
+    8030
+   ],
+   "ops": [
+    {
+     "do": "map_create",
+     "peer": 0,
+     "target": "root",
+     "key": "inner",
+     "kind": "map"
+    },
+    {
+     "do": "map_create",
+     "peer": 0,
+     "target": "root",
+     "key": "arr",
+     "kind": "array"
+    },
+    {
+     "do": "array_insert_map",
+     "peer": 0,
+     "target": "a",
+     "index": 0,
+     "writes": [
+      [
+       "seed",
+       0
+      ]
+     ]
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-root-deep",
+     "deep": true,
+     "kind": "map",
+     "target": "root"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-a-deep",
+     "deep": true,
+     "kind": "array",
+     "target": "a"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-root-shallow",
+     "deep": false,
+     "kind": "map",
+     "target": "root"
+    },
+    {
+     "do": "observe",
+     "peer": 0,
+     "label": "p0-a-shallow",
+     "deep": false,
+     "kind": "array",
+     "target": "a"
+    },
+    {
+     "do": "group",
+     "peer": 0,
+     "origin": "batch",
+     "ops": [
+      {
+       "do": "map_set",
+       "peer": 0,
+       "target": "root",
+       "key": "top",
+       "value": true
+      },
+      {
+       "do": "map_set",
+       "peer": 0,
+       "target": {
+        "root": "root",
+        "key": "inner"
+       },
+       "key": "deep",
+       "value": 1
+      },
+      {
+       "do": "array_insert",
+       "peer": 0,
+       "target": {
+        "root": "root",
+        "key": "arr"
+       },
+       "index": 0,
+       "values": [
+        "x"
+       ]
+      },
+      {
+       "do": "array_insert",
+       "peer": 0,
+       "target": "a",
+       "index": 1,
+       "values": [
+        "tail"
+       ]
+      },
+      {
+       "do": "map_set",
+       "peer": 0,
+       "target": {
+        "root": "a",
+        "index": 0
+       },
+       "key": "nested",
+       "value": 1
+      }
+     ]
+    }
+   ],
+   "timeline": [
+    [
+     {
+      "observer": "p0-root-shallow",
+      "origin": "batch",
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "top": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-shallow",
+      "origin": "batch",
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           "tail"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-root-deep",
+      "origin": "batch",
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "top": {
+          "action": "add"
+         }
+        }
+       },
+       {
+        "target": "map",
+        "path": [
+         "inner"
+        ],
+        "keys": {
+         "deep": {
+          "action": "add"
+         }
+        }
+       },
+       {
+        "target": "array",
+        "path": [
+         "arr"
+        ],
+        "delta": [
+         {
+          "insert": [
+           "x"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "observer": "p0-a-deep",
+      "origin": "batch",
+      "events": [
+       {
+        "target": "array",
+        "path": [],
+        "delta": [
+         {
+          "retain": 1
+         },
+         {
+          "insert": [
+           "tail"
+          ]
+         }
+        ]
+       },
+       {
+        "target": "map",
+        "path": [
+         0
+        ],
+        "keys": {
+         "nested": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   ],
+   "finals": [
+    {
+     "map": "{\"arr\":[\"x\"],\"inner\":{\"deep\":1},\"top\":true}",
+     "array": "[{\"seed\":0,\"nested\":1},\"tail\"]",
+     "text": "\"\"",
+     "state": "0109de3e00270104726f6f7405696e6e657201270104726f6f74036172720007010161012800de3e020473656564017d00280104726f6f7403746f7001782800de3e000464656570017d010800de3e010177017888de3e020177047461696c2800de3e02066e6573746564017d0100"
+    }
+   ]
+  },
+  {
+   "name": "a deleted target is filtered, local and remote",
+   "gc": false,
+   "clients": [
+    8040,
+    8041
+   ],
+   "ops": [
+    {
+     "do": "group",
+     "peer": 0,
+     "ops": [
+      {
+       "do": "observe",
+       "peer": 0,
+       "label": "p0-root-deep",
+       "deep": true,
+       "kind": "map",
+       "target": "root"
+      },
+      {
+       "do": "map_create",
+       "peer": 0,
+       "target": "root",
+       "key": "tmp",
+       "kind": "map"
+      },
+      {
+       "do": "observe",
+       "peer": 0,
+       "label": "p0-tmp-deep",
+       "deep": true,
+       "kind": "map",
+       "target": {
+        "root": "root",
+        "key": "tmp"
+       }
+      },
+      {
+       "do": "map_set",
+       "peer": 0,
+       "target": {
+        "root": "root",
+        "key": "tmp"
+       },
+       "key": "gone",
+       "value": 1
+      },
+      {
+       "do": "map_set",
+       "peer": 0,
+       "target": "root",
+       "key": "kept",
+       "value": 2
+      },
+      {
+       "do": "map_delete",
+       "peer": 0,
+       "target": "root",
+       "key": "tmp"
+      }
+     ]
+    },
+    {
+     "do": "observe",
+     "peer": 1,
+     "label": "p1-root-deep",
+     "deep": true,
+     "kind": "map",
+     "target": "root"
+    },
+    {
+     "do": "sync",
+     "from": 0,
+     "to": 1
+    },
+    {
+     "do": "map_set",
+     "peer": 1,
+     "target": "root",
+     "key": "from-peer-1",
+     "value": 3
+    }
+   ],
+   "timeline": [
+    [
+     {
+      "observer": "p0-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "kept": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "observer": "p1-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "kept": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "observer": "p1-root-deep",
+      "origin": null,
+      "events": [
+       {
+        "target": "map",
+        "path": [],
+        "keys": {
+         "from-peer-1": {
+          "action": "add"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   ],
+   "finals": [
+    {
+     "map": "{\"kept\":2}",
+     "array": "[]",
+     "text": "\"\"",
+     "state": "0103e83e00270104726f6f7403746d70012800e83e0004676f6e65017d01280104726f6f74046b657074017d0201e83e010002"
+    },
+    {
+     "map": "{\"from-peer-1\":3,\"kept\":2}",
+     "array": "[]",
+     "text": "\"\"",
+     "state": "0201e93e00280104726f6f740b66726f6d2d706565722d31017d0303e83e00270104726f6f7403746d70012800e83e0004676f6e65017d01280104726f6f74046b657074017d0201e83e010002"
+    }
+   ]
+  }
+ ]
+}

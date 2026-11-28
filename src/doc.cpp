@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <new>
 #include <optional>
 #include <string>
@@ -161,6 +162,7 @@ Doc::Doc(std::uint64_t client_id, bool gc, std::pmr::memory_resource* memory)
       map_observers_(memory),
       text_observers_(memory),
       array_observers_(memory),
+      deep_observers_(memory),
       observers_(memory) {}
 
 void Doc::remove_observer(std::uint64_t id) {
@@ -190,6 +192,13 @@ void Doc::remove_observer(std::uint64_t id) {
   if (arrayed != array_observers_.end()) {
     array_observers_.erase(arrayed);
   }
+  const auto deep = std::find_if(deep_observers_.begin(), deep_observers_.end(),
+                                 [id](const DeepObserverEntry& observer) {
+                                   return observer.id == id;
+                                 });
+  if (deep != deep_observers_.end()) {
+    deep_observers_.erase(deep);
+  }
 }
 
 bool Doc::observer_registered(std::uint64_t id) const {
@@ -202,7 +211,14 @@ bool Doc::observer_registered(std::uint64_t id) const {
                                    [id](const MapObserverEntry& observer) {
                                      return observer.id == id;
                                    });
-  return mapped != map_observers_.end();
+  if (mapped != map_observers_.end()) {
+    return true;
+  }
+  const auto deep = std::find_if(deep_observers_.begin(), deep_observers_.end(),
+                                 [id](const DeepObserverEntry& observer) {
+                                   return observer.id == id;
+                                 });
+  return deep != deep_observers_.end();
 }
 
 void Doc::notify(std::span<const byte> update) {
@@ -918,6 +934,7 @@ Doc::StatePointer Doc::take_state() {
   state->before.clear();
   state->changed_keys.clear();
   state->changed_lists.clear();
+  state->changed_types.clear();
   state->deletes.clear();
   state->deleted.clear();
   state->touched.clear();
@@ -931,6 +948,7 @@ void Doc::recycle(StatePointer state) {
   state->before.clear();
   state->changed_keys.clear();
   state->changed_lists.clear();
+  state->changed_types.clear();
   state->deletes.clear();
   state->deleted.clear();
   state->touched.clear();
@@ -1050,6 +1068,12 @@ void Doc::run_cleanup(TransactionState& state) {
   if (guard->doc == nullptr) {
     return;
   }
+  if (!deep_observers_.empty()) {
+    dispatch_deep_changes(state);
+  }
+  if (guard->doc == nullptr) {
+    return;
+  }
   if (state.need_formatting_cleanup) {
     // Transaction.js runs this right after the observers, in a transaction of its own, and before
     // the garbage collection below.
@@ -1117,11 +1141,24 @@ void Doc::local_erase(std::optional<ID> parent, std::string_view name, std::stri
 
 void Doc::note_key_change(std::optional<ID> parent, std::string_view name, std::string_view key) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
-  if (map_observers_.empty()) {
+  if (map_observers_.empty() && deep_observers_.empty()) {
     return;
   }
+  note_type_change(parent, name);
   current_keys().push_back(KeyChange{parent, std::pmr::string(name, memory_),
                                      std::pmr::string(key, memory_)});
+}
+
+void Doc::note_type_change(std::optional<ID> parent, std::string_view name) {
+  if (!transactions_.empty()) {
+    for (const TypeRef& change : current_state().changed_types) {
+      if (change.parent == parent && change.name == name) {
+        return;
+      }
+    }
+  }
+  current_state().changed_types.push_back(
+      TypeRef{parent, std::pmr::string(name, memory_)});
 }
 
 std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view name,
@@ -1129,6 +1166,255 @@ std::uint64_t Doc::add_map_observer(std::optional<ID> parent, std::string_view n
   map_observers_.push_back(MapObserverEntry{++last_observer_, parent,
                                             std::pmr::string(name, memory_), handler, context});
   return last_observer_;
+}
+
+std::uint64_t Doc::add_deep_observer(std::optional<ID> parent, std::string_view name,
+                                     DeepObserver handler, void* context) {
+  deep_observers_.push_back(DeepObserverEntry{++last_observer_, parent,
+                                              std::pmr::string(name, memory_), handler, context});
+  return last_observer_;
+}
+
+std::uint32_t Doc::type_ref_of(std::optional<ID> parent, std::string_view name) const {
+  if (parent.has_value()) {
+    const Item* item = store_.item_at(*parent);
+    if (item != nullptr) {
+      if (const auto* type = std::get_if<ContentType>(&item->content)) {
+        return type->type_ref;
+      }
+    }
+  }
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  return box == nullptr ? array_ref : box->type_ref;
+}
+
+std::optional<std::pmr::vector<PathStep>> Doc::path_between(std::optional<ID> from_parent,
+                                                            std::string_view from_name,
+                                                            std::optional<ID> target_parent,
+                                                            std::string_view target_name) const {
+  std::pmr::vector<PathStep> reversed(memory_);
+  // A parent chain cannot be longer than the store holds structs; the bound also stops a corrupted
+  // parent link from looping.
+  std::size_t steps = store_.slot_count() + 8;
+  std::optional<ID> parent = target_parent;
+  std::string_view name = target_name;
+  while (steps != 0) {
+    --steps;
+    if (parent.has_value() && from_parent.has_value() && *parent == *from_parent) {
+      std::pmr::vector<PathStep> path(memory_);
+      path.assign(std::make_move_iterator(reversed.rbegin()),
+                  std::make_move_iterator(reversed.rend()));
+      return path;
+    }
+    if (!parent.has_value() && !from_parent.has_value() && name == from_name) {
+      std::pmr::vector<PathStep> path(memory_);
+      path.assign(std::make_move_iterator(reversed.rbegin()),
+                  std::make_move_iterator(reversed.rend()));
+      return path;
+    }
+    if (!parent.has_value()) {
+      return std::nullopt;
+    }
+    const Item* type_item = store_.item_at(*parent);
+    if (type_item == nullptr) {
+      return std::nullopt;
+    }
+    if (type_item->parent_sub.has_value()) {
+      reversed.push_back(PathStep{std::pmr::string(*type_item->parent_sub, memory_)});
+    } else {
+      const Parent& holder = type_item->parent;
+      const ParentItem* item_parent = std::get_if<ParentItem>(&holder);
+      const ParentKey* key_parent = std::get_if<ParentKey>(&holder);
+      const Container* box =
+          item_parent != nullptr
+              ? find_container(item_parent->id, {})
+              : (key_parent != nullptr ? find_root(key_parent->key) : nullptr);
+      std::size_t index = 0;
+      bool found = false;
+      for (Slot cursor = box == nullptr ? no_slot : box->start; cursor != no_slot;) {
+        const Item* item = store_.item_at_slot(cursor);
+        if (item == nullptr) {
+          break;
+        }
+        if (item->id == type_item->id) {
+          found = true;
+          break;
+        }
+        if (!item->deleted && content_countable(item->content)) {
+          index += content_length(item->content);
+        }
+        cursor = item->right;
+      }
+      if (!found) {
+        return std::nullopt;
+      }
+      reversed.push_back(PathStep{index});
+    }
+    const Parent& holder = type_item->parent;
+    if (const auto* item_parent = std::get_if<ParentItem>(&holder)) {
+      parent = item_parent->id;
+      name = {};
+    } else if (const auto* key_parent = std::get_if<ParentKey>(&holder)) {
+      parent = std::nullopt;
+      name = key_parent->key;
+    } else {
+      return std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+
+void Doc::dispatch_deep_changes(const TransactionState& state) {
+  if (deep_observers_.empty()) {
+    return;
+  }
+  // One changed type with the changes it carries; the path to it is per observer.
+  struct Source {
+    std::optional<ID> parent;
+    std::pmr::string name;
+    bool is_map = false;
+    EventKind kind = EventKind::map;
+    std::pmr::vector<MapChange> keys;
+    std::pmr::vector<Any> delta;
+  };
+  std::pmr::vector<Source> sources(memory_);
+  for (const TypeRef& type : state.changed_types) {
+    if (type.parent.has_value()) {
+      const Item* item = store_.item_at(*type.parent);
+      if (item == nullptr || item->deleted) {
+        continue;
+      }
+    }
+    const bool is_map =
+        std::any_of(state.changed_keys.begin(), state.changed_keys.end(),
+                    [&](const KeyChange& change) {
+                      return change.parent == type.parent &&
+                             (type.parent.has_value() || change.name == type.name);
+                    });
+    const std::uint32_t type_ref = type_ref_of(type.parent, type.name);
+    Source source{type.parent,
+                  type.name,
+                  is_map,
+                  is_map ? EventKind::map
+                         : (type_ref == text_ref ? EventKind::text : EventKind::array),
+                  std::pmr::vector<MapChange>(memory_),
+                  std::pmr::vector<Any>(memory_)};
+    if (is_map) {
+      source.keys = map_changes(state, type.parent, type.name);
+    } else {
+      const Container* box =
+          type.parent.has_value() ? find_container(type.parent, {}) : find_root(type.name);
+      if (box != nullptr) {
+#if YCPP_FEATURE_TEXT
+        if (source.kind == EventKind::text) {
+          std::vector<Any> delta = TextRef::delta(*this, *box, state.before, state.deletes);
+          source.delta.assign(delta.begin(), delta.end());
+        }
+#endif
+#if YCPP_FEATURE_ARRAY
+        if (source.kind == EventKind::array) {
+          std::vector<Any> delta = ArrayRef::delta(*this, *box, state.before, state.deletes);
+          source.delta.assign(delta.begin(), delta.end());
+        }
+#endif
+      }
+    }
+    sources.push_back(std::move(source));
+  }
+  // Yjs transaction.changedParentTypes: for every changed type, the type and each ancestor, in the
+  // order the changes were recorded. Deep observers are called in that order, not in registration
+  // order, so a child's observers run before its parent's.
+  struct Scope {
+    std::optional<ID> parent;
+    std::string_view name;
+  };
+  std::pmr::vector<Scope> ancestors(memory_);
+  const auto remember = [&ancestors](std::optional<ID> parent, std::string_view name) {
+    for (const Scope& scope : ancestors) {
+      if (scope.parent == parent && (parent.has_value() || scope.name == name)) {
+        return;
+      }
+    }
+    ancestors.push_back(Scope{parent, name});
+  };
+  for (const TypeRef& type : state.changed_types) {
+    if (type.parent.has_value()) {
+      const Item* item = store_.item_at(*type.parent);
+      if (item == nullptr || item->deleted) {
+        continue;
+      }
+    }
+    std::optional<ID> parent = type.parent;
+    std::string_view name = type.name;
+    std::size_t steps = store_.slot_count() + 8;
+    while (steps != 0) {
+      --steps;
+      remember(parent, name);
+      if (!parent.has_value()) {
+        break;
+      }
+      const Item* item = store_.item_at(*parent);
+      if (item == nullptr) {
+        break;
+      }
+      if (const auto* item_parent = std::get_if<ParentItem>(&item->parent)) {
+        parent = item_parent->id;
+        name = {};
+      } else if (const auto* key_parent = std::get_if<ParentKey>(&item->parent)) {
+        parent = std::nullopt;
+        name = key_parent->key;
+      } else {
+        break;
+      }
+    }
+  }
+  // Same snapshot rule as the shallow dispatches: an observer may observe, unobserve or destroy the
+  // document from its own callback.
+  const std::pmr::vector<DeepObserverEntry> snapshot(deep_observers_.begin(), deep_observers_.end(),
+                                                     memory_);
+  const std::shared_ptr<DocLifetime> lifetime = lifetime_;
+  for (const Scope& scope : ancestors) {
+    if (scope.parent.has_value()) {
+      const Item* item = store_.item_at(*scope.parent);
+      if (item == nullptr || item->deleted) {
+        continue;
+      }
+    }
+    for (const DeepObserverEntry& observer : snapshot) {
+      if (observer.handler == nullptr || observer.parent != scope.parent ||
+          (!scope.parent.has_value() && observer.name != scope.name)) {
+        continue;
+      }
+      std::pmr::vector<Event> events(memory_);
+      for (const Source& source : sources) {
+        std::optional<std::pmr::vector<PathStep>> path =
+            path_between(scope.parent, scope.name, source.parent, source.name);
+        if (!path.has_value()) {
+          continue;
+        }
+        Event event(memory_);
+        event.kind_ = source.kind;
+        event.parent_ = source.parent;
+        event.name_ = source.name;
+        event.path_ = std::move(*path);
+        event.keys_ = source.keys;
+        event.delta_ = source.delta;
+        events.push_back(std::move(event));
+      }
+      if (events.empty()) {
+        continue;
+      }
+      // YEvent: an ancestor's events come shortest path first, and equal lengths keep the order the
+      // types were changed in.
+      std::stable_sort(events.begin(), events.end(), [](const Event& left, const Event& right) {
+        return left.path_.size() < right.path_.size();
+      });
+      observer.handler(observer.context, events);
+      if (lifetime->doc == nullptr) {
+        return;
+      }
+    }
+  }
 }
 
 std::pmr::vector<Doc::ListChange>& Doc::current_lists() {
@@ -1141,7 +1427,7 @@ Doc::TransactionState& Doc::current_state() {
 
 void Doc::note_list_change(std::optional<ID> parent, std::string_view name) {
   // Nothing observes this document, so the change set would only cost a string copy per write.
-  if (text_observers_.empty() && array_observers_.empty()) {
+  if (text_observers_.empty() && array_observers_.empty() && deep_observers_.empty()) {
     return;
   }
   for (const ListChange& change : current_lists()) {
@@ -1149,6 +1435,7 @@ void Doc::note_list_change(std::optional<ID> parent, std::string_view name) {
       return;
     }
   }
+  note_type_change(parent, name);
   current_lists().push_back(ListChange{parent, std::pmr::string(name, memory_)});
 }
 
@@ -1168,6 +1455,65 @@ std::uint64_t Doc::add_array_observer(std::optional<ID> parent, std::string_view
 
 // YEvent.keys: an item added by this transaction counts as an update when the value it replaced was
 // deleted by the same transaction, and an add when nothing was replaced.
+std::pmr::vector<MapChange> Doc::map_changes(const TransactionState& state,
+                                             std::optional<ID> parent,
+                                             std::string_view name) const {
+  std::pmr::vector<MapChange> changes(memory_);
+  const Container* box = parent.has_value() ? find_container(parent, {}) : find_root(name);
+  if (box == nullptr) {
+    return changes;
+  }
+  // YEvent.keys walks the changed set of the transaction, not every key of the type: a type with
+  // thousands of keys would otherwise pay for all of them per observer.
+  for (const KeyChange& change : state.changed_keys) {
+    if (change.parent != parent || (!parent.has_value() && change.name != name)) {
+      continue;
+    }
+    // A key written twice in one transaction is one change.
+    if (std::any_of(changes.begin(), changes.end(),
+                    [&](const MapChange& seen) { return seen.key == change.key; })) {
+      continue;
+    }
+    const ID* value = box->keys.find(change.key);
+    if (value == nullptr) {
+      continue;
+    }
+    const Item* item = store_.item_at(*value);
+    if (item == nullptr) {
+      continue;
+    }
+    const bool added = item->id.clock >= state.before.get(item->id.client);
+    const bool deleted_now = state.deletes.contains(item->id);
+    MapChange entry{std::pmr::string(change.key, memory_), MapAction::added, std::nullopt};
+    if (added) {
+      const Item* previous = item->left == no_slot ? nullptr : store_.item_at_slot(item->left);
+      while (previous != nullptr && previous->id.clock >= state.before.get(previous->id.client)) {
+        previous = previous->left == no_slot ? nullptr : store_.item_at_slot(previous->left);
+      }
+      const bool replaced = previous != nullptr && state.deletes.contains(previous->id);
+      if (deleted_now) {
+        if (!replaced) {
+          continue;
+        }
+        entry.action = MapAction::removed;
+      } else {
+        entry.action = replaced ? MapAction::updated : MapAction::added;
+      }
+      if (replaced) {
+        entry.old_value = item_any(*previous);
+      }
+    } else {
+      if (!deleted_now) {
+        continue;
+      }
+      entry.action = MapAction::removed;
+      entry.old_value = item_any(*item);
+    }
+    changes.push_back(std::move(entry));
+  }
+  return changes;
+}
+
 void Doc::dispatch_map_changes(const TransactionState& state) {
   if (map_observers_.empty()) {
     return;
@@ -1182,62 +1528,8 @@ void Doc::dispatch_map_changes(const TransactionState& state) {
     if (observer.handler == nullptr) {
       continue;
     }
-    const Container* box = observer.parent.has_value() ? find_container(observer.parent, {})
-                                                       : find_root(observer.name);
-    if (box == nullptr) {
-      continue;
-    }
-    // YEvent.keys walks the changed set of the transaction, not every key of the type: a type with
-    // thousands of keys would otherwise pay for all of them per observer.
-    std::pmr::vector<MapChange> changes(memory_);
-    for (const KeyChange& change : state.changed_keys) {
-      if (change.parent != observer.parent ||
-          (!observer.parent.has_value() && change.name != observer.name)) {
-        continue;
-      }
-      // A key written twice in one transaction is one change.
-      if (std::any_of(changes.begin(), changes.end(),
-                      [&](const MapChange& seen) { return seen.key == change.key; })) {
-        continue;
-      }
-      const ID* value = box->keys.find(change.key);
-      if (value == nullptr) {
-        continue;
-      }
-      const Item* item = store_.item_at(*value);
-      if (item == nullptr) {
-        continue;
-      }
-      const bool added = item->id.clock >= state.before.get(item->id.client);
-      const bool deleted_now = state.deletes.contains(item->id);
-      MapChange entry{std::pmr::string(change.key, memory_), MapAction::added, std::nullopt};
-      if (added) {
-        const Item* previous =
-            item->left == no_slot ? nullptr : store_.item_at_slot(item->left);
-        while (previous != nullptr && previous->id.clock >= state.before.get(previous->id.client)) {
-          previous = previous->left == no_slot ? nullptr : store_.item_at_slot(previous->left);
-        }
-        const bool replaced = previous != nullptr && state.deletes.contains(previous->id);
-        if (deleted_now) {
-          if (!replaced) {
-            continue;
-          }
-          entry.action = MapAction::removed;
-        } else {
-          entry.action = replaced ? MapAction::updated : MapAction::added;
-        }
-        if (replaced) {
-          entry.old_value = item_any(*previous);
-        }
-      } else {
-        if (!deleted_now) {
-          continue;
-        }
-        entry.action = MapAction::removed;
-        entry.old_value = item_any(*item);
-      }
-      changes.push_back(std::move(entry));
-    }
+    const std::pmr::vector<MapChange> changes =
+        map_changes(state, observer.parent, observer.name);
     if (!changes.empty()) {
       observer.handler(observer.context, changes);
       if (lifetime->doc == nullptr) {

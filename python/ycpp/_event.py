@@ -40,15 +40,18 @@ class MapEvent(_Event):
 
     __slots__ = ("target", "keys", "path", "_doc", "_transaction")
 
-    def __init__(self, target, keys, doc) -> None:
+    def __init__(self, target, keys, doc, path=None) -> None:
         self.target = target
         self.keys = keys
-        self.path = []
+        self.path = [] if path is None else path
         self._doc = doc
         self._transaction = None
 
     def __str__(self) -> str:
-        return f"{{keys: {self.keys}, path: {self.path}}}"
+        return (
+            f"{{target: {self.target}, keys: {self.keys}, path: {self.path}, "
+            f"transaction: {self.transaction}}}"
+        )
 
 
 class TextEvent(_Event):
@@ -56,15 +59,18 @@ class TextEvent(_Event):
 
     __slots__ = ("target", "delta", "path", "_doc", "_transaction")
 
-    def __init__(self, target, delta, doc) -> None:
+    def __init__(self, target, delta, doc, path=None) -> None:
         self.target = target
         self.delta = delta
-        self.path = []
+        self.path = [] if path is None else path
         self._doc = doc
         self._transaction = None
 
     def __str__(self) -> str:
-        return f"{{delta: {self.delta}, path: {self.path}}}"
+        return (
+            f"{{target: {self.target}, delta: {self.delta}, path: {self.path}, "
+            f"transaction: {self.transaction}}}"
+        )
 
 
 class ArrayEvent(_Event):
@@ -72,15 +78,18 @@ class ArrayEvent(_Event):
 
     __slots__ = ("target", "delta", "path", "_doc", "_transaction")
 
-    def __init__(self, target, delta, doc) -> None:
+    def __init__(self, target, delta, doc, path=None) -> None:
         self.target = target
         self.delta = delta
-        self.path = []
+        self.path = [] if path is None else path
         self._doc = doc
         self._transaction = None
 
     def __str__(self) -> str:
-        return f"{{delta: {self.delta}, path: {self.path}}}"
+        return (
+            f"{{target: {self.target}, delta: {self.delta}, path: {self.path}, "
+            f"transaction: {self.transaction}}}"
+        )
 
 
 class TransactionEvent(_Event):
@@ -120,4 +129,17 @@ def invoke(doc, callback, argc: int, event) -> None:
             callback()
     except Exception as exc:
         # pycrdt collects observer errors on the doc and raises them when the transaction exits.
+        doc._add_exception(exc)
+
+
+def invoke_deep(doc, callback, argc: int, events) -> None:
+    """observeDeep: the callback receives the list of events, then the transaction."""
+    try:
+        if argc >= 2:
+            callback(events, doc._event_transaction())
+        elif argc == 1:
+            callback(events)
+        else:
+            callback()
+    except Exception as exc:
         doc._add_exception(exc)

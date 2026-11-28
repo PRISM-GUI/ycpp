@@ -52,8 +52,20 @@ ArrayRef Doc::array(std::string_view root_name) {
   if (!utf8::is_valid(root_name)) {
     return ArrayRef{};
   }
-  container_root(root_name);
+  container_root(root_name).type_ref = array_ref;
   return ArrayRef{lifetime_, std::nullopt, root_name};
+}
+
+ArrayRef Doc::array_handle(std::optional<ID> parent, std::string_view name) {
+  if (!utf8::is_valid(name)) {
+    return ArrayRef{};
+  }
+  if (parent.has_value()) {
+    container_item(*parent);
+  } else {
+    container_root(name).type_ref = array_ref;
+  }
+  return ArrayRef{lifetime_, parent, name};
 }
 
 bool ArrayRef::same_as(const ArrayRef& other) const {
@@ -161,6 +173,18 @@ Connection ArrayRef::observe(ArrayObserver observer, void* context) {
     return Connection{};
   }
   return Connection{doc()->lifetime_, doc()->add_array_observer(parent_, name_, observer, context)};
+}
+
+Connection ArrayRef::observe_deep(DeepObserver observer, void* context) {
+  if (doc() == nullptr) {
+    return Connection{};
+  }
+  return Connection{doc()->lifetime_, doc()->add_deep_observer(parent_, name_, observer, context)};
+}
+
+std::optional<RelativePosition> ArrayRef::sticky_index(std::size_t index,
+                                                       std::int32_t assoc) const {
+  return doc() == nullptr ? std::nullopt : doc()->relative_position(parent_, name_, index, assoc);
 }
 
 // YEvent.changes for a YArray: a deleted item this transaction removed counts as a delete, an item
