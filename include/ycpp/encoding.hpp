@@ -57,6 +57,10 @@ private:
 
 inline constexpr std::size_t max_any_depth = YCPP_MAX_ANY_DEPTH;
 
+// The largest value a var-uint on the wire may carry: lib0 refuses anything above the safe integer
+// range, so a clock or a client id at 2^53 cannot be read back. A local counter saturates here.
+inline constexpr std::uint64_t max_wire_uint = (std::uint64_t{1} << 53) - 1;
+
 class Decoder {
 public:
   Decoder() = default;

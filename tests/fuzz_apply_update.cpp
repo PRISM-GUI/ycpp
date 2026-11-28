@@ -120,12 +120,21 @@ void check_snapshot(std::span<const byte> data) {
 void check_sync(std::span<const byte> data) {
   ycpp::Doc doc(8, true);
   (void)ycpp::handle_message(data, doc);
-  (void)ycpp::handle_sync_message(data, doc);
+  const std::expected<std::pmr::vector<ycpp::byte>, ycpp::Error> reply =
+      ycpp::handle_sync_message(data, doc);
 
   const std::vector<ycpp::byte> update = doc.encode_state_as_update();
   ycpp::Doc copy(9, true);
   if (!copy.apply_update(update).has_value() || copy.to_json("root") != doc.to_json("root")) {
     __builtin_trap();
+  }
+
+  // A reply is itself a sync payload: the peer that asked has to accept it as well.
+  if (reply.has_value() && !reply->empty()) {
+    ycpp::Doc peer(10, true);
+    if (!ycpp::handle_sync_message(*reply, peer).has_value()) {
+      __builtin_trap();
+    }
   }
   (void)doc.state_vector();
   (void)doc.to_json("root");

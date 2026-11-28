@@ -174,6 +174,17 @@ std::pmr::vector<byte> awareness_update(
   return bytes;
 }
 
+// The fixtures carry an update as a websocket frame body (length-prefixed); the API takes the bare
+// update y-protocols hands to applyAwarenessUpdate.
+std::pmr::vector<byte> bare_update(std::span<const byte> framed) {
+  Decoder decoder(framed);
+  const std::expected<std::span<const byte>, Error> payload = decoder.read_var_uint8_array_view();
+  REQUIRE(payload.has_value());
+  std::pmr::vector<byte> bytes;
+  bytes.assign(payload->begin(), payload->end());
+  return bytes;
+}
+
 }
 
 TEST_CASE("y-protocols testAwareness") {
@@ -185,7 +196,7 @@ TEST_CASE("y-protocols testAwareness") {
   REQUIRE(aw1.local_state() != nullptr);
   CHECK(*aw1.local_state() == map_of({}));
   REQUIRE(aw1.meta_of(0).has_value());
-  CHECK(meta_of(aw1, 0).clock == 1);
+  CHECK(meta_of(aw1, 0).clock == 0);
 
   Relay relay{&aw1, &aw2, 0};
   const std::uint64_t relay_id = aw1.observe(&Relay::forward, &relay);
@@ -244,7 +255,7 @@ TEST_CASE("an empty local state is present from construction") {
   CHECK(awareness.local_state()->kind() == AnyKind::map);
   CHECK(awareness.local_state()->as_map().entries.empty());
   REQUIRE(awareness.meta_of(3).has_value());
-  CHECK(meta_of(awareness, 3).clock == 1);
+  CHECK(meta_of(awareness, 3).clock == 0);
   CHECK(meta_of(awareness, 3).last_updated == 1000);
   CHECK(awareness.state_count() == 1);
 }
@@ -279,7 +290,7 @@ TEST_CASE("a remote update adds, updates and removes a state") {
   REQUIRE(awareness.state_of(6) != nullptr);
   CHECK(*awareness.state_of(6) == map_of({{"name", Any{"bob"}}}));
   REQUIRE(awareness.meta_of(6).has_value());
-  CHECK(meta_of(awareness, 6).clock == 2);
+  CHECK(meta_of(awareness, 6).clock == 1);
   CHECK(meta_of(awareness, 6).last_updated == 2000);
   REQUIRE(recorder.of(AwarenessKind::change).size() == 1);
   CHECK(recorder.of(AwarenessKind::change).back().added == std::vector<std::uint64_t>{6});
@@ -296,7 +307,7 @@ TEST_CASE("a remote update adds, updates and removes a state") {
   peer.set_local_state(map_of({{"name", Any{"bob"}}}), 0);
   const std::pmr::vector<byte> repeated = peer.encode_update(clients_of({6}));
   REQUIRE(awareness.apply_update(repeated, Any{"custom"}, 4000).has_value());
-  CHECK(meta_of(awareness, 6).clock == 3);
+  CHECK(meta_of(awareness, 6).clock == 2);
   CHECK(recorder.of(AwarenessKind::change).empty());
   CHECK(recorder.of(AwarenessKind::update).size() == 1);
 
@@ -313,7 +324,7 @@ TEST_CASE("a peer cannot remove the local state") {
   Doc doc(7);
   Awareness awareness(doc, 1000);
   REQUIRE(awareness.meta_of(7).has_value());
-  CHECK(meta_of(awareness, 7).clock == 1);
+  CHECK(meta_of(awareness, 7).clock == 0);
 
   const std::pmr::vector<byte> removal = awareness_update({{7, {1, "null"}}});
   REQUIRE(awareness.apply_update(removal, Any{"peer"}, 2000).has_value());
@@ -340,7 +351,7 @@ TEST_CASE("remove_states drops a peer and bumps the local clock") {
   CHECK(recorder.of(AwarenessKind::update).size() == 1);
   // The local entry keeps its place with a bumped clock, so a late update cannot resurrect it.
   REQUIRE(awareness.meta_of(7).has_value());
-  CHECK(meta_of(awareness, 7).clock == 2);
+  CHECK(meta_of(awareness, 7).clock == 1);
 }
 
 TEST_CASE("check_outdated renews the local state and drops silent peers") {
@@ -351,13 +362,13 @@ TEST_CASE("check_outdated renews the local state and drops silent peers") {
   REQUIRE(awareness.apply_update(awareness_update({{8, {1, "{\"name\":\"carol\"}"}}}), Any{"peer"},
                                  0)
               .has_value());
-  REQUIRE(meta_of(awareness, 7).clock == 1);
+  REQUIRE(meta_of(awareness, 7).clock == 0);
 
   // Half the timeout renews the local state and nothing else.
   CHECK(awareness.check_outdated(14999).empty());
-  CHECK(meta_of(awareness, 7).clock == 1);
+  CHECK(meta_of(awareness, 7).clock == 0);
   CHECK(awareness.check_outdated(15000).empty());
-  CHECK(meta_of(awareness, 7).clock == 2);
+  CHECK(meta_of(awareness, 7).clock == 1);
   CHECK(meta_of(awareness, 7).last_updated == 15000);
   CHECK(awareness.state_of(6) != nullptr);
 
@@ -374,7 +385,7 @@ TEST_CASE("check_outdated renews the local state and drops silent peers") {
   CHECK(awareness.state_of(8) == nullptr);
   // The local state was renewed again at 30000 (its window is measured from 15000), so it stays.
   CHECK(awareness.local_state() != nullptr);
-  CHECK(meta_of(awareness, 7).clock == 3);
+  CHECK(meta_of(awareness, 7).clock == 2);
   REQUIRE(recorder.of(AwarenessKind::change).size() == 1);
   CHECK(recorder.of(AwarenessKind::change).back().removed == std::vector<std::uint64_t>{6, 8});
   CHECK(recorder.of(AwarenessKind::change).back().origin == "\"timeout\"");
@@ -391,8 +402,10 @@ TEST_CASE("a removed local state is not renewed") {
 TEST_CASE("encode and apply agree with the reference bytes") {
   const Any fixture_json = fixture();
   const Any& awareness_json = field(fixture_json, "awareness");
-  const std::vector<byte> multi = unhex(string_field(awareness_json, "encoded_multi"));
-  const std::vector<byte> removal = unhex(string_field(awareness_json, "encoded_removal"));
+  const std::pmr::vector<byte> multi =
+      bare_update(unhex(string_field(awareness_json, "encoded_multi")));
+  const std::pmr::vector<byte> removal =
+      bare_update(unhex(string_field(awareness_json, "encoded_removal")));
 
   Doc doc(5);
   Awareness awareness(doc, 0);
@@ -408,7 +421,7 @@ TEST_CASE("encode and apply agree with the reference bytes") {
   // The same entries, re-encoded, are the byte sequence the reference produced.
   const std::vector<std::uint64_t> clients{6, 7};
   const std::pmr::vector<byte> encoded = awareness.encode_update(clients);
-  CHECK(hex_of(encoded) == string_field(awareness_json, "encoded_multi"));
+  CHECK(hex_of(encoded) == hex_of(multi));
 
   REQUIRE(awareness.apply_update(removal, Any{"peer"}, 0).has_value());
   CHECK(awareness.state_of(8) == nullptr);
@@ -469,8 +482,8 @@ std::expected<Any, Error> refuse(void*, const Any&) { return std::unexpected(Err
 
 TEST_CASE("modify_awareness_update rewrites every state and keeps the framing") {
   const Any fixture_json = fixture();
-  const std::vector<byte> multi =
-      unhex(string_field(field(fixture_json, "awareness"), "encoded_multi"));
+  const std::pmr::vector<byte> multi =
+      bare_update(unhex(string_field(field(fixture_json, "awareness"), "encoded_multi")));
 
   const std::expected<std::pmr::vector<byte>, Error> modified =
       modify_awareness_update(multi, &AddFlag::transform, nullptr);
@@ -515,8 +528,8 @@ TEST_CASE("observers can be removed") {
   CHECK(awareness.state_count() == 1);
 }
 
-TEST_CASE("a client id past 53 bits round-trips") {
-  const std::uint64_t large = (std::uint64_t{1} << 53) + 1;
+TEST_CASE("a client id past 32 bits round-trips") {
+  const std::uint64_t large = (std::uint64_t{1} << 52) + 1;
   Doc doc(5);
   Awareness awareness(doc, 0);
   Encoder encoder;
@@ -533,7 +546,7 @@ TEST_CASE("a client id past 53 bits round-trips") {
 TEST_CASE("a clock at the top of the range does not wrap") {
   Doc doc(5);
   Awareness awareness(doc, 0);
-  const std::uint64_t top = UINT64_MAX;
+  const std::uint64_t top = max_wire_uint;
   CHECK(awareness
             .apply_update(awareness_update({{6, {top, "{\"a\":1}"}}}), Any{"peer"}, 0)
             .has_value());

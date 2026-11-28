@@ -93,14 +93,29 @@ private:
     std::uint64_t client = 0;
     Any state;
     AwarenessMeta meta;
+    // y-protocols keeps a meta for every client it ever heard from: a state that comes back is an
+    // update, not an addition. A default Entry is pushed before its first wire entry is applied.
+    bool known = false;
   };
   struct Observer {
     std::uint64_t id = 0;
     AwarenessObserver function = nullptr;
     void* context = nullptr;
   };
+  // One mutation's classification, before it is handed to the observers as the two events.
+  struct Observation {
+    explicit Observation(std::pmr::memory_resource* memory)
+        : added(memory), updated(memory), filtered(memory), removed(memory) {}
+
+    std::pmr::vector<std::uint64_t> added;
+    std::pmr::vector<std::uint64_t> updated;
+    std::pmr::vector<std::uint64_t> filtered;
+    std::pmr::vector<std::uint64_t> removed;
+  };
 
   Entry* find(std::uint64_t client_id);
+  const Entry* find(std::uint64_t client_id) const;
+  void publish(const Observation& observation, const Any& origin);
   void emit(AwarenessKind kind, const AwarenessChanges& changes, const Any& origin) const;
 
   std::uint64_t client_id_ = 0;

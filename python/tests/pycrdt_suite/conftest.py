@@ -38,14 +38,10 @@ RUST_ONLY = {
 # Remove a file from this set when its feature lands: every test in it must then pass for real.
 # test_threads.py passes fully today, hence absent.
 NOT_YET = {
-    "test_awareness.py",
     "test_event_lifetime.py",
     "test_event_stream.py",
     "test_id_map.py",
     "test_model.py",
-    "test_provider.py",
-    "test_provider_shutdown.py",
-    "test_sync.py",
     "test_transaction.py",
     "test_typed.py",
     "test_types.py",
@@ -73,8 +69,6 @@ LATER = {
         "test_roots": "Doc.keys/values/items over multiple roots",
         "test_get_update_exception": "Doc.get_update without a state",
         "test_apply_update_exception": "Doc.apply_update error messages",
-        "test_iterate_events": "needs the async events() iterator",
-        "test_iterate_events_with_async_transactions": "needs the async events() iterator",
         "test_observer_exceptions": "ExceptionGroup from a sync observer",
         "test_async_observer_exceptions": "ExceptionGroup from an async observer",
         "test_load_docs_event": "the isLoaded/whenLoaded provider state",

@@ -9,7 +9,6 @@ namespace ycpp {
 
 namespace {
 
-constexpr std::uint64_t max_safe_integer = (std::uint64_t{1} << 53) - 1;
 constexpr byte continuation_bit = 0x80;
 constexpr byte sign_bit = 0x40;
 constexpr std::size_t max_var_uint_bytes = 8;
@@ -123,7 +122,7 @@ std::expected<std::uint64_t, Error> Decoder::read_var_uint() {
     number += (current & 0x7f) * multiplier;
     multiplier *= 128;
     if ((current & continuation_bit) == 0) {
-      if (number > max_safe_integer) {
+      if (number > max_wire_uint) {
         return std::unexpected(Error::malformed);
       }
       return number;
@@ -153,7 +152,7 @@ std::expected<Decoder::VarInt, Error> Decoder::read_var_int_parts() {
     remainder += (current & 0x7f) * multiplier;
     multiplier *= 128;
     if ((current & continuation_bit) == 0) {
-      if (remainder > max_safe_integer) {
+      if (remainder > max_wire_uint) {
         return std::unexpected(Error::malformed);
       }
       return VarInt{remainder, negative};

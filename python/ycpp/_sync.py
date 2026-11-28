@@ -1,5 +1,5 @@
-"""The y-protocols sync layer, as pycrdt 0.14.13's _sync.py. Implementation lands in this task's
-implementation step; the names and signatures are already the public surface."""
+"""The y-protocols sync layer, as pycrdt 0.14.13's _sync.py. Every access to a document goes through
+Doc's public methods, so this layer is transport only."""
 
 from __future__ import annotations
 
@@ -27,32 +27,37 @@ class YSyncMessageType(IntEnum):
 
 def write_var_uint(num: int) -> bytes:
     """Encodes a payload length."""
-    raise NotImplementedError
+    res = []
+    while num > 127:
+        res.append(128 | (127 & num))
+        num >>= 7
+    res.append(num)
+    return bytes(res)
 
 
 def create_awareness_message(data: bytes) -> bytes:
     """Creates an AWARENESS message."""
-    raise NotImplementedError
+    return bytes([YMessageType.AWARENESS]) + write_message(data)
 
 
 def create_message(data: bytes, msg_type: int) -> bytes:
     """Creates a SYNC message."""
-    raise NotImplementedError
+    return bytes([YMessageType.SYNC, msg_type]) + write_message(data)
 
 
 def create_sync_step1_message(data: bytes) -> bytes:
     """Creates a SYNC_STEP1 message consisting of a document state."""
-    raise NotImplementedError
+    return create_message(data, YSyncMessageType.SYNC_STEP1)
 
 
 def create_sync_step2_message(data: bytes) -> bytes:
     """Creates a SYNC_STEP2 message in reply to a SYNC_STEP1 message."""
-    raise NotImplementedError
+    return create_message(data, YSyncMessageType.SYNC_STEP2)
 
 
 def create_update_message(data: bytes) -> bytes:
     """Creates a SYNC_UPDATE message that contains a document update."""
-    raise NotImplementedError
+    return create_message(data, YSyncMessageType.SYNC_UPDATE)
 
 
 class Encoder:
@@ -61,59 +66,109 @@ class Encoder:
     stream: list[bytes]
 
     def __init__(self) -> None:
-        raise NotImplementedError
+        self.stream = []
 
     def write_var_uint(self, num: int) -> None:
         """Encodes a number."""
-        raise NotImplementedError
+        self.stream.append(write_var_uint(num))
 
     def write_var_string(self, text: str) -> None:
         """Encodes a string."""
-        raise NotImplementedError
+        self.stream.append(write_var_uint(len(text)))
+        self.stream.append(text.encode())
 
     def to_bytes(self) -> bytes:
         """Returns the binary stream."""
-        raise NotImplementedError
+        return b"".join(self.stream)
 
 
 class Decoder:
     """A decoder capable of reading messages from a byte stream."""
 
     def __init__(self, stream: bytes):
-        raise NotImplementedError
+        self.stream = stream
+        self.length = len(stream)
+        self.i0 = 0
 
     def read_var_uint(self) -> int:
         """Decodes the current message length."""
-        raise NotImplementedError
+        if self.length <= 0:
+            raise RuntimeError("Y protocol error")
+        uint = 0
+        i = 0
+        while True:
+            byte = self.stream[self.i0]
+            uint += (byte & 127) << i
+            i += 7
+            self.i0 += 1
+            self.length -= 1
+            if byte < 128:
+                break
+        return uint
 
     def read_message(self) -> bytes | None:
         """Reads a message from the byte stream, ready to read the next message if any."""
-        raise NotImplementedError
+        if self.length == 0:
+            return None
+        length = self.read_var_uint()
+        if length == 0:
+            return b""
+        i1 = self.i0 + length
+        message = self.stream[self.i0 : i1]
+        self.i0 = i1
+        self.length -= length
+        return message
 
     def read_messages(self) -> Iterator[bytes]:
         """A generator that reads messages from the byte stream."""
-        raise NotImplementedError
+        while True:
+            message = self.read_message()
+            if message is None:
+                return
+            yield message
 
     def read_var_string(self) -> str:
         """Reads a message as an UTF-8 string from the byte stream."""
-        raise NotImplementedError
+        message = self.read_message()
+        if message is None:
+            return ""
+        return message.decode("utf-8")
 
 
 def read_message(stream: bytes) -> bytes:
     """Reads a message from a byte stream."""
-    raise NotImplementedError
+    message = Decoder(stream).read_message()
+    assert message is not None
+    return message
 
 
 def write_message(stream: bytes) -> bytes:
     """Writes a stream in a message."""
-    raise NotImplementedError
+    return write_var_uint(len(stream)) + stream
 
 
 def handle_sync_message(message: bytes, ydoc: Doc) -> bytes | None:
     """Processes a synchronization message on a document."""
-    raise NotImplementedError
+    message_type = message[0]
+    msg = message[1:]
+
+    if message_type == YSyncMessageType.SYNC_STEP1:
+        state = read_message(msg)
+        update = ydoc.get_update(state)
+        return create_sync_step2_message(update)
+
+    if message_type in (
+        YSyncMessageType.SYNC_STEP2,
+        YSyncMessageType.SYNC_UPDATE,
+    ):
+        update = read_message(msg)
+        # An empty update is the two-byte header of a document state with no clients.
+        if update != b"\x00\x00":
+            ydoc.apply_update(update)
+
+    return None
 
 
 def create_sync_message(ydoc: Doc) -> bytes:
     """Creates a SYNC_STEP1 message that contains the state of a Doc."""
-    raise NotImplementedError
+    return create_sync_step1_message(ydoc.get_state())

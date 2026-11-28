@@ -4,8 +4,17 @@ import os
 import threading
 import uuid
 import weakref
+from functools import partial
+
+from anyio import (
+    BrokenResourceError,
+    ClosedResourceError,
+    create_memory_object_stream,
+)
+from anyio.streams.memory import MemoryObjectSendStream
 
 from . import _ycpp
+from ._stream import UnsubscribableStream, _with_unsubscribe
 from ._event import (
     ArrayEvent,
     MapEvent,
@@ -145,6 +154,10 @@ class Doc:
         self._deep_observers = {}
         self._xml_observers = {}
         self._subdoc_observers = {}
+        self._send_streams: dict[
+            bool, set[MemoryObjectSendStream[TransactionEvent | SubdocsEvent]]
+        ] = {False: set(), True: set()}
+        self._event_subscription: dict[bool, Subscription] = {}
 
     @classmethod
     def _wrapped(cls, low) -> "Doc":
@@ -473,6 +486,62 @@ class Doc:
 
     def _observe_deep_xml(self, ref) -> int:
         return self._doc.observe_deep_xml(ref, self._dispatcher.deep_event)
+
+    def events(
+        self,
+        subdocs: bool = False,
+        max_buffer_size: float = float("inf"),
+        async_transactions: bool = False,
+    ) -> UnsubscribableStream[TransactionEvent | SubdocsEvent]:
+        """Iterates over the document events through a buffer, instead of a callback.
+
+        Unsubscribing stops collecting and leaves the buffered events readable.
+        """
+        observe = self.observe_subdocs if subdocs else self.observe
+        if not self._send_streams[subdocs]:
+            send = (
+                partial(self._async_send_event, subdocs)
+                if async_transactions
+                else partial(self._send_event, subdocs)
+            )
+            self._event_subscription[subdocs] = observe(send)
+        send_stream, receive_stream = create_memory_object_stream[
+            TransactionEvent | SubdocsEvent
+        ](max_buffer_size=max_buffer_size)
+        self._send_streams[subdocs].add(send_stream)
+        return _with_unsubscribe(
+            receive_stream, partial(self._unsubscribe_events, subdocs, send_stream)
+        )
+
+    def _unsubscribe_events(self, subdocs, send_stream) -> None:
+        send_streams = self._send_streams[subdocs]
+        if send_stream in send_streams:
+            send_streams.remove(send_stream)
+            send_stream.close()
+            if not send_streams:
+                self.unobserve(self._event_subscription.pop(subdocs))
+
+    def _send_event(self, subdocs: bool, event) -> None:
+        to_remove: list[MemoryObjectSendStream] = []
+        for send_stream in self._send_streams[subdocs]:
+            try:
+                send_stream.send_nowait(event)
+            except BrokenResourceError:
+                to_remove.append(send_stream)
+        for send_stream in to_remove:
+            self._unsubscribe_events(subdocs, send_stream)
+
+    async def _async_send_event(self, subdocs: bool, event) -> None:
+        to_remove: list[MemoryObjectSendStream] = []
+        for send_stream in tuple(self._send_streams[subdocs]):
+            try:
+                # A clone keeps an in-flight send alive when unsubscribe closes the original.
+                async with send_stream.clone() as stream:
+                    await stream.send(event)
+            except (BrokenResourceError, ClosedResourceError):
+                to_remove.append(send_stream)
+        for send_stream in to_remove:
+            self._unsubscribe_events(subdocs, send_stream)
 
     def unobserve(self, subscription) -> None:
         self._subscriptions.remove(subscription)

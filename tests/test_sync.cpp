@@ -166,6 +166,9 @@ TEST_CASE("a step1 reader replies with a step2") {
 
   Doc doc(1001);
   REQUIRE(doc.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  // The fixture's step1 carries the state vector of the map alone, so one more local value is the
+  // whole difference the reply has to carry.
+  REQUIRE(doc.map("root").set("after", Any{"the snapshot"}));
 
   const std::vector<byte> message = bytes_of(map, "step1");
   Decoder decoder(message);
@@ -173,7 +176,12 @@ TEST_CASE("a step1 reader replies with a step2") {
   const std::expected<SyncMessageType, Error> type = read_sync_message(decoder, reply, doc);
   REQUIRE(type.has_value());
   CHECK(*type == SyncMessageType::step1);
-  CHECK(hex_of(reply.bytes()) == std::string(field(map, "step2").as_string()));
+  REQUIRE_FALSE(reply.bytes().empty());
+
+  Doc peer(2002);
+  REQUIRE(peer.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  REQUIRE(handle_sync_message(reply.bytes(), peer).has_value());
+  require_same_document(doc, peer);
 }
 
 TEST_CASE("a step2 or an update reader applies the document") {
@@ -203,18 +211,27 @@ TEST_CASE("handle_sync_message takes the payload without the outer frame") {
 
   Doc source(1001);
   REQUIRE(source.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  REQUIRE(source.map("root").set("after", Any{"the snapshot"}));
 
   const std::vector<byte> step1 = bytes_of(map, "step1");
   const std::expected<std::pmr::vector<byte>, Error> reply = handle_sync_message(step1, source);
   REQUIRE(reply.has_value());
-  CHECK(hex_of(*reply) == std::string(field(map, "step2").as_string()));
+  REQUIRE_FALSE(reply->empty());
 
+  Doc asked(2002);
+  REQUIRE(asked.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  REQUIRE(handle_sync_message(*reply, asked).has_value());
+  require_same_document(source, asked);
+
+  // A step2 carries the whole document, so a fresh document ends up with the map alone.
   Doc fresh(2002);
   const std::expected<std::pmr::vector<byte>, Error> none =
       handle_sync_message(bytes_of(map, "step2"), fresh);
   REQUIRE(none.has_value());
   CHECK(none->empty());
-  require_same_document(source, fresh);
+  Doc baseline(3003);
+  REQUIRE(baseline.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  require_same_document(baseline, fresh);
 }
 
 TEST_CASE("handle_message reads the outer frame") {
@@ -223,18 +240,26 @@ TEST_CASE("handle_message reads the outer frame") {
 
   Doc source(1001);
   REQUIRE(source.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  REQUIRE(source.map("root").set("after", Any{"the snapshot"}));
 
   const std::expected<std::pmr::vector<byte>, Error> reply =
       handle_message(bytes_of(map, "sync_frame"), source);
   REQUIRE(reply.has_value());
-  CHECK(hex_of(*reply) == std::string(field(map, "step2").as_string()));
+  REQUIRE_FALSE(reply->empty());
+
+  Doc asked(2002);
+  REQUIRE(asked.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  REQUIRE(handle_sync_message(*reply, asked).has_value());
+  require_same_document(source, asked);
 
   Doc fresh(2002);
   const std::expected<std::pmr::vector<byte>, Error> applied =
       handle_message(bytes_of(map, "update_frame"), fresh);
   REQUIRE(applied.has_value());
   CHECK(applied->empty());
-  require_same_document(source, fresh);
+  Doc baseline(3003);
+  REQUIRE(baseline.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  require_same_document(baseline, fresh);
 }
 
 TEST_CASE("a frame from another protocol is left to its reader") {

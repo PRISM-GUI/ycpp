@@ -38,6 +38,31 @@ auto sub = doc.on_update([](void* peer, std::span<const ycpp::byte> update) {
 // other.apply_update(update);
 ```
 
+## Sync
+
+`ycpp/sync.hpp` speaks the [y-protocols](https://github.com/yjs/y-protocols) sync protocol over any
+transport that carries binary frames, so a ycpp document talks to a browser Yjs, a y-websocket server
+or pycrdt:
+
+```cpp
+#include <ycpp/sync.hpp>
+
+// Once connected: say what we have, and the peer answers with what we miss.
+ycpp::Encoder hello;
+ycpp::write_sync_step1(hello, doc);
+send(hello.bytes());
+
+// Every frame from the wire: apply it, and send the reply back when there is one.
+auto reply = ycpp::handle_message(frame, doc);
+if (reply && !reply->empty()) {
+  send(*reply);
+}
+```
+
+`ycpp/awareness.hpp` carries the ephemeral per-client state (cursor, selection, user name) that goes
+with it. Both take a frame or an update as untrusted input: malformed bytes come back as an `Error`,
+never as a partially applied document.
+
 ## Build
 
 ```sh
