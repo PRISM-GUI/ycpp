@@ -62,6 +62,9 @@ public:
 
   // Clients with a state: one without one has left, and is not counted.
   std::size_t state_count() const;
+  // Clients ever accepted from the wire, with or without a state: y-protocols' meta size. A message
+  // that names a client without a newer clock records nothing for it.
+  std::size_t client_count() const;
   // The local state, or nullptr once it is removed.
   const Any* local_state() const;
   const Any* state_of(std::uint64_t client_id) const;
@@ -76,7 +79,9 @@ public:
   // silent for the whole timeout. Returns the removed clients; the caller sends them out.
   std::pmr::vector<std::uint64_t> check_outdated(std::uint64_t now_ms);
 
-  std::pmr::vector<byte> encode_update(std::span<const std::uint64_t> clients) const;
+  // Refuses a client this awareness never heard from, as y-protocols throws for one.
+  std::expected<std::pmr::vector<byte>, Error> encode_update(
+      std::span<const std::uint64_t> clients) const;
   // Drops every client the message removes unless its clock is newer, and never lets a peer remove
   // the local state: that one bumps the local clock instead.
   std::expected<void, Error> apply_update(std::span<const byte> update, const Any& origin,
@@ -135,7 +140,9 @@ std::expected<std::pmr::vector<byte>, Error> modify_awareness_update(
     std::span<const byte> update, AwarenessStateTransform transform, void* context,
     std::pmr::memory_resource* memory = std::pmr::new_delete_resource());
 
-// True when the frame carries exactly one entry and that entry removes its state.
-bool is_awareness_disconnect_message(std::span<const byte> frame);
+// True when the message body is exactly one length-prefixed awareness update carrying a single entry
+// that removes its state. That is the shape y-websocket hands a server after the message type; the
+// outer frame (type byte included) and the bare update are not accepted.
+bool is_awareness_disconnect_message(std::span<const byte> message);
 
 }

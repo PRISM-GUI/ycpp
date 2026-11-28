@@ -148,6 +148,25 @@ the difference is only entry ordering.
   returns the dict itself).
 - Integers that do not fit a double raise `OverflowError` (pycrdt panics).
 
+## Documented limits
+
+These are known and intentionally left as pycrdt behaves, rather than fixed:
+
+- `Doc.events()` buffers without bound by default (`max_buffer_size=float("inf")`), as pycrdt
+  does: a consumer that never drains keeps every event. With a finite buffer and a consumer
+  slower than the writer, `send_nowait` raises `WouldBlock` inside the document's event callback,
+  and that exception propagates out of the write that produced the event. Drain concurrently,
+  or keep the unbounded default.
+- The C++ JSON decoder refuses nesting deeper than `max_any_depth` (32 levels by default,
+  `-Dmax_any_depth=` at configure time). A state or attribute value nested deeper is refused as
+  `Error::malformed`. Python's `json` has no such cap, so a Python peer can build a value that a
+  C++ peer refuses.
+- Attribute values travel as JS numbers: an integer is exact up to `2**53 - 1`, and a double
+  beyond that loses its low bits. `ContentAttribute` keeps integers at and above `2**53` as
+  ints and writes the ones a double cannot represent exactly as BigInt (`2**53 + 1` survives),
+  matching pycrdt. A peer reading them through a plain JS number still sees only double
+  precision.
+
 ## Vendored pycrdt test suite
 
 `python/tests/pycrdt_suite` is pycrdt 0.14.13's own test suite, unchanged, with

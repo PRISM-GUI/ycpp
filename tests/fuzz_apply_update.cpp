@@ -157,8 +157,9 @@ void check_awareness(std::span<const byte> data) {
   }
   (void)ycpp::is_awareness_disconnect_message(data);
   (void)ycpp::modify_awareness_update(data, &identity_state, nullptr);
-  const std::pmr::vector<ycpp::byte> encoded = awareness.encode_update({});
-  if (!encoded.empty() && encoded.front() != 0) {
+  const std::expected<std::pmr::vector<ycpp::byte>, ycpp::Error> encoded =
+      awareness.encode_update({});
+  if (!encoded || (!encoded->empty() && encoded->front() != 0)) {
     __builtin_trap();
   }
 }

@@ -8,18 +8,188 @@ from __future__ import annotations
 
 import json
 import math
+import struct
 
 from . import _ycpp
+from ._sync import write_var_uint
 from ._undo import IdSet
 
 # Integers inside the JS safe range come back from Yjs as floats, larger ones as ints.
 _SAFE_INT = 2**53
 
-_MAGIC = b"YIDM\x01"
+# The bytes of yrs' IdMap codec, as pycrdt 0.14.13 (yrs 0.28.1) writes them.
+_TAG_UNDEFINED = 127
+_TAG_NULL = 126
+_TAG_INTEGER = 125
+_TAG_FLOAT32 = 124
+_TAG_FLOAT64 = 123
+_TAG_BIGINT = 122
+_TAG_FALSE = 121
+_TAG_TRUE = 120
+_TAG_STRING = 119
+_TAG_MAP = 118
+_TAG_ARRAY = 117
 
 
 def _js_number(value: int) -> int | float:
     return float(value) if -_SAFE_INT < value < _SAFE_INT else value
+
+
+def _canonical_number(value):
+    """The number as Rust's Number compares it: an int that is exactly a double is that double."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return value
+    try:
+        number = float(value)
+    except OverflowError:
+        return value
+    return number if math.isfinite(number) and int(number) == value else value
+
+
+def _canonical(value):
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _canonical(item) for key, item in value.items()}
+    return _canonical_number(value)
+
+
+def _write_string(out: bytearray, text: str) -> None:
+    data = text.encode()
+    out.extend(write_var_uint(len(data)))
+    out.extend(data)
+
+
+def _write_float(out: bytearray, value: float) -> None:
+    try:
+        packed = struct.pack(">f", value)
+    except OverflowError:
+        packed = b""
+    if packed and struct.unpack(">f", packed)[0] == value:
+        out.append(_TAG_FLOAT32)
+        out.extend(packed)
+    else:
+        out.append(_TAG_FLOAT64)
+        out.extend(struct.pack(">d", value))
+
+
+def _write_integer(out: bytearray, value: int) -> None:
+    if not -(2**63) <= value < 2**63:
+        raise ValueError("attribute integer out of the 64-bit range")
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if math.isfinite(number) and int(number) == value:
+        _write_float(out, number)
+    else:
+        out.append(_TAG_BIGINT)
+        out.extend(struct.pack(">q", value))
+
+
+def _write_value(out: bytearray, value) -> None:
+    if value is None:
+        out.append(_TAG_NULL)
+    elif value is True:
+        out.append(_TAG_TRUE)
+    elif value is False:
+        out.append(_TAG_FALSE)
+    elif isinstance(value, str):
+        out.append(_TAG_STRING)
+        _write_string(out, value)
+    elif isinstance(value, int):
+        _write_integer(out, value)
+    elif isinstance(value, float):
+        _write_float(out, value)
+    elif isinstance(value, list):
+        out.append(_TAG_ARRAY)
+        out.extend(write_var_uint(len(value)))
+        for item in value:
+            _write_value(out, item)
+    elif isinstance(value, dict):
+        out.append(_TAG_MAP)
+        out.extend(write_var_uint(len(value)))
+        for key, item in value.items():
+            _write_string(out, key)
+            _write_value(out, item)
+    else:
+        raise TypeError(f"unsupported attribute value type: {type(value)!r}")
+
+
+class _Reader:
+    """A bounded reader over an encoded IdMap: malformed bytes raise ValueError."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.position = 0
+
+    def byte(self) -> int:
+        if self.position >= len(self.data):
+            raise ValueError("malformed IdMap")
+        value = self.data[self.position]
+        self.position += 1
+        return value
+
+    def var_uint(self) -> int:
+        value = 0
+        for shift in range(0, 70, 7):
+            byte = self.byte()
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise ValueError("malformed IdMap")
+
+    def string(self) -> str:
+        length = self.var_uint()
+        end = self.position + length
+        if end > len(self.data):
+            raise ValueError("malformed IdMap")
+        text = self.data[self.position : end].decode()
+        self.position = end
+        return text
+
+    def var_int(self) -> int:
+        byte = self.byte()
+        negative = bool(byte & 0x40)
+        value = byte & 0x3F
+        shift = 6
+        while byte & 0x80:
+            byte = self.byte()
+            value |= (byte & 0x7F) << shift
+            shift += 7
+        return -value if negative else value
+
+    def value(self):
+        tag = self.byte()
+        if tag == _TAG_UNDEFINED or tag == _TAG_NULL:
+            return None
+        if tag == _TAG_TRUE:
+            return True
+        if tag == _TAG_FALSE:
+            return False
+        if tag == _TAG_STRING:
+            return self.string()
+        if tag == _TAG_FLOAT32:
+            return struct.unpack(">f", self.take(4))[0]
+        if tag == _TAG_FLOAT64:
+            return struct.unpack(">d", self.take(8))[0]
+        if tag == _TAG_BIGINT:
+            return struct.unpack(">q", self.take(8))[0]
+        if tag == _TAG_INTEGER:
+            return _js_number(self.var_int())
+        if tag == _TAG_ARRAY:
+            return [self.value() for _ in range(self.var_uint())]
+        if tag == _TAG_MAP:
+            return {self.string(): self.value() for _ in range(self.var_uint())}
+        raise ValueError("malformed IdMap")
+
+    def take(self, length: int) -> bytes:
+        end = self.position + length
+        if end > len(self.data):
+            raise ValueError("malformed IdMap")
+        data = self.data[self.position : end]
+        self.position = end
+        return data
 
 
 def _normalize(value):
@@ -54,10 +224,11 @@ class ContentAttribute:
             raise TypeError(f"attribute name must be a string, got {type(name)!r}")
         self._name = name
         self._value = _normalize(value)
-        # Sorted keys make dict comparison independent of insertion order.
+        # Sorted keys make dict comparison independent of insertion order, and numbers compare like
+        # Rust's Number, where an integer that a double represents exactly equals that double.
         self._key = (
             name,
-            json.dumps(self._value, sort_keys=True, separators=(",", ":")),
+            json.dumps(_canonical(self._value), sort_keys=True, separators=(",", ":")),
         )
 
     @property
@@ -285,36 +456,86 @@ class IdMap:
         return id_map
 
     def encode(self) -> bytes:
-        payload = [
-            [
-                client,
-                [
-                    [start, span, [[a.name, a.value] for a in attributes]]
-                    for start, span, attributes in ranges
-                ],
-            ]
-            for client, ranges in sorted(self._clients.items())
-        ]
-        return _MAGIC + json.dumps(payload, separators=(",", ":")).encode()
+        """Encodes the map as yrs' IdMap codec, byte-compatible with pycrdt/Yjs.
+
+        Clients are sorted and their ids delta-encoded; attribute values and names are interned as
+        dense ids in first-seen order, as yrs does.
+        """
+        out = bytearray()
+        out.extend(write_var_uint(len(self._clients)))
+        attributions: list[ContentAttribute] = []
+        names: list[str] = []
+        previous_client = 0
+        for client, ranges in sorted(self._clients.items()):
+            out.extend(write_var_uint(client - previous_client))
+            previous_client = client
+            out.extend(write_var_uint(len(ranges)))
+            for start, span, attributes in ranges:
+                out.extend(write_var_uint(start))
+                out.extend(write_var_uint(span))
+                out.extend(write_var_uint(len(attributes)))
+                for attribute in attributes:
+                    try:
+                        attribute_id = attributions.index(attribute)
+                    except ValueError:
+                        attribute_id = len(attributions)
+                        attributions.append(attribute)
+                        out.extend(write_var_uint(attribute_id))
+                        try:
+                            name_id = names.index(attribute.name)
+                        except ValueError:
+                            name_id = len(names)
+                            names.append(attribute.name)
+                            out.extend(write_var_uint(name_id))
+                            _write_string(out, attribute.name)
+                        else:
+                            out.extend(write_var_uint(name_id))
+                        _write_value(out, attribute.value)
+                    else:
+                        out.extend(write_var_uint(attribute_id))
+        return bytes(out)
 
     @classmethod
     def decode(cls, data: bytes) -> IdMap:
-        if not data.startswith(_MAGIC):
-            raise ValueError("not an encoded IdMap")
+        """Decodes yrs' IdMap codec, as pycrdt/Yjs encodes it."""
+        reader = _Reader(data)
         try:
-            payload = json.loads(data[len(_MAGIC) :])
-            id_map = cls()
-            for client, ranges in payload:
-                for start, span, attributes in ranges:
-                    id_map.insert(
-                        client,
-                        start,
-                        span,
-                        [ContentAttribute(name, value) for name, value in attributes],
-                    )
-        except (TypeError, ValueError) as error:
+            clients: dict = {}
+            client = 0
+            attributions: list[ContentAttribute] = []
+            names: list[str] = []
+            for _ in range(reader.var_uint()):
+                client += reader.var_uint()
+                range_count = reader.var_uint()
+                if range_count == 0:
+                    clients.setdefault(client, [])
+                    continue
+                for _ in range(range_count):
+                    start = reader.var_uint()
+                    span = reader.var_uint()
+                    attributes = []
+                    for _ in range(reader.var_uint()):
+                        attribute_id = reader.var_uint()
+                        if attribute_id < len(attributions):
+                            attributes.append(attributions[attribute_id])
+                            continue
+                        if attribute_id != len(attributions):
+                            raise ValueError("malformed IdMap")
+                        name_id = reader.var_uint()
+                        if name_id < len(names):
+                            name = names[name_id]
+                        elif name_id == len(names):
+                            name = reader.string()
+                            names.append(name)
+                        else:
+                            raise ValueError("malformed IdMap")
+                        attribute = ContentAttribute(name, reader.value())
+                        attributions.append(attribute)
+                        attributes.append(attribute)
+                    _set(clients, client, start, span, attributes)
+            return cls(clients)
+        except (struct.error, UnicodeDecodeError) as error:
             raise ValueError("malformed IdMap") from error
-        return id_map
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, IdMap):

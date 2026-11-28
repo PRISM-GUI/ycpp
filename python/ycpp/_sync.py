@@ -10,6 +10,11 @@ if TYPE_CHECKING:
     from ._doc import Doc
 
 
+# lib0 caps a variable-length integer at eight bytes and at the largest JS safe integer.
+_MAX_VAR_UINT_BYTES = 8
+_MAX_VAR_UINT = 2**53 - 1
+
+
 class YMessageType(IntEnum):
     """A generic Y message type."""
 
@@ -73,9 +78,10 @@ class Encoder:
         self.stream.append(write_var_uint(num))
 
     def write_var_string(self, text: str) -> None:
-        """Encodes a string."""
-        self.stream.append(write_var_uint(len(text)))
-        self.stream.append(text.encode())
+        """Encodes a string, prefixed with its UTF-8 byte count."""
+        encoded = text.encode()
+        self.stream.append(write_var_uint(len(encoded)))
+        self.stream.append(encoded)
 
     def to_bytes(self) -> bytes:
         """Returns the binary stream."""
@@ -95,22 +101,28 @@ class Decoder:
         if self.length <= 0:
             raise RuntimeError("Y protocol error")
         uint = 0
-        i = 0
-        while True:
+        shift = 0
+        for _ in range(_MAX_VAR_UINT_BYTES):
+            if self.length <= 0:
+                raise RuntimeError("Y protocol error")
             byte = self.stream[self.i0]
-            uint += (byte & 127) << i
-            i += 7
+            uint += (byte & 127) << shift
+            shift += 7
             self.i0 += 1
             self.length -= 1
             if byte < 128:
-                break
-        return uint
+                if uint > _MAX_VAR_UINT:
+                    raise RuntimeError("Y protocol error")
+                return uint
+        raise RuntimeError("Y protocol error")
 
     def read_message(self) -> bytes | None:
         """Reads a message from the byte stream, ready to read the next message if any."""
         if self.length == 0:
             return None
         length = self.read_var_uint()
+        if length > self.length:
+            raise RuntimeError("Y protocol error")
         if length == 0:
             return b""
         i1 = self.i0 + length
@@ -149,11 +161,15 @@ def write_message(stream: bytes) -> bytes:
 
 def handle_sync_message(message: bytes, ydoc: Doc) -> bytes | None:
     """Processes a synchronization message on a document."""
+    if not message:
+        raise RuntimeError("Y protocol error")
     message_type = message[0]
     msg = message[1:]
 
     if message_type == YSyncMessageType.SYNC_STEP1:
         state = read_message(msg)
+        if state is None:
+            raise RuntimeError("Y protocol error")
         update = ydoc.get_update(state)
         return create_sync_step2_message(update)
 
@@ -162,6 +178,8 @@ def handle_sync_message(message: bytes, ydoc: Doc) -> bytes | None:
         YSyncMessageType.SYNC_UPDATE,
     ):
         update = read_message(msg)
+        if update is None:
+            raise RuntimeError("Y protocol error")
         # An empty update is the two-byte header of a document state with no clients.
         if update != b"\x00\x00":
             ydoc.apply_update(update)

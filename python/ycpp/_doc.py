@@ -202,6 +202,9 @@ class Doc(Generic[T]):
             bool, set[MemoryObjectSendStream[TransactionEvent | SubdocsEvent]]
         ] = {False: set(), True: set()}
         self._event_subscription: dict[bool, Subscription] = {}
+        # Events are produced on the writer's thread and consumed from other ones; events() and
+        # unsubscribe mutate these maps while _send_event iterates them.
+        self._events_lock = threading.Lock()
 
     @classmethod
     def _wrapped(cls, low) -> "Doc":
@@ -624,42 +627,52 @@ class Doc(Generic[T]):
         Unsubscribing stops collecting and leaves the buffered events readable.
         """
         observe = self.observe_subdocs if subdocs else self.observe
-        if not self._send_streams[subdocs]:
-            send = (
-                partial(self._async_send_event, subdocs)
-                if async_transactions
-                else partial(self._send_event, subdocs)
-            )
-            self._event_subscription[subdocs] = observe(send)
-        send_stream, receive_stream = create_memory_object_stream[
-            TransactionEvent | SubdocsEvent
-        ](max_buffer_size=max_buffer_size)
-        self._send_streams[subdocs].add(send_stream)
+        with self._events_lock:
+            if not self._send_streams[subdocs]:
+                send = (
+                    partial(self._async_send_event, subdocs)
+                    if async_transactions
+                    else partial(self._send_event, subdocs)
+                )
+                self._event_subscription[subdocs] = observe(send)
+            send_stream, receive_stream = create_memory_object_stream[
+                TransactionEvent | SubdocsEvent
+            ](max_buffer_size=max_buffer_size)
+            self._send_streams[subdocs].add(send_stream)
         return _with_unsubscribe(
             receive_stream, partial(self._unsubscribe_events, subdocs, send_stream)
         )
 
     def _unsubscribe_events(self, subdocs, send_stream) -> None:
-        send_streams = self._send_streams[subdocs]
-        if send_stream in send_streams:
+        with self._events_lock:
+            send_streams = self._send_streams[subdocs]
+            if send_stream not in send_streams:
+                return
             send_streams.remove(send_stream)
             send_stream.close()
-            if not send_streams:
-                self.unobserve(self._event_subscription.pop(subdocs))
+            subscription = (
+                self._event_subscription.pop(subdocs) if not send_streams else None
+            )
+        if subscription is not None:
+            self.unobserve(subscription)
 
     def _send_event(self, subdocs: bool, event) -> None:
+        with self._events_lock:
+            send_streams = tuple(self._send_streams[subdocs])
         to_remove: list[MemoryObjectSendStream] = []
-        for send_stream in self._send_streams[subdocs]:
+        for send_stream in send_streams:
             try:
                 send_stream.send_nowait(event)
-            except BrokenResourceError:
+            except (BrokenResourceError, ClosedResourceError):
                 to_remove.append(send_stream)
         for send_stream in to_remove:
             self._unsubscribe_events(subdocs, send_stream)
 
     async def _async_send_event(self, subdocs: bool, event) -> None:
+        with self._events_lock:
+            send_streams = tuple(self._send_streams[subdocs])
         to_remove: list[MemoryObjectSendStream] = []
-        for send_stream in tuple(self._send_streams[subdocs]):
+        for send_stream in send_streams:
             try:
                 # A clone keeps an in-flight send alive when unsubscribe closes the original.
                 async with send_stream.clone() as stream:

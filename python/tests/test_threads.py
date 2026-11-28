@@ -219,3 +219,63 @@ def test_observers_of_one_document_never_run_at_the_same_time():
         for worker in range(THREADS)
         for index in range(OPS // 20)
     }
+
+
+def test_events_subscriptions_are_thread_safe():
+    """events() and unsubscribe() mutate the subscriber set while a writer sends to it."""
+    doc = ycpp.Doc(client_id=21)
+    root = doc.get("m", type=ycpp.Map)
+    start = threading.Barrier(THREADS)
+    errors = []
+
+    def writer():
+        start.wait()
+        try:
+            for index in range(OPS):
+                root[f"w{index}"] = index
+        except BaseException as error:  # noqa: BLE001 - reported to the test thread
+            errors.append(error)
+
+    def subscriber():
+        start.wait()
+        try:
+            for _ in range(OPS):
+                stream = doc.events()
+                stream.unsubscribe()
+        except BaseException as error:  # noqa: BLE001 - reported to the test thread
+            errors.append(error)
+
+    run_threads([writer] + [subscriber] * (THREADS - 1))
+
+    assert errors == []
+    assert len(root) == OPS
+
+
+def test_awareness_subscriptions_are_thread_safe():
+    """observe() and unobserve() mutate the subscriber dict while a state change emits."""
+    doc = ycpp.Doc(client_id=22)
+    awareness = ycpp.Awareness(doc)
+    start = threading.Barrier(THREADS)
+    errors = []
+
+    def emitter():
+        start.wait()
+        try:
+            for index in range(OPS):
+                awareness.set_local_state({"x": index})
+        except BaseException as error:  # noqa: BLE001 - reported to the test thread
+            errors.append(error)
+
+    def subscriber():
+        start.wait()
+        try:
+            for _ in range(OPS):
+                subscription = awareness.observe(lambda topic, event: None)
+                awareness.unobserve(subscription)
+        except BaseException as error:  # noqa: BLE001 - reported to the test thread
+            errors.append(error)
+
+    run_threads([emitter] + [subscriber] * (THREADS - 1))
+
+    assert errors == []
+    assert awareness.get_local_state() == {"x": OPS - 1}

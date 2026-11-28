@@ -154,8 +154,11 @@ struct Relay {
     std::vector<std::uint64_t> clients{changes.added.begin(), changes.added.end()};
     clients.insert(clients.end(), changes.updated.begin(), changes.updated.end());
     clients.insert(clients.end(), changes.removed.begin(), changes.removed.end());
-    const std::pmr::vector<byte> encoded = self->source->encode_update(clients);
-    (void)self->target->apply_update(encoded, origin, self->now_ms);
+    const std::expected<std::pmr::vector<byte>, Error> encoded =
+        self->source->encode_update(clients);
+    if (encoded) {
+      (void)self->target->apply_update(*encoded, origin, self->now_ms);
+    }
   }
 };
 
@@ -285,8 +288,9 @@ TEST_CASE("a remote update adds, updates and removes a state") {
   Recorder recorder;
   awareness.observe(&Recorder::record, &recorder);
 
-  const std::pmr::vector<byte> added = peer.encode_update(clients_of({6}));
-  REQUIRE(awareness.apply_update(added, Any{"custom"}, 2000).has_value());
+  const std::expected<std::pmr::vector<byte>, Error> added = peer.encode_update(clients_of({6}));
+  REQUIRE(added.has_value());
+  REQUIRE(awareness.apply_update(*added, Any{"custom"}, 2000).has_value());
   REQUIRE(awareness.state_of(6) != nullptr);
   CHECK(*awareness.state_of(6) == map_of({{"name", Any{"bob"}}}));
   REQUIRE(awareness.meta_of(6).has_value());
@@ -298,23 +302,25 @@ TEST_CASE("a remote update adds, updates and removes a state") {
 
   // The same clock changes nothing, not even the timestamp.
   recorder.clear();
-  REQUIRE(awareness.apply_update(added, Any{"custom"}, 3000).has_value());
+  REQUIRE(awareness.apply_update(*added, Any{"custom"}, 3000).has_value());
   CHECK(meta_of(awareness, 6).last_updated == 2000);
   CHECK(recorder.seen.empty());
 
   // A newer clock with the same value is an update, not a change.
   recorder.clear();
   peer.set_local_state(map_of({{"name", Any{"bob"}}}), 0);
-  const std::pmr::vector<byte> repeated = peer.encode_update(clients_of({6}));
-  REQUIRE(awareness.apply_update(repeated, Any{"custom"}, 4000).has_value());
+  const std::expected<std::pmr::vector<byte>, Error> repeated = peer.encode_update(clients_of({6}));
+  REQUIRE(repeated.has_value());
+  REQUIRE(awareness.apply_update(*repeated, Any{"custom"}, 4000).has_value());
   CHECK(meta_of(awareness, 6).clock == 2);
   CHECK(recorder.of(AwarenessKind::change).empty());
   CHECK(recorder.of(AwarenessKind::update).size() == 1);
 
   recorder.clear();
   peer.set_local_state(Any{}, 0);
-  const std::pmr::vector<byte> removal = peer.encode_update(clients_of({6}));
-  REQUIRE(awareness.apply_update(removal, Any{"custom"}, 5000).has_value());
+  const std::expected<std::pmr::vector<byte>, Error> removal = peer.encode_update(clients_of({6}));
+  REQUIRE(removal.has_value());
+  REQUIRE(awareness.apply_update(*removal, Any{"custom"}, 5000).has_value());
   CHECK(awareness.state_of(6) == nullptr);
   REQUIRE(recorder.of(AwarenessKind::change).size() == 1);
   CHECK(recorder.of(AwarenessKind::change).back().removed == std::vector<std::uint64_t>{6});
@@ -420,19 +426,28 @@ TEST_CASE("encode and apply agree with the reference bytes") {
 
   // The same entries, re-encoded, are the byte sequence the reference produced.
   const std::vector<std::uint64_t> clients{6, 7};
-  const std::pmr::vector<byte> encoded = awareness.encode_update(clients);
-  CHECK(hex_of(encoded) == hex_of(multi));
+  const std::expected<std::pmr::vector<byte>, Error> encoded = awareness.encode_update(clients);
+  REQUIRE(encoded.has_value());
+  CHECK(hex_of(*encoded) == hex_of(multi));
 
   REQUIRE(awareness.apply_update(removal, Any{"peer"}, 0).has_value());
   CHECK(awareness.state_of(8) == nullptr);
   CHECK(meta_of(awareness, 8).clock == 4);
 }
 
-TEST_CASE("the disconnect message is a single removal") {
+TEST_CASE("the disconnect message is a single removal in the websocket body shape") {
   const Any fixture_json = fixture();
   const Any& awareness_json = field(fixture_json, "awareness");
-  CHECK(is_awareness_disconnect_message(
+  const std::vector<byte> removal = unhex(string_field(awareness_json, "encoded_removal"));
+  // The length-prefixed update is what y-websocket hands a server after the type byte.
+  CHECK(is_awareness_disconnect_message(removal));
+  // The outer frame, the bare update, and one with a trailing byte are other shapes.
+  CHECK_FALSE(is_awareness_disconnect_message(
       unhex(string_field(awareness_json, "encoded_removal_frame"))));
+  CHECK_FALSE(is_awareness_disconnect_message(bare_update(removal)));
+  std::vector<byte> trailing(removal.begin(), removal.end());
+  trailing.push_back(byte{0});
+  CHECK_FALSE(is_awareness_disconnect_message(trailing));
   CHECK_FALSE(is_awareness_disconnect_message(
       unhex(string_field(awareness_json, "encoded_all_frame"))));
   CHECK_FALSE(is_awareness_disconnect_message(
@@ -448,7 +463,10 @@ TEST_CASE("the disconnect message is a single removal") {
   encoder.write_var_uint(8);
   encoder.write_var_uint(1);
   encoder.write_var_string("null");
-  CHECK_FALSE(is_awareness_disconnect_message(encoder.bytes()));
+  Encoder framed;
+  framed.write_var_uint(encoder.bytes().size());
+  framed.write_var_uint8_array(encoder.bytes());
+  CHECK_FALSE(is_awareness_disconnect_message(framed.bytes()));
 
   // Nor is a removal that is not the whole payload.
   Encoder truncated;
@@ -456,7 +474,47 @@ TEST_CASE("the disconnect message is a single removal") {
   truncated.write_var_uint(8);
   truncated.write_var_uint(1);
   truncated.write_var_string("nul");
-  CHECK_FALSE(is_awareness_disconnect_message(truncated.bytes()));
+  Encoder truncated_frame;
+  truncated_frame.write_var_uint(truncated.bytes().size());
+  truncated_frame.write_var_uint8_array(truncated.bytes());
+  CHECK_FALSE(is_awareness_disconnect_message(truncated_frame.bytes()));
+}
+
+TEST_CASE("a client at clock zero is never recorded") {
+  Doc doc(1);
+  Awareness awareness(doc, 0);
+  CHECK(awareness.client_count() == 1);
+
+  Encoder encoder;
+  encoder.write_var_uint(10000);
+  for (std::uint64_t client = 100; client < 10100; ++client) {
+    encoder.write_var_uint(client);
+    encoder.write_var_uint(0);
+    encoder.write_var_string("{\"x\":1}");
+  }
+  REQUIRE(awareness.apply_update(encoder.bytes(), Any{"peer"}, 0).has_value());
+  CHECK(awareness.client_count() == 1);
+  CHECK(awareness.state_count() == 1);
+  CHECK_FALSE(awareness.meta_of(9999).has_value());
+  CHECK_FALSE(awareness.meta_of(100).has_value());
+
+  // A clock above zero is accepted, and the client is recorded from then on.
+  REQUIRE(awareness.apply_update(awareness_update({{9999, {1, "{\"x\":1}"}}}), Any{"peer"}, 0)
+              .has_value());
+  CHECK(awareness.client_count() == 2);
+  REQUIRE(awareness.meta_of(9999).has_value());
+}
+
+TEST_CASE("encode_update refuses a client it never heard from") {
+  Doc doc(1);
+  Awareness awareness(doc, 0);
+  const std::vector<std::uint64_t> unknown{42};
+  const std::expected<std::pmr::vector<byte>, Error> encoded = awareness.encode_update(unknown);
+  REQUIRE_FALSE(encoded.has_value());
+  CHECK(encoded.error() == Error::malformed);
+
+  const std::vector<std::uint64_t> local{1};
+  CHECK(awareness.encode_update(local).has_value());
 }
 
 namespace {
@@ -540,7 +598,10 @@ TEST_CASE("a client id past 32 bits round-trips") {
   REQUIRE(awareness.apply_update(encoder.bytes(), Any{"peer"}, 0).has_value());
   REQUIRE(awareness.state_of(large) != nullptr);
   CHECK(meta_of(awareness, large).clock == 3);
-  CHECK(hex_of(awareness.encode_update(clients_of({large}))) == hex_of(encoder.bytes()));
+  const std::expected<std::pmr::vector<byte>, Error> encoded =
+      awareness.encode_update(clients_of({large}));
+  REQUIRE(encoded.has_value());
+  CHECK(hex_of(*encoded) == hex_of(encoder.bytes()));
 }
 
 TEST_CASE("a clock at the top of the range does not wrap") {

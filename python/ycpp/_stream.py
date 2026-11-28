@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import threading
 from functools import partial
 from typing import TYPE_CHECKING, Callable, TypeVar, cast
 
-from anyio import BrokenResourceError, create_memory_object_stream
+from anyio import (
+    BrokenResourceError,
+    ClosedResourceError,
+    create_memory_object_stream,
+)
 from anyio.streams.memory import MemoryObjectReceiveStream
 
 E = TypeVar("E")
@@ -32,6 +37,7 @@ class EventStreams:
     def _init_event_streams(self) -> None:
         self._send_streams: dict[bool, set] = {False: set(), True: set()}
         self._event_subscription: dict[bool, object] = {}
+        self._events_lock = threading.Lock()
 
     def events(
         self,
@@ -40,30 +46,36 @@ class EventStreams:
     ) -> UnsubscribableStream:
         """Collects this type's events in a buffer, so a slow reader misses nothing."""
         observe = self.observe_deep if deep else self.observe
-        if not self._send_streams[deep]:
-            self._event_subscription[deep] = observe(partial(self._send_event, deep))
-        send_stream, receive_stream = create_memory_object_stream[object](
-            max_buffer_size=max_buffer_size
-        )
-        self._send_streams[deep].add(send_stream)
+        with self._events_lock:
+            if not self._send_streams[deep]:
+                self._event_subscription[deep] = observe(partial(self._send_event, deep))
+            send_stream, receive_stream = create_memory_object_stream[object](
+                max_buffer_size=max_buffer_size
+            )
+            self._send_streams[deep].add(send_stream)
         return _with_unsubscribe(
             receive_stream, partial(self._unsubscribe_events, deep, send_stream)
         )
 
     def _unsubscribe_events(self, deep: bool, send_stream) -> None:
-        send_streams = self._send_streams[deep]
-        if send_stream in send_streams:
+        with self._events_lock:
+            send_streams = self._send_streams[deep]
+            if send_stream not in send_streams:
+                return
             send_streams.remove(send_stream)
             send_stream.close()
-            if not send_streams:
-                self.unobserve(self._event_subscription.pop(deep))
+            subscription = self._event_subscription.pop(deep) if not send_streams else None
+        if subscription is not None:
+            self.unobserve(subscription)
 
     def _send_event(self, deep: bool, event) -> None:
+        with self._events_lock:
+            send_streams = tuple(self._send_streams[deep])
         to_remove = []
-        for send_stream in self._send_streams[deep]:
+        for send_stream in send_streams:
             try:
                 send_stream.send_nowait(event)
-            except BrokenResourceError:
+            except (BrokenResourceError, ClosedResourceError):
                 to_remove.append(send_stream)
         for send_stream in to_remove:
             self._unsubscribe_events(deep, send_stream)

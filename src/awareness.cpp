@@ -93,6 +93,8 @@ Awareness::Awareness(const Doc& doc, std::uint64_t now_ms, std::uint64_t outdate
                      std::pmr::memory_resource* memory)
     : Awareness(doc.client_id(), now_ms, outdated_timeout, memory) {}
 
+std::size_t Awareness::client_count() const { return entries_.size(); }
+
 std::size_t Awareness::state_count() const {
   return static_cast<std::size_t>(
       std::count_if(entries_.begin(), entries_.end(),
@@ -187,14 +189,16 @@ std::pmr::vector<std::uint64_t> Awareness::check_outdated(std::uint64_t now_ms) 
   return removed;
 }
 
-std::pmr::vector<byte> Awareness::encode_update(std::span<const std::uint64_t> clients) const {
-  // y-protocols throws for a client it never heard from, and this has no error channel: it is left out.
+std::expected<std::pmr::vector<byte>, Error> Awareness::encode_update(
+    std::span<const std::uint64_t> clients) const {
   std::pmr::vector<const Entry*> known(memory_);
   for (const std::uint64_t client : clients) {
     const Entry* entry = find(client);
-    if (entry != nullptr) {
-      known.push_back(entry);
+    if (entry == nullptr) {
+      // y-protocols throws for a client it never heard from rather than sending a shorter update.
+      return std::unexpected(Error::malformed);
     }
+    known.push_back(entry);
   }
   Encoder encoder(memory_);
   encoder.write_var_uint(known.size());
@@ -273,6 +277,11 @@ std::expected<void, Error> Awareness::apply_update(std::span<const byte> update,
       observation.updated.push_back(wire.client);
     }
   }
+  // A client whose first entry was refused (clock 0 and no state) is not a client y-protocols keeps:
+  // its entry exists only so the replay could find it, and it goes away with the message.
+  entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                                [](const Entry& entry) { return !entry.known; }),
+                 entries_.end());
   publish(observation, origin);
   return {};
 }
@@ -349,25 +358,13 @@ std::expected<std::pmr::vector<byte>, Error> modify_awareness_update(
   return bytes;
 }
 
-bool is_awareness_disconnect_message(std::span<const byte> frame) {
-  // Three shapes reach a server: the outer websocket frame (type, then the length-prefixed update),
-  // the length-prefixed update alone, and the bare update. The first varuint says which one it is.
-  Decoder decoder(frame);
-  const std::expected<std::uint64_t, Error> first = decoder.read_var_uint();
-  if (!first) {
+bool is_awareness_disconnect_message(std::span<const byte> message) {
+  Decoder decoder(message);
+  const std::expected<std::uint64_t, Error> length = decoder.read_var_uint();
+  if (!length || *length != decoder.rest().size()) {
     return false;
   }
-  std::span<const byte> payload = frame;
-  if (*first == decoder.rest().size()) {
-    payload = decoder.rest();
-  } else if (*first == static_cast<std::uint64_t>(MessageType::awareness)) {
-    const std::expected<std::uint64_t, Error> length = decoder.read_var_uint();
-    if (length && *length == decoder.rest().size()) {
-      payload = decoder.rest();
-    }
-  }
-
-  Decoder inner(payload);
+  Decoder inner(decoder.rest());
   const std::expected<std::uint64_t, Error> count = inner.read_var_uint();
   if (!count || *count != 1) {
     return false;
@@ -376,7 +373,7 @@ bool is_awareness_disconnect_message(std::span<const byte> frame) {
     return false;
   }
   const std::expected<std::string_view, Error> text = inner.read_var_string_view();
-  return text && *text == "null";
+  return text && *text == "null" && inner.rest().empty();
 }
 
 Awareness::Entry* Awareness::find(std::uint64_t client_id) {

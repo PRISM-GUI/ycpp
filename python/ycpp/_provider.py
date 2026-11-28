@@ -68,22 +68,44 @@ class Provider:
 
     async def _run(self) -> None:
         async for message in self._channel:
-            if message[0] == YMessageType.SYNC:
-                self.log.debug(
-                    "Received %s message from endpoint: %s",
-                    YSyncMessageType(message[1]).name,
+            if len(message) < 2 or message[0] != YMessageType.SYNC:
+                if len(message) < 2:
+                    self.log.warning(
+                        "Skipping malformed message from endpoint: %s", self._channel.path
+                    )
+                continue
+            try:
+                name = YSyncMessageType(message[1]).name
+            except ValueError:
+                self.log.warning(
+                    "Skipping message with unknown type %s from endpoint: %s",
+                    message[1],
                     self._channel.path,
                 )
+                continue
+            self.log.debug(
+                "Received %s message from endpoint: %s", name, self._channel.path
+            )
+            try:
                 reply = handle_sync_message(message[1:], self._doc)
-                if message[1] == YSyncMessageType.SYNC_STEP2:
-                    self.synced.set()
-                if reply is not None:
-                    self.log.debug(
-                        "Sending %s message to endpoint: %s",
-                        YSyncMessageType.SYNC_STEP2.name,
-                        self._channel.path,
-                    )
-                    await self._channel.send(reply)
+            except Exception:
+                # One bad frame must not end the connection: y-websocket logs and reads on.
+                self.log.warning(
+                    "Skipping malformed %s message from endpoint: %s",
+                    name,
+                    self._channel.path,
+                    exc_info=True,
+                )
+                continue
+            if message[1] == YSyncMessageType.SYNC_STEP2:
+                self.synced.set()
+            if reply is not None:
+                self.log.debug(
+                    "Sending %s message to endpoint: %s",
+                    YSyncMessageType.SYNC_STEP2.name,
+                    self._channel.path,
+                )
+                await self._channel.send(reply)
 
     async def _send_updates(self) -> None:
         assert self._events is not None
@@ -137,6 +159,8 @@ class Provider:
     ) -> None:
         """Start the provider."""
         async with self._start_lock:
+            if self._events is not None:
+                raise RuntimeError("Provider already started")
             async with self._get_or_create_task_group() as self._task_group:
                 self._events = self._doc.events()
                 self._updates_task = self._task_group.start_soon(self._send_updates)
@@ -146,8 +170,11 @@ class Provider:
 
     async def stop(self) -> None:
         """Stop the provider immediately, discarding pending updates."""
-        assert self._task_group is not None
-        assert self._events is not None
+        if self._events is None:
+            raise RuntimeError("Provider not started")
         self._events.unsubscribe()
+        self._events = None
+        self._updates_task = None
+        assert self._task_group is not None
         self._task_group.cancel_scope.cancel()
         self._task_group = None

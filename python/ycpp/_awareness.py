@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 from time import time
 from typing import Any, Callable, Literal, cast, TYPE_CHECKING
 from uuid import uuid4
@@ -12,7 +13,7 @@ from uuid import uuid4
 from anyio import TASK_STATUS_IGNORED, create_task_group, sleep
 from anyio.abc import TaskGroup, TaskStatus
 
-from ._sync import Decoder, Encoder, read_message
+from ._sync import Decoder, Encoder
 
 if TYPE_CHECKING:
     from ._doc import Doc
@@ -25,14 +26,18 @@ class Awareness:
     _meta: dict[int, dict[str, Any]]
     _states: dict[int, dict[str, Any]]
     _subscriptions: dict[str, Callable[[str, tuple[dict[str, Any], Any]], None]]
+    _subscriptions_lock: threading.Lock
     _task_group: TaskGroup | None
 
     def __init__(self, ydoc: Doc, *, outdated_timeout: int = 30000) -> None:
+        if outdated_timeout <= 0:
+            raise ValueError("outdated_timeout must be positive")
         self.client_id = ydoc.client_id
         self._outdated_timeout = outdated_timeout
         self._meta = {}
         self._states = {}
         self._subscriptions = {}
+        self._subscriptions_lock = threading.Lock()
         self._task_group = None
         self.set_local_state({})
 
@@ -54,7 +59,9 @@ class Awareness:
         removed: list[int],
         origin: Any,
     ) -> None:
-        for callback in self._subscriptions.values():
+        with self._subscriptions_lock:
+            callbacks = tuple(self._subscriptions.values())
+        for callback in callbacks:
             callback(
                 topic,
                 ({"added": added, "updated": updated, "removed": removed}, origin),
@@ -177,18 +184,25 @@ class Awareness:
 
     def apply_awareness_update(self, update: bytes, origin: Any) -> None:
         """Applies the binary update and notifies subscribers with changes."""
+        # Decoded whole first: one malformed entry refuses the update instead of applying its prefix,
+        # and an empty state string is malformed (JSON.parse("") throws) rather than a removal.
+        entries = []
         decoder = Decoder(update)
-        timestamp = self._get_time()
-        added = []
-        updated = []
-        filtered_updated = []
-        removed = []
         length = decoder.read_var_uint()
         for _ in range(length):
             client_id = decoder.read_var_uint()
             clock = decoder.read_var_uint()
             state_str = decoder.read_var_string()
-            state = None if not state_str else json.loads(state_str)
+            if not state_str:
+                raise ValueError("Y protocol error: empty awareness state")
+            entries.append((client_id, clock, json.loads(state_str)))
+
+        timestamp = self._get_time()
+        added = []
+        updated = []
+        filtered_updated = []
+        removed = []
+        for client_id, clock, state in entries:
             client_meta = self._meta.get(client_id)
             prev_state = self._states.get(client_id)
             curr_clock = 0 if client_meta is None else client_meta["clock"]
@@ -226,20 +240,29 @@ class Awareness:
     ) -> str:
         """Registers the given callback to awareness changes."""
         id = str(uuid4())
-        self._subscriptions[id] = callback
+        with self._subscriptions_lock:
+            self._subscriptions[id] = callback
         return id
 
     def unobserve(self, id: str) -> None:
         """Unregisters the given subscription ID from awareness changes."""
-        del self._subscriptions[id]
+        with self._subscriptions_lock:
+            del self._subscriptions[id]
 
 
 def is_awareness_disconnect_message(message: bytes) -> bool:
-    """Whether the message carries exactly one awareness entry, and that entry removes its state."""
-    decoder = Decoder(read_message(message))
-    length = decoder.read_var_uint()
-    if length != 1:
+    """Whether the message body is exactly one length-prefixed awareness entry and that entry
+    removes its state."""
+    try:
+        decoder = Decoder(message)
+        payload = decoder.read_message()
+        if payload is None or decoder.length != 0:
+            return False
+        inner = Decoder(payload)
+        if inner.read_var_uint() != 1:
+            return False
+        inner.read_var_uint()
+        inner.read_var_uint()
+        return inner.read_var_string() == "null" and inner.length == 0
+    except RuntimeError:
         return False
-    for _ in range(2):
-        decoder.read_var_uint()
-    return decoder.read_var_string() == "null"
