@@ -983,6 +983,7 @@ TEST_CASE("a handle whose document is gone is inert") {
   CHECK_FALSE(nested.set("n", Any{1}).has_value());
 }
 
+#if YCPP_FEATURE_TEXT && YCPP_FEATURE_ARRAY
 TEST_CASE("root_types names every root with the tag it was given") {
   Doc doc(5);
   (void)doc.map("m");
@@ -998,6 +999,7 @@ TEST_CASE("root_types names every root with the tag it was given") {
   CHECK_EQ(roots[2].first, "t");
   CHECK_EQ(roots[2].second, text_ref);
 }
+#endif
 
 TEST_CASE("handles stay valid while a vector of documents reallocates around them") {
   std::vector<Doc> docs;

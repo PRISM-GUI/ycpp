@@ -3,7 +3,7 @@ option('text', type: 'feature', value: 'enabled',
   description: 'Text type with formatting (phase 3); a map-only build can disable it')
 option('observe_deep', type: 'feature', value: 'enabled',
   description: 'Deep observers with Yjs event paths (yjs observeDeep)')
-option('xml', type: 'feature', value: 'enabled',
+option('xml', type: 'feature', value: 'auto',
   description: 'Xml fragment, element and text types')
 option('subdoc', type: 'feature', value: 'enabled', description: 'Subdocuments')
 option('undo', type: 'feature', value: 'enabled', description: 'Undo manager')

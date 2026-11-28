@@ -7,9 +7,11 @@ name = "ycpp"
 description = "Python bindings for ycpp, a C++ implementation of Yjs, mirroring pycrdt"
 requires-python = ">=3.11"
 dynamic = ["version"]
+# anyio: the async API (Doc.events, Provider, Awareness), as pycrdt.
+dependencies = ["anyio"]
 
 [project.optional-dependencies]
-test = ["pytest", "hypothesis", "pycrdt"]
+test = ["pytest", "hypothesis", "pycrdt", "pydantic", "trio"]
 parity = ["pycrdt"]
 
 [tool.meson-python.args]

@@ -55,7 +55,8 @@ if xml_enabled
   test_sources += {'xml': 'test_xml.cpp'}
 endif
 
-if subdoc_enabled
+# The subdoc tests store documents in arrays and move a document with xml observers.
+if subdoc_enabled and array_enabled and xml_enabled
   test_sources += {'subdoc': 'test_subdoc.cpp'}
 endif
 

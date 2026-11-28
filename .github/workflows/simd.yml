@@ -77,7 +77,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-14
-          python -m pip install --upgrade pip meson ninja pytest hypothesis pycrdt anyio trio
+          python -m pip install --upgrade pip meson ninja pytest hypothesis pycrdt anyio trio pydantic
       - name: Configure
         # What the wheels build: the extension compiled with the SSE4.2 kernels.
         run: >-

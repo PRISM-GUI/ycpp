@@ -18,7 +18,10 @@ ycpp_include = include_directories('include')
 # consumer that looks at <ycpp/config.hpp> sees the configuration the library was built with.
 text_enabled = get_option('text').enabled()
 array_enabled = get_option('array').enabled()
-xml_enabled = get_option('xml').enabled()
+# The xml types are built on text and array: auto follows them, an explicit -Dxml=enabled without
+# them is a configuration error rather than a link error.
+xml_enabled = get_option('xml').require(text_enabled and array_enabled,
+  error_message: 'the xml types need -Dtext and -Darray').allowed()
 subdoc_enabled = get_option('subdoc').enabled()
 undo_enabled = get_option('undo').enabled()
 observe_deep_enabled = get_option('observe_deep').enabled()
