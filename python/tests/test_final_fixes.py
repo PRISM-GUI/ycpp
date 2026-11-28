@@ -50,11 +50,11 @@ def test_diff_scales_with_the_number_of_embeds():
     assert len(small.diff()) == 2000
     assert len(large.diff()) == 10000
 
-    quick = diff_seconds(small)
-    slow = diff_seconds(large)
-    # Resolving each embed with a walk from the start costs #embeds x #items; one walk costs
-    # #items. The floor keeps a fast machine from making the ratio meaningless.
-    assert slow < 10 * quick + 0.02, (quick, slow)
+    quick = diff_seconds(small, repeats=5)
+    slow = diff_seconds(large, repeats=5)
+    # Five times the embeds: a linear diff takes about 5x as long, one that walks from the start
+    # for each embed about 25x. 15x sits between the two, clear of a shared runner's noise.
+    assert slow < 15 * quick + 0.01, (quick, slow)
 
 
 # Transactions

@@ -187,7 +187,7 @@ mkdir -p "$build/all/ycpp"
 sed -e 's/@\(YCPP_FEATURE_[A-Z_]*\)@/1/' "$root/include/ycpp/config.hpp.in" > "$build/all/ycpp/config.hpp"
 for source in "$root"/src/*.cpp; do
   # shellcheck disable=SC2086
-  "$cxx" ${flags/-I$build\/include/-I$build/all} -I"$root/src" -fsyntax-only "$source" || {
+  "$cxx" -I"$build/all" $flags -I"$root/src" -fsyntax-only "$source" || {
     echo "size_check: FAILED, $(basename "$source") does not compile for the board with every feature on" >&2
     exit 1
   }
