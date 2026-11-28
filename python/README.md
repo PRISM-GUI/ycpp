@@ -109,12 +109,9 @@ the difference is only entry ordering.
 
 ## Differences from pycrdt
 
-- **No batching.** ycpp has no public transaction begin/commit, so every
-  operation is its own transaction: one update and one event per write. A
-  `with doc.transaction():` block therefore emits several updates, and its
-  `origin` is only visible to observers, not encoded in the update.
-- **No `Array` or XML types yet.** `Doc`, `Map` and `Text` are bound; ycpp has
-  no `ArrayRef`/XML refs beyond `Doc::sequence_*`. See `NEEDS.md`.
+- **Transactions batch, as pycrdt's do.** A `with doc.transaction():` block is one
+  update and one event, nested blocks join the outer one, and its `origin` reaches
+  the observers.
 - Text positions follow Yjs, so a non-ASCII `insert` lands where Yjs puts it:
   `Text.insert(2, "Ω")` on `"héllo wörld"` gives `"héΩllo wörld"`, and the
   update bytes match node+yjs. pycrdt/Yrs counts UTF-8 bytes there and appends
@@ -143,18 +140,31 @@ the difference is only entry ordering.
   (`"inline,k,inline"` vs `"inline,inline,k"` for the same set of inserts). Both
   are valid; the resulting strings differ.
 - `Text.apply_delta` and `cleanup_formatting` exist here; pycrdt 0.14 only
-  exposes `diff()`. Embeds are plain values (dicts, strings, numbers), not live
-  shared types.
+  exposes `diff()`. `insert_embed` accepts live shared types (`Map`, `Text`,
+  `Array`) and `diff()` reports them back as handles, as pycrdt does.
 - `MapEvent.keys` values for deletes of nested maps have no `oldValue`, because
   ycpp does not surface the old value of container entries.
-- `Doc.keys()` lists roots created through the Python API. A root that first
-  appears in a remote update shows up once it is accessed.
 - A detached `Map.to_py()` returns a copy of its preliminary dict (pycrdt
   returns the dict itself).
 - Integers that do not fit a double raise `OverflowError` (pycrdt panics).
 
-Unlike pycrdt, `doc["root"]` after applying a remote update returns a `Map`
-handle instead of `None`.
+## Vendored pycrdt test suite
+
+`python/tests/pycrdt_suite` is pycrdt 0.14.13's own test suite, unchanged, with
+`conftest.py` aliasing `sys.modules["pycrdt"]` to `ycpp`. It runs on its own:
+
+```
+pytest python/tests/pycrdt_suite -q
+```
+
+294 tests pass and 99 parametrized cases are skipped, all of them the Rust-only
+tests in `python/tests/pycrdt_suite/SKIPPED.md`: they reach PyO3 private
+internals (`doc._doc`, `.integrated`, `create_transaction`) or assert a
+Rust/PyO3-specific message, so they cannot pass against any non-Rust
+implementation. Nothing is xfailed.
+
+The suite is a normal, blocking CI step. It found and fixed the last differences
+with pycrdt's public behaviour, so treat a failure there as a real regression.
 
 ## Thread safety
 

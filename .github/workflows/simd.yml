@@ -94,10 +94,9 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/stage/lib/python3.12/site-packages
         run: python -m pytest python/tests -q
       # The vendored pycrdt suite aliases sys.modules["pycrdt"] to ycpp, so it runs on its own and
-      # the run above excludes it (norecursedirs in pyproject.toml). Non-blocking until every file of
-      # it imports (docs/superpowers/plans/2026-11-28-parity.md); then drop continue-on-error.
+      # the run above excludes it (norecursedirs in pyproject.toml). Its only skips are the Rust-only
+      # tests listed in python/README.md.
       - name: Vendored pycrdt suite
-        continue-on-error: true
         env:
           PYTHONPATH: ${{ github.workspace }}/stage/lib/python3.12/site-packages
-        run: python -m pytest python/tests/pycrdt_suite -q --continue-on-collection-errors
+        run: python -m pytest python/tests/pycrdt_suite -q

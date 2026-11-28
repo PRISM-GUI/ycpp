@@ -70,11 +70,13 @@ def test_array_slices_and_bounds():
     assert array[3:] == [4, 5]
     del array[1:3]
     assert array.to_py() == [1, 4, 5]
-    array[1:2] = [7, 8]
-    assert array.to_py() == [1, 7, 8, 5]
+    array[1:1] = [7, 8]
+    assert array.to_py() == [1, 7, 8, 4, 5]
+    with pytest.raises(RuntimeError, match="Start and stop must be equal"):
+        array[1:2] = [9]
     with pytest.raises(IndexError):
         array[9]
-    with pytest.raises(TypeError):
+    with pytest.raises(RuntimeError, match="Index must be of type integer"):
         array["x"]
 
 

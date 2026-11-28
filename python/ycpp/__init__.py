@@ -30,9 +30,12 @@ from ._sync import (
     write_message,
     write_var_uint,
 )
+from ._id_map import AttrRange, ContentAttribute, IdMap
 from ._text import Text
-from ._transaction import Transaction
+from ._transaction import NewTransaction, ReadTransaction, Transaction
+from ._typed import Typed, TypedArray, TypedDoc, TypedMap
 from ._undo import IdSet, StackItem, UndoManager
+from ._update import get_state, get_update, merge_updates
 from ._xml import XmlElement, XmlEvent, XmlFragment, XmlText
 
 # pycrdt calls the encoded delete set a DeleteSet in older releases and an IdSet in newer ones.
@@ -42,16 +45,21 @@ __all__ = [
     "Array",
     "ArrayEvent",
     "Assoc",
+    "AttrRange",
     "Awareness",
     "Channel",
+    "ContentAttribute",
     "Decoder",
     "DeleteSet",
     "Doc",
     "Encoder",
+    "IdMap",
     "IdSet",
     "Map",
     "MapEvent",
+    "NewTransaction",
     "Provider",
+    "ReadTransaction",
     "Snapshot",
     "StackItem",
     "StickyIndex",
@@ -61,6 +69,10 @@ __all__ = [
     "TextEvent",
     "Transaction",
     "TransactionEvent",
+    "Typed",
+    "TypedArray",
+    "TypedDoc",
+    "TypedMap",
     "UndoManager",
     "UnsubscribableStream",
     "XmlElement",
@@ -80,5 +92,8 @@ __all__ = [
     "read_message",
     "write_message",
     "write_var_uint",
+    "get_state",
+    "get_update",
+    "merge_updates",
 ]
 __version__ = "0.1.0"

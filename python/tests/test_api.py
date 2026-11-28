@@ -352,9 +352,10 @@ def test_transaction_origin_and_nesting():
                 pass
 
     detached = doc.transaction("solo")
-    assert detached.origin == "solo"
-    detached.commit()
-    detached.drop()
+    with pytest.raises(RuntimeError, match="No current transaction"):
+        detached.origin
+    with detached:
+        assert detached.origin == "solo"
 
 
 def test_document_lifecycle_is_cycle_free():

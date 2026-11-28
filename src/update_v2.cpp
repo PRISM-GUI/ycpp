@@ -271,49 +271,51 @@ std::expected<void, Error> write_converted(Reader& reader, Codec& codec) {
 
 }
 
-std::expected<std::vector<byte>, Error> merge_updates_v2(
-    std::span<const std::span<const byte>> updates) {
+namespace {
+
+template <class Decoder, class EncoderT>
+std::expected<std::vector<byte>, Error> merge_updates_impl(
+    std::span<const std::span<const byte>> updates, EncoderT& encoder) {
   if (updates.size() == 1) {
     return std::vector<byte>(updates[0].begin(), updates[0].end());
   }
   std::pmr::memory_resource* memory = std::pmr::new_delete_resource();
-  std::pmr::vector<StructReader<UpdateDecoderV2>> readers(memory);
+  std::pmr::vector<StructReader<Decoder>> readers(memory);
   readers.reserve(updates.size());
   for (const std::span<const byte> update : updates) {
-    auto reader = StructReader<UpdateDecoderV2>::create(update, memory, true);
+    auto reader = StructReader<Decoder>::create(update, memory, true);
     if (!reader) {
       return std::unexpected(reader.error());
     }
     readers.push_back(std::move(*reader));
   }
 
-  UpdateEncoderV2 encoder(memory);
-  LazyStructWriter<UpdateEncoderV2> writer(encoder);
+  LazyStructWriter<EncoderT> writer(encoder);
   DeleteSet merged(memory);
   std::optional<Struct> curr_write;
   std::uint32_t offset = 0;
 
   // The readers own the key pools the structs name their parent with, so a reader stays alive until
   // the end even once it is exhausted; only this index is filtered while merging.
-  std::pmr::vector<StructReader<UpdateDecoderV2>*> active(memory);
+  std::pmr::vector<StructReader<Decoder>*> active(memory);
   active.reserve(readers.size());
-  for (StructReader<UpdateDecoderV2>& reader : readers) {
+  for (StructReader<Decoder>& reader : readers) {
     active.push_back(&reader);
   }
 
   while (true) {
-    std::erase_if(active, [](const StructReader<UpdateDecoderV2>* reader) {
+    std::erase_if(active, [](const StructReader<Decoder>* reader) {
       return !reader->current();
     });
     if (active.empty()) {
       break;
     }
     std::stable_sort(active.begin(), active.end(),
-                     [](const StructReader<UpdateDecoderV2>* lhs,
-                        const StructReader<UpdateDecoderV2>* rhs) {
+                     [](const StructReader<Decoder>* lhs,
+                        const StructReader<Decoder>* rhs) {
                        return sorts_before(lhs->value(), rhs->value());
                      });
-    StructReader<UpdateDecoderV2>& decoder = *active.front();
+    StructReader<Decoder>& decoder = *active.front();
     const std::uint64_t first_client = struct_client(decoder.value());
 
     if (curr_write.has_value()) {
@@ -403,7 +405,7 @@ std::expected<std::vector<byte>, Error> merge_updates_v2(
   writer.finish();
 
   // readDeleteSet happens once every struct of a decoder is consumed: the delete set follows them.
-  for (StructReader<UpdateDecoderV2>& reader : readers) {
+  for (StructReader<Decoder>& reader : readers) {
     auto deletes = reader.read_deletes();
     if (!deletes) {
       return std::unexpected(deletes.error());
@@ -414,10 +416,11 @@ std::expected<std::vector<byte>, Error> merge_updates_v2(
   return encoder.finish();
 }
 
-std::expected<std::vector<byte>, Error> encode_state_vector_from_update_v2(
+template <class Decoder>
+std::expected<std::vector<byte>, Error> encode_state_vector_from_update_impl(
     std::span<const byte> update) {
   std::pmr::memory_resource* memory = std::pmr::new_delete_resource();
-  auto reader = StructReader<UpdateDecoderV2>::create(update, memory, false);
+  auto reader = StructReader<Decoder>::create(update, memory, false);
   if (!reader) {
     return std::unexpected(reader.error());
   }
@@ -461,6 +464,53 @@ std::expected<std::vector<byte>, Error> encode_state_vector_from_update_v2(
     encoder.write_var_uint(clock);
   }
   return std::vector<byte>(encoder.bytes().begin(), encoder.bytes().end());
+}
+
+}  // namespace
+
+std::expected<std::vector<byte>, Error> merge_updates_v2(
+    std::span<const std::span<const byte>> updates) {
+  UpdateEncoderV2 encoder;
+  return merge_updates_impl<UpdateDecoderV2>(updates, encoder);
+}
+
+std::expected<std::vector<byte>, Error> merge_updates(
+    std::span<const std::span<const byte>> updates) {
+  Encoder rest;
+  UpdateEncoderV1 encoder(rest);
+  return merge_updates_impl<UpdateDecoderV1>(updates, encoder);
+}
+
+std::expected<std::vector<byte>, Error> encode_state_vector_from_update_v2(
+    std::span<const byte> update) {
+  return encode_state_vector_from_update_impl<UpdateDecoderV2>(update);
+}
+
+std::expected<std::vector<byte>, Error> encode_state_vector_from_update(
+    std::span<const byte> update) {
+  return encode_state_vector_from_update_impl<UpdateDecoderV1>(update);
+}
+
+std::expected<std::vector<byte>, Error> get_update(std::span<const byte> update,
+                                                   std::span<const byte> state) {
+  std::pmr::memory_resource* memory = std::pmr::new_delete_resource();
+  // Yrs decodes the state vector first, so a malformed state is reported as such whatever the
+  // update holds.
+  Decoder source(state);
+  std::expected<StateVector, Error> vector = StateVector::decode(source);
+  if (!vector) {
+    return std::unexpected(vector.error());
+  }
+  if (!source.done()) {
+    return std::unexpected(Error::malformed);
+  }
+  std::expected<DecodedUpdate, Error> decoded = decode_update(update, memory);
+  if (!decoded) {
+    return std::unexpected(decoded.error());
+  }
+  Encoder out(memory);
+  write_state_as_update(out, decoded->store, decoded->deletes, *vector);
+  return std::vector<byte>(out.bytes().begin(), out.bytes().end());
 }
 
 std::expected<std::vector<byte>, Error> convert_update_v1_to_v2(std::span<const byte> update) {

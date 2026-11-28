@@ -805,6 +805,17 @@ std::vector<std::string> Doc::root_names() const {
   return names;
 }
 
+std::vector<std::pair<std::string, std::uint32_t>> Doc::root_types() const {
+  std::vector<std::pair<std::string, std::uint32_t>> roots;
+  for (const std::unique_ptr<Container>& box : containers_) {
+    if (!box->parent.has_value()) {
+      roots.emplace_back(std::string(box->name), box->type_ref);
+    }
+  }
+  std::sort(roots.begin(), roots.end());
+  return roots;
+}
+
 namespace {
 
 // sliceStruct: the tail of a struct that starts `diff` clocks later. Only the structs an update
@@ -1505,6 +1516,11 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
       if (item == nullptr || item->deleted) {
         continue;
       }
+      // Yjs addChangedTypeToTransaction: a type created by this transaction is not reported, so
+      // the content it brought in from its preliminary value is not a change of its own.
+      if (item->id.clock >= state.before.get(item->id.client)) {
+        continue;
+      }
     }
     const bool is_map =
         std::any_of(state.changed_keys.begin(), state.changed_keys.end(),
@@ -1574,6 +1590,10 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
       if (item == nullptr || item->deleted) {
         continue;
       }
+      // Skip the types this transaction created, as the sources above do.
+      if (item->id.clock >= state.before.get(item->id.client)) {
+        continue;
+      }
     }
     std::optional<ID> parent = type.parent;
     std::string_view name = type.name;
@@ -1630,6 +1650,8 @@ void Doc::dispatch_deep_changes(const TransactionState& state) {
         event.child_list_changed_ = source.children_changed;
         event.parent_ = source.parent;
         event.name_ = source.name;
+        event.container_parent_ = source.parent;
+        event.container_name_ = source.name;
 #if YCPP_FEATURE_XML
         // YDeepEvent's target exposes only nodeName for an xml type: an element or a hook reports its
         // name, a fragment or a text reports none, and a root's alias is not part of that view.

@@ -983,6 +983,22 @@ TEST_CASE("a handle whose document is gone is inert") {
   CHECK_FALSE(nested.set("n", Any{1}).has_value());
 }
 
+TEST_CASE("root_types names every root with the tag it was given") {
+  Doc doc(5);
+  (void)doc.map("m");
+  (void)doc.text("t");
+  (void)doc.array("a");
+
+  const auto roots = doc.root_types();
+  REQUIRE_EQ(roots.size(), 3u);
+  CHECK_EQ(roots[0].first, "a");
+  CHECK_EQ(roots[0].second, array_ref);
+  CHECK_EQ(roots[1].first, "m");
+  CHECK_EQ(roots[1].second, map_ref);
+  CHECK_EQ(roots[2].first, "t");
+  CHECK_EQ(roots[2].second, text_ref);
+}
+
 TEST_CASE("handles stay valid while a vector of documents reallocates around them") {
   std::vector<Doc> docs;
   docs.reserve(1);

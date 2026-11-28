@@ -157,7 +157,7 @@ class _XmlBase:
     def observe_deep(self, callback) -> Subscription:
         observer = self.doc._observe_deep_xml(self.integrated)
         subscription = Subscription(self.doc, observer)
-        self.doc._deep_observers[observer] = (self, callback, arg_count(callback))
+        self.doc._deep_observers[observer] = (callback, arg_count(callback))
         self._subscriptions.append(subscription)
         return subscription
 
@@ -180,9 +180,13 @@ class XmlFragment(_XmlBase):
         self._ref = doc._doc.get_or_insert_xml_fragment(name)
 
     def _init(self) -> None:
-        for child in self._prelim or ():
-            self.children.append(child)
-        self._prelim = None
+        prelim, self._prelim = self._prelim, None
+        if not prelim:
+            return
+        # One transaction for the whole tree: appending an element with children is one change.
+        with self.doc.transaction():
+            for child in prelim:
+                self.children.append(child)
 
     @property
     def children(self) -> XmlChildrenView:
@@ -218,10 +222,12 @@ class XmlElement(XmlFragment):
         )
 
     def _init(self) -> None:
-        for key, value in self._attributes.items():
-            self.attributes[key] = value
-        for child in self._prelim or ():
-            self.children.append(child)
+        # One transaction for attributes and children alike: appending the element is one change.
+        with self.doc.transaction():
+            for key, value in self._attributes.items():
+                self.attributes[key] = value
+            for child in self._prelim or ():
+                self.children.append(child)
         self._prelim = None
 
     @property
@@ -419,21 +425,24 @@ class XmlChildrenView:
             raise IndexError("Index out of range")
         if isinstance(element, str):
             element = XmlText(element)
-        if isinstance(element, XmlText):
-            if element.is_integrated:
-                raise ValueError("Cannot insert an integrated XmlText")
-            element._integrate(
-                self._parent.doc, self._ref.insert_str(index, str(element))
-            )
-            return
-        if isinstance(element, XmlElement):
-            if element.is_integrated:
-                raise ValueError("Cannot insert an integrated XmlElement")
-            element._integrate(
-                self._parent.doc, self._ref.insert_element(index, element.tag)
-            )
-            element._init()
-            return
+        # One transaction for the node and the content it brings: appending an element with text is
+        # one change, as it is in Yjs.
+        with self._parent.doc.transaction():
+            if isinstance(element, XmlText):
+                if element.is_integrated:
+                    raise ValueError("Cannot insert an integrated XmlText")
+                element._integrate(
+                    self._parent.doc, self._ref.insert_str(index, str(element))
+                )
+                return
+            if isinstance(element, XmlElement):
+                if element.is_integrated:
+                    raise ValueError("Cannot insert an integrated XmlElement")
+                element._integrate(
+                    self._parent.doc, self._ref.insert_element(index, element.tag)
+                )
+                element._init()
+                return
         raise TypeError(f"Cannot add value to XML: {element!r}")
 
     def append(self, element) -> None:

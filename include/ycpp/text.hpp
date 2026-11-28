@@ -59,6 +59,16 @@ public:
   std::optional<ID> insert_type(std::size_t index, std::uint32_t type_ref,
                                 std::string_view node_name);
 
+  // YText.insertEmbed with a shared type: the type lands as one embedded element of the text.
+  MapRef insert_map(std::size_t index);
+  TextRef insert_text(std::size_t index);
+  ArrayRef insert_array(std::size_t index);
+
+  // The shared type embedded at `index`, as typeListGet reads it; empty for text or a plain embed.
+  MapRef child_map(std::size_t index) const;
+  TextRef child_text(std::size_t index) const;
+  ArrayRef child_array(std::size_t index) const;
+
   // An insert with no attributes inherits the ones in force at `index`; one given a map, even an
   // empty one, replaces them and so turns off every attribute the map leaves out. Any{nullptr} is
   // JavaScript's null. Positions past the end are clamped, as Yjs does. YText.insertEmbed passes
@@ -116,6 +126,7 @@ private:
   void forward(Pos& pos) const;
   void advance(Pos& pos, std::uint32_t count) const;
   Pos position(Doc::Container& box, std::uint32_t index, bool use_marker) const;
+  std::optional<std::pair<ID, std::uint32_t>> embedded_type(std::size_t index) const;
   void attributes_before(Pos& pos) const;
   void style(Doc::Container& box, Pos& pos, const AnyMap& attributes, AnyMap& negated) const;
   void restore(Doc::Container& box, Pos& pos, AnyMap& negated) const;

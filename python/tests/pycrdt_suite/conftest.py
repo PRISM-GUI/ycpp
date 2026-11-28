@@ -35,60 +35,12 @@ RUST_ONLY = {
     },
 }
 
-# Remove a file from this set when its feature lands: every test in it must then pass for real.
-# test_threads.py passes fully today, hence absent.
-NOT_YET = {
-    "test_event_lifetime.py",
-    "test_event_stream.py",
-    "test_id_map.py",
-    "test_model.py",
-    "test_transaction.py",
-    "test_typed.py",
-    "test_types.py",
-    "test_update.py",
-}
+# Files whose tests used to be xfailed because their feature was not implemented yet. Empty: every
+# suite file now runs for real, apart from the Rust-only tests skipped above.
+NOT_YET = set()
 
-# A file may leave NOT_YET while individual tests still wait for a feature that belongs to another
-# task, or for a pycrdt API ycpp does not expose yet. Each entry names the missing piece; none of
-# them touches the feature whose task is landing.
-LATER = {
-    "test_array.py": {
-        "test_iterate_events": "needs the async events() iterator",
-        "test_array": "list + Array concatenation",
-        "test_api": "Array.pop",
-    },
-    "test_doc.py": {
-        "test_api": "Doc.__init__ shapes and doc.get(doc_id)",
-        "test_doc_in_event": "Doc values reported inside events",
-        "test_transaction_event": "TransactionEvent on every observe",
-        "test_client_id": "client id argument shapes",
-        "test_invalid_client_id": "client id validation messages",
-        "test_client_id_53_bit_overflow": "client id validation messages",
-        "test_invalid_skip_gc": "skip_gc validation messages",
-        "test_invalid_guid": "guid validation messages",
-        "test_roots": "Doc.keys/values/items over multiple roots",
-        "test_get_update_exception": "Doc.get_update without a state",
-        "test_apply_update_exception": "Doc.apply_update error messages",
-        "test_observer_exceptions": "ExceptionGroup from a sync observer",
-        "test_async_observer_exceptions": "ExceptionGroup from an async observer",
-        "test_load_docs_event": "the isLoaded/whenLoaded provider state",
-        "test_sync_docs_event": "the isSynced/whenSynced provider state",
-    },
-    "test_map.py": {
-        "test_iterate_events": "needs the async events() iterator",
-        "test_api": "a nested Doc stored in a map",
-    },
-    "test_text.py": {
-        "test_iterate_events": "needs the async events() iterator",
-        "test_api": "Text.__contains__",
-        "test_formatting": "Text.diff() int attributes and trailing newline",
-        "test_insert_embed_shared_types": "insert_embed with a shared type",
-    },
-    "test_xml.py": {
-        "test_deleted_child_identity": "child wrapper identity across a deletion",
-        "test_observe": "read-only transactions and XmlEvent.delta",
-    },
-}
+# Individual tests waiting for a feature that belongs to another task. Empty: nothing is xfailed.
+LATER = {}
 
 
 def pytest_collection_modifyitems(config, items):

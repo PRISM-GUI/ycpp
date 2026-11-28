@@ -3,6 +3,11 @@ from __future__ import annotations
 from inspect import iscoroutinefunction, signature
 
 
+class _AsyncCallbackInSyncTransaction(RuntimeError):
+    """Collected like an observer error, but the transaction exit raises it on the caller's side as
+    pycrdt's async wrapper does: a sync transaction cannot have async observers at all."""
+
+
 class Subscription:
     def __init__(self, doc, observer: int) -> None:
         self._doc = doc
@@ -149,7 +154,9 @@ def _call(doc, callback, *args) -> None:
     if iscoroutinefunction(callback):
         task_group = doc._task_group
         if task_group is None:
-            raise RuntimeError("Async callback in non-async transaction")
+            raise _AsyncCallbackInSyncTransaction(
+                "Async callback in non-async transaction"
+            )
         task_group.start_soon(callback, *args)
         return
     callback(*args)

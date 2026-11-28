@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from typing import Generic, TypeVar
+
 from . import _ycpp
 from ._event import Subscription, arg_count
+from ._stream import EventStreams
 
 _MISSING, _VALUE, _MAP, _TEXT, _ARRAY, _DOC = range(6)
 _NESTED = None
+T = TypeVar("T")
 
 
 def _subdoc_class():
@@ -28,7 +32,7 @@ def nested_types():
     return _NESTED
 
 
-class Map:
+class Map(EventStreams, Generic[T]):
     """A shared map, dict-like and shaped like pycrdt's Map."""
 
     def __init__(self, init=None, *, _doc=None, _integrated=None) -> None:
@@ -36,6 +40,7 @@ class Map:
         self._prelim = None if _integrated is not None else init
         self._ref = _integrated
         self._subscriptions = []
+        self._init_event_streams()
 
     def _integrate(self, doc, ref) -> None:
         prelim, self._prelim = self._prelim, None
@@ -213,7 +218,7 @@ class Map:
                 raise KeyError(key)
             return default[0]
         value = self[key]
-        if isinstance(value, Map):
+        if isinstance(value, nested_types()):
             value = value.to_py()
         del self[key]
         return value

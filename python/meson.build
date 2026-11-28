@@ -21,6 +21,7 @@ py.install_sources(
   'ycpp/_awareness.py',
   'ycpp/_doc.py',
   'ycpp/_event.py',
+  'ycpp/_id_map.py',
   'ycpp/_map.py',
   'ycpp/_provider.py',
   'ycpp/_snapshot.py',
@@ -29,7 +30,9 @@ py.install_sources(
   'ycpp/_sync.py',
   'ycpp/_text.py',
   'ycpp/_transaction.py',
+  'ycpp/_typed.py',
   'ycpp/_undo.py',
+  'ycpp/_update.py',
   'ycpp/_xml.py',
   subdir: 'ycpp',
 )

@@ -409,6 +409,11 @@ public:
   nb::list to_delta() const;
   void insert(std::size_t index, nb::handle value, nb::handle attributes);
   void insert_embed(std::size_t index, nb::handle value, nb::handle attributes);
+  LowMap insert_map(std::size_t index);
+  LowText insert_text(std::size_t index);
+  LowArray insert_array(std::size_t index);
+  // The shared type embedded at `index`: a Map, Text or Array handle, None for a plain value.
+  nb::object embed(std::size_t index) const;
   void erase(std::size_t index, std::size_t length);
   void format(std::size_t index, std::size_t length, nb::handle attributes);
   void apply_delta(nb::handle delta, bool sanitize);
@@ -712,6 +717,34 @@ public:
 
   std::uint64_t client_id() const { return doc_->client_id(); }
 
+  // Every root type the document knows, whether written here or first seen in an update.
+  nb::list root_names() {
+    std::vector<std::string> names;
+    {
+      Work work(mutex_);
+      names = doc_->root_names();
+    }
+    nb::list out;
+    for (const std::string& name : names) {
+      out.append(nb::str(name.data(), name.size()));
+    }
+    return out;
+  }
+
+  // The same roots with their type tags, so a handle can wrap a root it did not create.
+  nb::list root_types() {
+    std::vector<std::pair<std::string, std::uint32_t>> roots;
+    {
+      Work work(mutex_);
+      roots = doc_->root_types();
+    }
+    nb::list out;
+    for (const auto& [name, kind] : roots) {
+      out.append(nb::make_tuple(nb::str(name.data(), name.size()), kind));
+    }
+    return out;
+  }
+
   // The document itself, so a parent can store this one as a subdocument.
   const std::shared_ptr<Doc>& shared() const { return doc_; }
 
@@ -737,10 +770,10 @@ public:
       Decoder decoder(bytes);
       std::expected<StateVector, Error> vector = StateVector::decode(decoder);
       if (!vector.has_value()) {
-        throw nb::value_error(error_name(vector.error()));
+        throw nb::value_error("Cannot decode state");
       }
       if (!decoder.done()) {
-        throw nb::value_error(error_name(Error::malformed));
+        throw nb::value_error("Cannot decode state");
       }
       encoded = doc_->encode_state_as_update(*vector);
     }
@@ -763,7 +796,7 @@ public:
     }
     drain();
     if (failure.has_value()) {
-      throw nb::value_error(error_name(*failure));
+      throw nb::value_error("Cannot decode update");
     }
   }
 
@@ -991,6 +1024,13 @@ public:
   // clears it. Yjs reads it off the one transaction wrapping the block, this document has one
   // transaction per write.
   void set_local_origin(nb::handle origin);
+
+  // A Python transaction block opens one native transaction that every call inside the block joins,
+  // so the block becomes one update and one event batch, as Yjs transact.
+  void begin_transaction();
+
+  // Commits the native transaction the outermost begin opened, then delivers its queued events.
+  void end_transaction();
 
   // The document's snapshot, copied out of the document's own buffers so it outlives it.
   LowSnapshot snapshot_copy();
@@ -1298,32 +1338,32 @@ public:
     for (const Event& event : events) {
       QueuedEvent::Nested nested;
       const std::uint32_t type_ref = event.target_type_ref();
+      // The container itself, not the nodeName view an xml deep event reports.
+      const std::optional<ID> parent = event.container_parent();
+      const std::string_view name = event.container_name();
       if (type_ref == ycpp::xml_element_ref) {
         nested.kind = Kind::xml_element;
-        nested.xml_element.emplace(this, doc_->xml_element_handle(event.target_parent(),
-                                                                 event.target_name()));
+        nested.xml_element.emplace(this, doc_->xml_element_handle(parent, name));
         nested.children_changed = event.child_list_changed();
         collect_nodes(nested.xml_element->ref().children(), event.delta(), nested.nodes);
       } else if (type_ref == ycpp::xml_fragment_ref) {
         nested.kind = Kind::xml_fragment;
-        nested.xml_fragment.emplace(this, doc_->xml_fragment_handle(event.target_parent(),
-                                                                    event.target_name()));
+        nested.xml_fragment.emplace(this, doc_->xml_fragment_handle(parent, name));
         nested.children_changed = event.child_list_changed();
         collect_nodes(nested.xml_fragment->ref(), event.delta(), nested.nodes);
       } else if (type_ref == ycpp::xml_text_ref) {
         nested.kind = Kind::xml_text;
-        nested.xml_text.emplace(this, doc_->xml_text_handle(event.target_parent(),
-                                                            event.target_name()));
+        nested.xml_text.emplace(this, doc_->xml_text_handle(parent, name));
         nested.children_changed = event.child_list_changed();
       } else if (event.target_kind() == EventKind::map) {
         nested.kind = Kind::map;
-        nested.map.emplace(this, doc_->map_handle(event.target_parent(), event.target_name()));
+        nested.map.emplace(this, doc_->map_handle(parent, name));
       } else if (event.target_kind() == EventKind::array) {
         nested.kind = Kind::array;
-        nested.array.emplace(this, doc_->array_handle(event.target_parent(), event.target_name()));
+        nested.array.emplace(this, doc_->array_handle(parent, name));
       } else {
         nested.kind = Kind::text;
-        nested.text.emplace(this, doc_->text_handle(event.target_parent(), event.target_name()));
+        nested.text.emplace(this, doc_->text_handle(parent, name));
       }
       for (const PathStep& step : event.path()) {
         if (const auto* key = std::get_if<std::pmr::string>(&step)) {
@@ -1629,6 +1669,9 @@ private:
   std::shared_ptr<Doc> doc_;
   std::shared_ptr<DocRuntime> runtime_;
   std::vector<std::unique_ptr<ObserverEntry>> observers_;
+  // The native transactions open Python blocks opened on this handle, oldest first. Committing the
+  // oldest commits the whole group; the inner ones joined it.
+  std::vector<Doc::TransactionGuard> guards_;
   // The origin of the transaction that queued the newest event, read by the Python transaction the
   // event exposes (its observers run after the transaction ended).
   std::int64_t event_origin_ = 0;
@@ -2762,6 +2805,68 @@ void LowText::insert_embed(std::size_t index, nb::handle value, nb::handle attri
   check_text(result);
 }
 
+LowMap LowText::insert_map(std::size_t index) {
+  doc_->check_writable();
+  MapRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.insert_map(index);
+  }
+  doc_->drain();
+  return LowMap(doc_, child);
+}
+
+LowText LowText::insert_text(std::size_t index) {
+  doc_->check_writable();
+  TextRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.insert_text(index);
+  }
+  doc_->drain();
+  return LowText(doc_, child);
+}
+
+LowArray LowText::insert_array(std::size_t index) {
+  doc_->check_writable();
+  ArrayRef child;
+  {
+    const Work work(doc_->mutex_);
+    doc_->capture_before();
+    child = ref_.insert_array(index);
+  }
+  doc_->drain();
+  return LowArray(doc_, child);
+}
+
+nb::object LowText::embed(std::size_t index) const {
+  MapRef map;
+  TextRef text;
+  ArrayRef array;
+  {
+    const Work work(doc_->mutex_);
+    map = ref_.child_map(index);
+    if (!map.connected()) {
+      text = ref_.child_text(index);
+    }
+    if (!map.connected() && !text.connected()) {
+      array = ref_.child_array(index);
+    }
+  }
+  if (map.connected()) {
+    return nb::cast(LowMap(doc_, map));
+  }
+  if (text.connected()) {
+    return nb::cast(LowText(doc_, text));
+  }
+  if (array.connected()) {
+    return nb::cast(LowArray(doc_, array));
+  }
+  return nb::none();
+}
+
 void LowText::erase(std::size_t index, std::size_t length) {
   doc_->check_writable();
   {
@@ -2865,6 +2970,21 @@ public:
   explicit LowIdSet(ycpp::DeleteSet set) : set_(std::move(set)) {}
 
   const ycpp::DeleteSet& set() const { return set_; }
+
+  void add(std::uint64_t client, std::uint32_t clock, std::uint32_t length) {
+    set_.add(client, clock, length);
+  }
+
+  // (client, clock, length) triples, sorted and merged as the encoding sees them.
+  nb::list ranges() const {
+    nb::list out;
+    for (const ycpp::DeleteClient& entry : set_.clients()) {
+      for (const ycpp::DeleteRange& range : entry.ranges) {
+        out.append(nb::make_tuple(entry.client, range.clock, range.len));
+      }
+    }
+    return out;
+  }
 
   nb::bytes encode() const {
     ycpp::Encoder encoder;
@@ -3125,6 +3245,24 @@ void LowDoc::set_local_origin(nb::handle origin) {
   doc_->set_local_origin(value);
 }
 
+void LowDoc::begin_transaction() {
+  const Work work(mutex_);
+  guards_.push_back(doc_->transact(ycpp::Any{std::nullptr_t{}}));
+}
+
+void LowDoc::end_transaction() {
+  {
+    const Work work(mutex_);
+    if (guards_.empty()) {
+      return;
+    }
+    Doc::TransactionGuard guard = std::move(guards_.back());
+    guards_.pop_back();
+    guard.commit();
+  }
+  drain();
+}
+
 LowSnapshot LowDoc::snapshot_copy() {
   ycpp::Snapshot made = [this] {
     const Work work(mutex_);
@@ -3161,6 +3299,43 @@ std::unique_ptr<LowDoc> LowDoc::restore_snapshot(LowSnapshot& snapshot) {
   return std::make_unique<LowDoc>(std::move(target));
 }
 
+nb::bytes to_bytes(std::vector<byte>&& data) {
+  return nb::bytes(reinterpret_cast<const char*>(data.data()), data.size());
+}
+
+std::vector<byte> unwrap_update(std::expected<std::vector<byte>, Error>&& result) {
+  if (!result.has_value()) {
+    throw nb::value_error(error_name(result.error()));
+  }
+  return std::move(*result);
+}
+
+// pycrdt's module-level update helpers: Yjs mergeUpdates, encodeStateVectorFromUpdate and Yrs
+// Update::get_update.
+nb::bytes merge_updates(nb::list updates) {
+  std::pmr::memory_resource* memory = std::pmr::new_delete_resource();
+  std::vector<std::unique_ptr<Buffer>> held;
+  std::pmr::vector<std::span<const byte>> views(memory);
+  held.reserve(updates.size());
+  views.reserve(updates.size());
+  for (std::size_t index = 0; index < updates.size(); ++index) {
+    held.push_back(std::make_unique<Buffer>(updates[index]));
+    views.push_back(held.back()->bytes());
+  }
+  return to_bytes(unwrap_update(ycpp::merge_updates(views)));
+}
+
+nb::bytes get_state(nb::handle update) {
+  const Buffer buffer(update);
+  return to_bytes(unwrap_update(ycpp::encode_state_vector_from_update(buffer.bytes())));
+}
+
+nb::bytes get_update(nb::handle update, nb::handle state) {
+  const Buffer data(update);
+  const Buffer current(state);
+  return to_bytes(unwrap_update(ycpp::get_update(data.bytes(), current.bytes())));
+}
+
 }  // namespace
 
 NB_MODULE(_ycpp, module) {
@@ -3169,10 +3344,15 @@ NB_MODULE(_ycpp, module) {
   module.def("sticky_assoc", &sticky_assoc, "data"_a);
   module.def("sticky_json", &sticky_json, "data"_a);
   module.def("sticky_from_json", &sticky_from_json, "json"_a);
+  module.def("merge_updates", &merge_updates, "updates"_a);
+  module.def("get_state", &get_state, "update"_a);
+  module.def("get_update", &get_update, "update"_a, "state"_a);
 
   nb::class_<LowDoc>(module, "Doc")
       .def(nb::init<std::uint64_t, bool>(), "client_id"_a, "gc"_a = true)
       .def("client_id", &LowDoc::client_id)
+      .def("root_names", &LowDoc::root_names)
+      .def("root_types", &LowDoc::root_types)
       .def("state", &LowDoc::state)
       .def("update", &LowDoc::update, "state"_a.none() = nb::none())
       .def("apply_update", &LowDoc::apply_update, "update"_a)
@@ -3213,6 +3393,8 @@ NB_MODULE(_ycpp, module) {
       .def("destroy", &LowDoc::destroy)
       .def("sticky_offset", &LowDoc::sticky_offset, "data"_a)
       .def("set_local_origin", &LowDoc::set_local_origin, "origin"_a.none())
+      .def("begin_transaction", &LowDoc::begin_transaction)
+      .def("end_transaction", &LowDoc::end_transaction)
       .def("snapshot", &LowDoc::snapshot_copy)
       .def("event_origin", &LowDoc::event_origin)
       .def_static(
@@ -3283,6 +3465,10 @@ NB_MODULE(_ycpp, module) {
       .def("insert", &LowText::insert, "index"_a, "value"_a, "attributes"_a.none() = nb::none())
       .def("insert_embed", &LowText::insert_embed, "index"_a, "value"_a,
            "attributes"_a.none() = nb::none())
+      .def("insert_map", &LowText::insert_map, "index"_a)
+      .def("insert_text", &LowText::insert_text, "index"_a)
+      .def("insert_array", &LowText::insert_array, "index"_a)
+      .def("embed", &LowText::embed, "index"_a)
       .def("erase", &LowText::erase, "index"_a, "length"_a)
       .def("format", &LowText::format, "index"_a, "length"_a, "attributes"_a.none() = nb::none())
       .def("apply_delta", &LowText::apply_delta, "delta"_a, "sanitize"_a = true)
@@ -3346,6 +3532,8 @@ NB_MODULE(_ycpp, module) {
 
   nb::class_<LowIdSet>(module, "IdSet")
       .def(nb::init<>())
+      .def("add", &LowIdSet::add, "client"_a, "clock"_a, "length"_a)
+      .def("ranges", &LowIdSet::ranges)
       .def("encode", &LowIdSet::encode)
       .def_static("decode", &LowIdSet::decode, "data"_a);
 

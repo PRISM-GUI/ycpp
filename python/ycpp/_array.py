@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+from typing import Generic, TypeVar
+
 from . import _ycpp
 from ._event import Subscription, arg_count
 from ._map import _ARRAY, _DOC, _MAP, _MISSING, _TEXT, _VALUE, Map, _subdoc_class
 from ._sticky_index import Assoc, StickyIndex
+from ._stream import EventStreams
 from ._text import Text
 from ._xml import XmlFragment, _is_fragment
+
+T = TypeVar("T")
 
 
 def _nested(value) -> bool:
@@ -35,14 +40,15 @@ def _replay(doc, ref, item, index: int) -> bool:
     return True
 
 
-class Array:
+class Array(EventStreams, Generic[T]):
     """A shared list, shaped like pycrdt's Array."""
 
     def __init__(self, init=None, *, _doc=None, _integrated=None) -> None:
         self._doc = _doc
-        self._prelim = None if _integrated is not None else list(init or [])
+        self._prelim = None if _integrated is not None else init
         self._ref = _integrated
         self._subscriptions = []
+        self._init_event_streams()
 
     def _integrate(self, doc, ref) -> None:
         prelim, self._prelim = self._prelim, None
@@ -107,10 +113,7 @@ class Array:
 
     def to_py(self):
         if self._ref is None:
-            return [
-                item.to_py() if hasattr(item, "to_py") else item
-                for item in (self._prelim or [])
-            ]
+            return self._prelim
         values = []
         for index in range(len(self._ref)):
             value = self._value_at(index)
@@ -145,6 +148,9 @@ class Array:
         finally:
             doc._raise_observer_errors()
 
+    def clear(self) -> None:
+        del self[:]
+
     def extend(self, values) -> None:
         doc = self.doc
         items = list(values)
@@ -163,35 +169,75 @@ class Array:
         self.extend(values)
         return self
 
+    def __add__(self, values):
+        if not isinstance(values, list):
+            return NotImplemented
+        self.extend(values)
+        return self
+
+    def __radd__(self, values):
+        if not isinstance(values, list):
+            return NotImplemented
+        for offset, item in enumerate(values):
+            self._insert_at(offset, item)
+        return self
+
+    def pop(self, index: int = -1):
+        doc = self.doc
+        try:
+            index = self._check_index(index)
+            value = self[index]
+            if isinstance(value, (Map, Text, Array)):
+                value = value.to_py()
+            del self[index]
+            return value
+        finally:
+            doc._raise_observer_errors()
+
+    def _check_index(self, index: int) -> int:
+        if not isinstance(index, int):
+            raise RuntimeError("Index must be of type integer")
+        length = len(self)
+        if index < 0:
+            index += length
+        if index < 0 or index >= length:
+            raise IndexError("Array index out of range")
+        return index
+
+    def _insert_at(self, position: int, item) -> None:
+        if not _replay(self.doc, self._ref, item, position):
+            self._ref.insert_one(position, item)
+
     def __len__(self) -> int:
         return len(self.integrated)
 
     def __getitem__(self, index):
         length = len(self)
         if isinstance(index, slice):
-            start, stop, _ = index.indices(length)
-            return [self._value_at(position) for position in range(start, stop)]
+            start, stop, step = index.indices(length)
+            return [self._value_at(position) for position in range(start, stop, step)]
         if not isinstance(index, int):
-            raise TypeError("array indices must be integers or slices")
-        if index < 0:
-            index += length
-        if index < 0 or index >= length:
-            raise IndexError("array index out of range")
-        return self._value_at(index)
+            raise RuntimeError("Index must be of type integer")
+        return self._value_at(self._check_index(index))
 
     def __setitem__(self, index, value) -> None:
         doc = self.doc
         try:
-            if isinstance(index, slice):
-                start, stop, _ = index.indices(len(self))
-                self._replace(start, stop, value)
-            elif isinstance(index, int):
-                position = index + len(self) if index < 0 else index
-                if position < 0 or position >= len(self):
-                    raise IndexError("array index out of range")
-                self._replace(position, position + 1, [value])
+            if isinstance(index, int):
+                position = self._check_index(index)
+                self._ref.erase(position, 1)
+                self._insert_at(position, value)
+            elif isinstance(index, slice):
+                if index.step is not None:
+                    raise RuntimeError("Step not supported")
+                if index.start != index.stop:
+                    raise RuntimeError("Start and stop must be equal")
+                if index.start > len(self) or index.start < 0:
+                    raise RuntimeError("Index out of range")
+                for offset, item in enumerate(value):
+                    self._insert_at(index.start + offset, item)
             else:
-                raise TypeError("array indices must be integers or slices")
+                raise RuntimeError("Index must be of type integer")
         finally:
             doc._raise_observer_errors()
 
@@ -199,25 +245,39 @@ class Array:
         if stop > start:
             self._ref.erase(start, stop - start)
         for offset, item in enumerate(values):
-            if not _replay(self.doc, self._ref, item, start + offset):
-                self._ref.insert(start + offset, [item])
+            self._insert_at(start + offset, item)
 
     def __delitem__(self, index) -> None:
         doc = self.doc
         try:
-            if isinstance(index, slice):
-                start, stop, _ = index.indices(len(self))
-                if stop > start:
-                    self._ref.erase(start, stop - start)
-            elif isinstance(index, int):
-                position = index + len(self) if index < 0 else index
-                if position < 0 or position >= len(self):
-                    raise IndexError("array index out of range")
-                self._ref.erase(position, 1)
+            if isinstance(index, int):
+                self._ref.erase(self._check_index(index), 1)
+            elif isinstance(index, slice):
+                if index.step is not None:
+                    raise RuntimeError("Step not supported")
+                if index.start is None:
+                    start = 0
+                elif index.start < 0:
+                    raise RuntimeError("Negative start not supported")
+                else:
+                    start = index.start
+                if index.stop is None:
+                    length = len(self) - start
+                elif index.stop < 0:
+                    raise RuntimeError("Negative stop not supported")
+                else:
+                    length = index.stop - start
+                if length > 0:
+                    self._ref.erase(start, length)
             else:
-                raise TypeError("array indices must be integers or slices")
+                raise TypeError(
+                    f"Array indices must be integers or slices, not {type(index).__name__}"
+                )
         finally:
             doc._raise_observer_errors()
+
+    def __contains__(self, item) -> bool:
+        return item in list(self)
 
     def __iter__(self):
         for index in range(len(self)):

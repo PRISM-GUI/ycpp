@@ -2,9 +2,10 @@
 
 A skip needs a real reason: the test reaches PyO3 private internals (`doc._doc`, `.integrated`,
 `create_transaction`, `._undo_manager`, `._sticky_index`, `._snapshot`) or asserts a Rust-specific
-message/exception. Everything else in the suite runs; tests whose feature has not landed yet are
-xfailed through `NOT_YET` in `conftest.py`, not skipped. Reason "borrowed view" = the test expects a
-PyO3 `PyRef` that raises `RuntimeError("Observer callback has finished")` once the callback returns.
+message/exception. Everything else in the suite runs for real: `conftest.py` xfails nothing any
+more, and a failure here is a regression in ycpp.
+Reason "borrowed view" = the test expects a PyO3 `PyRef` that raises
+`RuntimeError("Observer callback has finished")` once the callback returns.
 
 ## test_event_lifetime.py (all borrowed-view lifetime, private `_doc`/`.integrated`)
 

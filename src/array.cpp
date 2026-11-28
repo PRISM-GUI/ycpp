@@ -44,7 +44,10 @@ void append_values(AnyArray& out, const Content& content, std::pmr::memory_resou
     out.items.emplace_back(std::pmr::string(string->text, memory));
     return;
   }
-  if (std::holds_alternative<ContentType>(content)) {
+  if (std::holds_alternative<ContentType>(content) ||
+      std::holds_alternative<Boxed<ContentDoc>>(content)) {
+    // A nested type or a subdocument is one element: the binding swaps this placeholder for the
+    // live wrapper, so the delta keeps its positions.
     out.items.emplace_back(AnyMap{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory)});
   }
 }

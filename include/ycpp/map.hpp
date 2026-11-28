@@ -93,6 +93,7 @@ public:
 private:
   friend class Doc;
   friend class ArrayRef;
+  friend class TextRef;
   friend class XmlFragmentRef;
   friend class XmlElementRef;
   friend class XmlTextRef;

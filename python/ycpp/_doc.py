@@ -5,10 +5,12 @@ import threading
 import uuid
 import weakref
 from functools import partial
+from typing import Generic, TypeVar, get_origin
 
 from anyio import (
     BrokenResourceError,
     ClosedResourceError,
+    Lock as AsyncLock,
     create_memory_object_stream,
 )
 from anyio.streams.memory import MemoryObjectSendStream
@@ -18,6 +20,7 @@ from ._stream import UnsubscribableStream, _with_unsubscribe
 from ._event import (
     ArrayEvent,
     MapEvent,
+    _AsyncCallbackInSyncTransaction,
     SubdocsEvent,
     Subscription,
     TextEvent,
@@ -29,12 +32,29 @@ from ._event import (
 from ._array import Array
 from ._map import Map
 from ._text import Text
-from ._transaction import Transaction
+from ._transaction import NewTransaction, ReadTransaction, Transaction
 from ._xml import XmlElement, XmlEvent, XmlFragment, XmlText
+
+T = TypeVar("T")
 
 
 def _new_client_id() -> int:
     return int.from_bytes(os.urandom(4), "little")
+
+
+def _live_delta(target, delta: list) -> list:
+    """Yjs deltas name a nested type by position; pycrdt hands out the live wrapper instead."""
+    position = 0
+    for operation in delta:
+        if "insert" in operation:
+            values = operation["insert"]
+            for offset, value in enumerate(values):
+                if isinstance(value, dict) and not value:
+                    values[offset] = target._value_at(position + offset)
+            position += len(values)
+        elif "retain" in operation:
+            position += operation["retain"]
+    return delta
 
 
 def _empty_root(root):
@@ -99,7 +119,7 @@ class _Dispatcher:
             doc._dispatch_subdocs(observer, payload)
 
 
-class Doc:
+class Doc(Generic[T]):
     """A shared document, shaped like pycrdt's Doc."""
 
     def __init__(
@@ -117,6 +137,13 @@ class Doc:
             raise TypeError("wrapping an existing document is not supported by ycpp")
         if guid is not None and not isinstance(guid, str):
             raise ValueError("guid must be a string")
+        if client_id is not None:
+            if not isinstance(client_id, int) or isinstance(client_id, bool):
+                raise ValueError(f"client_id must be an int, got {type(client_id)}")
+            if client_id >= 2**53:
+                raise ValueError("client_id cannot overflow 53 bits")
+        if skip_gc is not None and not isinstance(skip_gc, bool):
+            raise ValueError(f"skip_gc must be a bool, got {type(skip_gc)}")
         # Generated eagerly: a subdocument's guid is read from the native document when a parent
         # commits, before anyone asks the Python wrapper for it.
         if guid is None:
@@ -125,11 +152,13 @@ class Doc:
             _new_client_id() if client_id is None else client_id, not bool(skip_gc)
         )
         low.set_guid(guid)
-        self._setup(low, guid)
+        self._setup(low, guid, allow_multithreading)
         for key, value in (init or {}).items():
             self[key] = value
+        self._Model = Model
+        self._twin_doc = self._copy_doc() if Model is not None else None
 
-    def _setup(self, low, guid) -> None:
+    def _setup(self, low, guid, allow_multithreading=False) -> None:
         self._doc = low
         self._guid = guid
         self._local = threading.local()
@@ -138,12 +167,27 @@ class Doc:
         self._local.errors = []
         self._subscriptions = []
         self._roots = {}
+        self._Model = None
+        self._twin_doc = None
         self._dispatcher = _Dispatcher(self)
         # One token per distinct origin value: two origins compare with == and never share a token,
         # whatever their hashes are. A transaction carries the token natively, so an undo manager
         # tracks exactly the origins a caller named.
         self._origin_tokens: dict = {}
+        # The Python object behind each token, so an event delivered outside any Python block can
+        # report the origin the write carried.
+        self._origin_values: dict = {}
         self._next_origin_token = 0
+        # The origins of the transactions currently open, keyed by hash, as pycrdt's Doc._origins.
+        self._origins: dict = {}
+        self._allow_multithreading = allow_multithreading
+        self._txn_lock = threading.Lock()
+        self._txn_async_lock = AsyncLock()
+        # The transaction open on this document, as pycrdt's Doc._txn: a second block joins it.
+        self._txn = None
+        # A handle onto a subdocument inside another one: every root it has was started before it
+        # was nested, so none of them reads as None the way a root only seen in an update does.
+        self._subdoc = False
         # The anyio task group an async transaction runs its observer coroutines in, shared with the
         # event callbacks like pycrdt's Doc._task_group.
         self._task_group = None
@@ -164,6 +208,7 @@ class Doc:
         """A subdocument handle: the binding owns the document, this wrapper carries the same one."""
         wrapped = cls.__new__(cls)
         wrapped._setup(low, low.guid())
+        wrapped._subdoc = True
         return wrapped
 
     @classmethod
@@ -205,6 +250,7 @@ class Doc:
             self._next_origin_token += 1
             token = self._next_origin_token
             self._origin_tokens[origin] = token
+            self._origin_values[token] = origin
         return token
 
     def _current_transaction(self):
@@ -212,7 +258,7 @@ class Doc:
         return stack[-1] if stack else None
 
     def transaction(self, origin=None) -> Transaction:
-        current = self._current_transaction()
+        current = self._txn
         if current is not None:
             if origin is not None and origin != current.origin:
                 raise RuntimeError(
@@ -220,6 +266,25 @@ class Doc:
                 )
             return current
         return Transaction(self, origin)
+
+    def new_transaction(self, origin=None, timeout=None) -> NewTransaction:
+        return NewTransaction(self, origin, timeout=timeout)
+
+    def _read_transaction(self, transaction) -> ReadTransaction:
+        return ReadTransaction(self, transaction.origin)
+
+    def _begin_transaction(self, origin) -> None:
+        # A document that does not allow multithreading refuses a transaction opened while another
+        # one is still running in a different thread, as Yrs does; the caller gets a plain error.
+        if not self._allow_multithreading and self._txn is not None:
+            raise RuntimeError("Already in a transaction")
+        self._doc.set_local_origin(
+            None if origin is None else self._origin_token(origin)
+        )
+        self._doc.begin_transaction()
+
+    def _end_transaction(self) -> None:
+        self._doc.end_transaction()
 
     def _errors(self) -> list:
         errors = getattr(self._local, "errors", None)
@@ -240,6 +305,11 @@ class Doc:
         if errors:
             exceptions = tuple(errors)
             errors.clear()
+            for error in exceptions:
+                # An async observer reached from a sync transaction raises on the caller's side, as
+                # pycrdt's async wrapper does, instead of joining the collected group.
+                if isinstance(error, _AsyncCallbackInSyncTransaction):
+                    raise error
             raise ExceptionGroup("Observer callback error", exceptions)
 
     def _unobserve(self, observer: int) -> None:
@@ -292,7 +362,10 @@ class Doc:
             return current
         # No Python transaction block is open: the origin the write carried natively is the one an
         # undo or redo ran under, and an observer must see it.
-        return Transaction(self, self._doc.event_origin())
+        token = self._doc.event_origin()
+        if token is None:
+            return Transaction._from_native(self, None)
+        return Transaction._from_native(self, self._origin_values.get(token, token))
 
     def _dispatch_text(self, observer: int, delta: list) -> None:
         entry = self._text_observers.get(observer)
@@ -307,7 +380,7 @@ class Doc:
         if entry is None:
             return
         target, callback, argc = entry
-        event = ArrayEvent(target, delta, self)
+        event = ArrayEvent(target, _live_delta(target, delta), self)
         invoke(self, callback, argc, event)
 
     def _wrap_target(self, target):
@@ -393,7 +466,25 @@ class Doc:
     def get_update(self, state: bytes | None = None) -> bytes:
         return self._doc.update(state)
 
+    def _copy_doc(self) -> "Doc":
+        """A fresh twin with the same root names and kinds."""
+        return Doc({key: _empty_root(root) for key, root in self._roots.items()})
+
+    def _validate(self) -> None:
+        values = {
+            name: self._twin_doc[name].to_py() for name in self._Model.model_fields
+        }
+        self._Model(**values)
+
     def apply_update(self, update) -> None:
+        if self._Model is not None:
+            # The twin applies first: a rejected update never reaches the real document.
+            self._twin_doc.apply_update(update)
+            try:
+                self._validate()
+            except Exception:
+                self._twin_doc = self._copy_doc()
+                raise
         self._doc.apply_update(update)
 
     def _root(self, key: str) -> Map:
@@ -417,6 +508,15 @@ class Doc:
             self._roots[key] = text
         return text
 
+    def _fragment(self, key: str) -> XmlFragment:
+        fragment = self._roots.get(key)
+        if fragment is None:
+            fragment = XmlFragment()
+            fragment._get_or_insert(self, key)
+            fragment._init()
+            self._roots[key] = fragment
+        return fragment
+
     def __setitem__(self, key, value) -> None:
         if not isinstance(key, str):
             raise RuntimeError("Key must be of type string")
@@ -438,34 +538,60 @@ class Doc:
             value._init()
         self._roots[key] = value
 
+    def _started_root(self, key: str):
+        """A subdocument handle wraps the roots it already holds: nesting them started them all."""
+        kinds = dict(self._doc.root_types())
+        if key not in kinds:
+            return None
+        kind = kinds[key]
+        if kind == 0:
+            return self._array(key)
+        if kind == 1:
+            return self._root(key)
+        if kind == 2:
+            return self._text(key)
+        return self._fragment(key)
+
     def __getitem__(self, key):
         if not isinstance(key, str):
             raise RuntimeError("Key must be of type string")
-        return self._root(key)
+        root = self._roots.get(key)
+        if root is None and key not in self._doc.root_names():
+            raise KeyError(key)
+        if root is None and self._subdoc:
+            root = self._started_root(key)
+        return root
 
     def __iter__(self):
         return iter(self.keys())
 
     def __contains__(self, key) -> bool:
-        return key in self._roots
+        return key in self._roots or key in self._doc.root_names()
 
     def get(self, key: str, *, type: type = Map):
+        # A generic alias (`Array[bool]`) is not a class: dispatch on its origin.
+        type = get_origin(type) or type
         if type is Text:
             return self._text(key)
         if type is Array:
             return self._array(key)
+        if type is XmlFragment:
+            return self._fragment(key)
         if type is not Map:
-            raise TypeError("ycpp supports Map, Text and Array root types only")
+            raise TypeError(
+                "ycpp supports Map, Text, Array and XmlFragment root types only"
+            )
         return self._root(key)
 
     def keys(self):
-        return self._roots.keys()
+        # The native roots, so a root that arrived through an update is listed too.
+        return self._doc.root_names()
 
     def values(self):
-        return self._roots.values()
+        return [self[key] for key in self._doc.root_names()]
 
     def items(self):
-        return self._roots.items()
+        return [(key, self[key]) for key in self._doc.root_names()]
 
     def observe(self, callback) -> Subscription:
         observer = self._doc.observe(self._dispatcher.doc_event)

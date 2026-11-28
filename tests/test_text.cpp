@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ycpp/any.hpp"
+#include "ycpp/array.hpp"
 #include "ycpp/doc.hpp"
 #include "ycpp/encoding.hpp"
 #include "ycpp/json.hpp"
@@ -380,6 +381,29 @@ TEST_CASE("an embed never inherits the run's attributes") {
   CHECK_EQ(embed_state(empty_text, explicit_empty), before);
   REQUIRE(empty_text.insert_embed(1, Any{image}, AnyMap{}).has_value());
   CHECK_EQ(hex_of(explicit_empty.encode_state_as_update()), expected);
+}
+
+TEST_CASE("a shared type embedded in a text stays reachable by index") {
+  Doc doc(7);
+  TextRef text = doc.text("root");
+  REQUIRE(text.insert(0, "ab").has_value());
+
+  ycpp::MapRef map = text.insert_map(0);
+  REQUIRE(map.connected());
+  REQUIRE(map.set("k", Any{1}).has_value());
+  ycpp::ArrayRef array = text.insert_array(2);
+  REQUIRE(array.connected());
+  const Any two{2};
+  REQUIRE(array.insert(0, std::span<const Any>(&two, 1)));
+
+  CHECK_EQ(text.length(), 4u);
+  CHECK(text.child_map(0).same_as(map));
+  CHECK(text.child_array(2).same_as(array));
+  CHECK_FALSE(text.child_text(0).connected());
+  CHECK_FALSE(text.child_map(1).connected());
+
+  // The embed takes part in the delta as a value, as YText.insertEmbed writes it.
+  CHECK_EQ(delta_json(text.to_delta()), R"([{"insert":{}},{"insert":"a"},{"insert":{}},{"insert":"b"}])");
 }
 
 TEST_CASE("a map refuses keys and values a peer could not read back") {

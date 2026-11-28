@@ -54,6 +54,17 @@ void write_state_as_update(Encoder& encoder, const StructStore& store, const Del
 std::expected<std::vector<byte>, Error> merge_updates_v2(
     std::span<const std::span<const byte>> updates);
 
+// The v1 forms of the same functions: yjs mergeUpdates and encodeStateVectorFromUpdate. The state
+// vector encoding is the same for both formats.
+std::expected<std::vector<byte>, Error> merge_updates(
+    std::span<const std::span<const byte>> updates);
+
+std::expected<std::vector<byte>, Error> encode_state_vector_from_update(std::span<const byte> update);
+
+// Yrs Update::get_update: the part of one update a peer at `state` is missing, as a v1 update.
+std::expected<std::vector<byte>, Error> get_update(std::span<const byte> update,
+                                                   std::span<const byte> state);
+
 std::expected<std::vector<byte>, Error> encode_state_vector_from_update_v2(
     std::span<const byte> update);
 

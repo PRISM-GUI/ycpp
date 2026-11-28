@@ -95,6 +95,7 @@ public:
 private:
   friend class Doc;
   friend class MapRef;
+  friend class TextRef;
 
   ArrayRef(std::shared_ptr<DocLifetime> lifetime, std::optional<ID> parent, std::string_view name)
       : lifetime_(std::move(lifetime)), parent_(parent),

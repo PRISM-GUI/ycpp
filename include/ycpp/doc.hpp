@@ -132,18 +132,24 @@ public:
   std::span<const Any> delta() const { return delta_; }
   // YXmlEvent.childListChanged: an xml target whose children changed; false for other targets.
   bool child_list_changed() const { return child_list_changed_; }
+  // The same type as container identity: a deep event reports an xml target's nodeName, which is
+  // empty for a fragment or a text, so a reader that wants the container itself asks here.
+  std::optional<ID> container_parent() const { return container_parent_; }
+  std::string_view container_name() const { return container_name_; }
 
 private:
   friend class Doc;
 
   // The storage belongs to the document's memory resource, so an Event copies and moves with it.
   explicit Event(std::pmr::memory_resource* memory)
-      : name_(memory), path_(memory), keys_(memory), delta_(memory) {}
+      : name_(memory), container_name_(memory), path_(memory), keys_(memory), delta_(memory) {}
 
   EventKind kind_ = EventKind::map;
   std::uint32_t type_ref_ = 0;
   std::optional<ID> parent_;
   std::pmr::string name_;
+  std::optional<ID> container_parent_;
+  std::pmr::string container_name_;
   std::pmr::vector<PathStep> path_;
   std::pmr::vector<MapChange> keys_;
   std::pmr::vector<Any> delta_;
@@ -231,6 +237,9 @@ public:
 
   // Every root type the document knows: one written here, or one first seen in an update.
   std::vector<std::string> root_names() const;
+
+  // The same roots, each with the type tag (*_ref) it was given when it was named.
+  std::vector<std::pair<std::string, std::uint32_t>> root_types() const;
 
   // A group of writes that becomes one transaction: one update and one event batch, as Yjs
   // transact. A guard opened inside another joins it; destroying the outer guard commits.

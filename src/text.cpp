@@ -1,7 +1,9 @@
 // yjs/src/types/YText.js: the rich-text type, on the list core of src/sequence.cpp.
 #include "ycpp/text.hpp"
 
+#include "ycpp/array.hpp"
 #include "ycpp/encoding.hpp"
+#include "ycpp/map.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -542,6 +544,10 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
   if (const auto problem = attributes_check(attributes)) {
     return std::unexpected(*problem);
   }
+  // Yrs clamps the range to the text: formatting past the end must not append the newline Quill
+  // padding would, unlike a retain in apply_delta.
+  const std::uint32_t size = box().length;
+  length = index >= size ? 0 : std::min(length, size - index);
   if (length == 0) {
     return {};
   }
@@ -560,6 +566,78 @@ std::expected<void, Error> TextRef::format(std::size_t index, std::size_t length
   }
   doc()->finish_local();
   return {};
+}
+
+MapRef TextRef::insert_map(std::size_t index) {
+  const std::optional<ID> id = insert_type(index, map_ref, {});
+  return id.has_value() ? MapRef{lifetime_, *id, {}} : MapRef{};
+}
+
+TextRef TextRef::insert_text(std::size_t index) {
+  const std::optional<ID> id = insert_type(index, text_ref, {});
+  return id.has_value() ? TextRef{lifetime_, *id, {}} : TextRef{};
+}
+
+ArrayRef TextRef::insert_array(std::size_t index) {
+  const std::optional<ID> id = insert_type(index, array_ref, {});
+  return id.has_value() ? ArrayRef{lifetime_, *id, {}} : ArrayRef{};
+}
+
+std::optional<std::pair<ID, std::uint32_t>> TextRef::embedded_type(std::size_t index) const {
+  if (doc() == nullptr) {
+    return std::nullopt;
+  }
+  const Doc::Container* found = parent_.has_value() ? doc()->find_container(parent_, {})
+                                                    : doc()->find_root(name_);
+  if (found == nullptr) {
+    return std::nullopt;
+  }
+  // Format items take no room, so an embedded type sits at the same position whatever formatting
+  // its run carries.
+  // simplify: one walk per lookup, so a diff over many embeds is O(n^2); carry the ids in runs()
+  // when a text with thousands of embeds shows up.
+  std::size_t offset = 0;
+  Slot cursor = found->start;
+  for (std::size_t steps = doc()->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
+    const Item* item = doc()->store_.item_at_slot(cursor);
+    if (item == nullptr) {
+      break;
+    }
+    cursor = item->right;
+    if (item->deleted || as_format(item->content) != nullptr) {
+      continue;
+    }
+    if (const ContentType* type = std::get_if<ContentType>(&item->content)) {
+      if (offset == index) {
+        return std::pair<ID, std::uint32_t>{item->id, type->type_ref};
+      }
+      ++offset;
+      continue;
+    }
+    offset += content_length(item->content);
+    if (offset > index) {
+      return std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+
+MapRef TextRef::child_map(std::size_t index) const {
+  const auto found = embedded_type(index);
+  return found.has_value() && found->second == map_ref ? MapRef{lifetime_, found->first, {}}
+                                                       : MapRef{};
+}
+
+TextRef TextRef::child_text(std::size_t index) const {
+  const auto found = embedded_type(index);
+  return found.has_value() && found->second == text_ref ? TextRef{lifetime_, found->first, {}}
+                                                        : TextRef{};
+}
+
+ArrayRef TextRef::child_array(std::size_t index) const {
+  const auto found = embedded_type(index);
+  return found.has_value() && found->second == array_ref ? ArrayRef{lifetime_, found->first, {}}
+                                                         : ArrayRef{};
 }
 
 std::expected<void, Error> TextRef::apply_delta(std::span<const Any> delta, bool sanitize) {

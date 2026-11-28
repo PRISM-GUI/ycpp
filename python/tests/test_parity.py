@@ -257,4 +257,5 @@ def test_transaction_origin_reaches_observers():
     with doc.transaction("me"):
         root["a"] = 1
         root["b"] = 2
-    assert origins == ["me", "me"]
+    # A transaction is one change: the document reports it once, with its origin.
+    assert origins == ["me"]

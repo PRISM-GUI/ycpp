@@ -1083,3 +1083,37 @@ TEST_CASE("an update naming its clients in descending order applies in linear ti
   CHECK_LT(elapsed, 1.0);
   CHECK_EQ(doc.state_vector().get(clients), 1u);
 }
+
+TEST_CASE("the v1 update helpers merge, slice and describe updates") {
+  Doc source(4);
+  MapRef map = source.map("m");
+  REQUIRE(map.set("a", Any{1}).has_value());
+  const std::vector<byte> first = source.encode_state_as_update();
+  REQUIRE(map.set("b", Any{2}).has_value());
+  const std::vector<byte> full = source.encode_state_as_update();
+
+  const std::expected<std::vector<byte>, Error> state = encode_state_vector_from_update(first);
+  REQUIRE(state.has_value());
+  const std::expected<std::vector<byte>, Error> delta = get_update(full, *state);
+  REQUIRE(delta.has_value());
+
+  Doc replayed(9);
+  REQUIRE(replayed.apply_update(first).has_value());
+  REQUIRE(replayed.apply_update(*delta).has_value());
+  CHECK_EQ(replayed.to_json("m"), R"({"a":1,"b":2})");
+
+  const std::vector<std::span<const byte>> parts{
+      {first.data(), first.size()}, {delta->data(), delta->size()}};
+  const std::expected<std::vector<byte>, Error> merged = merge_updates(parts);
+  REQUIRE(merged.has_value());
+  Doc merged_doc(9);
+  REQUIRE(merged_doc.apply_update(*merged).has_value());
+  CHECK_EQ(merged_doc.to_json("m"), R"({"a":1,"b":2})");
+
+  const std::expected<std::vector<byte>, Error> merged_state =
+      encode_state_vector_from_update(*merged);
+  REQUIRE(merged_state.has_value());
+  const std::expected<std::vector<byte>, Error> full_state = encode_state_vector_from_update(full);
+  REQUIRE(full_state.has_value());
+  CHECK_EQ(hex_of(*merged_state), hex_of(*full_state));
+}
