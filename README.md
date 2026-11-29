@@ -1,5 +1,7 @@
 # ycpp
 
+[![Documentation](https://readthedocs.org/projects/ycpp/badge/?version=latest)](https://ycpp.readthedocs.io/)
+
 A [Yjs](https://github.com/yjs/yjs)-compatible CRDT library in C++23, for desktops and
 microcontrollers.
 
@@ -11,7 +13,8 @@ Every Yjs shared type is there: Map, Array, Text (with formatting and embeds), t
 subdocuments. So are v1 and v2 updates, the sync and awareness protocols, snapshots, relative
 positions and the undo manager. A Python binding with a pycrdt-like API lives in `python/`.
 
-**Documentation:** [`docs/`](docs/index.md), with a user guide and the design of the internals.
+**Documentation:** [ycpp.readthedocs.io](https://ycpp.readthedocs.io/), with a user guide and the design of
+the internals. The sources are in [`docs/`](docs/index.md).
 
 ## Design points
 
