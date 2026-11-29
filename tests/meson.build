@@ -38,6 +38,7 @@ if text_enabled
     'update': 'test_update.cpp',
     'differential': 'test_differential.cpp',
     'text': 'test_text.cpp',
+    'text_snapshot': 'test_text_snapshot.cpp',
     'text_remote': 'test_text_remote.cpp',
   }
 endif

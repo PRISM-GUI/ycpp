@@ -13,6 +13,7 @@
 
 #include "ycpp/content.hpp"
 #include "ycpp/item.hpp"
+#include "ycpp/snapshot.hpp"
 #include "ycpp/store.hpp"
 #include "ycpp/utf8.hpp"
 
@@ -750,6 +751,62 @@ Any op_with(std::string_view kind, const Any& value, const AnyMap& attributes,
   return Any{std::move(op)};
 }
 
+// Yjs reads a missing attribute as undefined, so an attribute holding undefined is no ychange either.
+const Any* ychange_of(const AnyMap& attributes) {
+  const Any* change = attr_get(attributes, "ychange");
+  return change != nullptr && change->kind() != AnyKind::undefined ? change : nullptr;
+}
+
+// Whether the run already carries the mark Yjs compares against before adding a new one: the same
+// kind for the same client.
+bool ychange_is(const AnyMap& attributes, std::uint64_t client, std::string_view type) {
+  const Any* change = ychange_of(attributes);
+  if (change == nullptr || change->kind() != AnyKind::map) {
+    return false;
+  }
+  const Any* user = attr_get(change->as_map(), "user");
+  const Any* kind = attr_get(change->as_map(), "type");
+  return user != nullptr && user->kind() == AnyKind::integer &&
+         static_cast<std::uint64_t>(user->as_integer()) == client && kind != nullptr &&
+         kind->kind() == AnyKind::string && kind->as_string() == type;
+}
+
+// What to do with the ychange attribute before writing an item, following Yjs's chain: an item
+// invisible at the snapshot is removed, one visible at the snapshot but not at the previous snapshot
+// is added, and any other item drops a mark left over from the run before it.
+enum class YChange { keep, added, removed, clear };
+
+YChange ychange_transition(const AnyMap& attributes, ID id, bool at_snapshot,
+                           bool previous_tested, bool at_previous) {
+  if (!at_snapshot) {
+    return ychange_is(attributes, id.client, "removed") ? YChange::keep : YChange::removed;
+  }
+  if (previous_tested && !at_previous) {
+    return ychange_is(attributes, id.client, "added") ? YChange::keep : YChange::added;
+  }
+  return ychange_of(attributes) != nullptr ? YChange::clear : YChange::keep;
+}
+
+// The default mark Yjs uses when a caller gives no computeYChange.
+void mark_ychange(AnyMap& attributes, std::string_view type,
+                  std::pmr::memory_resource* memory) {
+  AnyMap change = map_with(memory);
+  change.entries.emplace_back(std::pmr::string("type", memory), Any{std::string_view(type)});
+  attr_set(attributes, "ychange", Any{std::move(change)}, memory);
+}
+
+// What a run inserts, as toDelta builds the operation: its text, its embed, or the empty map a
+// shared type stands for in a delta.
+Any run_value(const TextRun& run, std::pmr::memory_resource* memory) {
+  if (run.insert.has_value()) {
+    return *run.insert;
+  }
+  if (run.type.has_value()) {
+    return Any{AnyMap{std::pmr::vector<std::pair<std::pmr::string, Any>>(memory)}};
+  }
+  return Any{std::string_view(run.text)};
+}
+
 
 }
 
@@ -840,19 +897,19 @@ std::vector<TextRun> TextRef::runs() const {
             result.back().text.append(part);
           } else {
             result.push_back(
-                TextRun{std::string(part), std::nullopt, std::nullopt, 0, current});
+                TextRun{std::string(part), std::nullopt, std::nullopt, 0, current, item->id});
             glue = true;
           }
           break;
         }
         case ContentKind::embed:
           result.push_back(TextRun{{}, std::get<ContentEmbed>(item->content).embed, std::nullopt,
-                                   0, current});
+                                   0, current, item->id});
           glue = false;
           break;
         case ContentKind::type: {
           const ContentType& type = std::get<ContentType>(item->content);
-          result.push_back(TextRun{{}, std::nullopt, item->id, type.type_ref, current});
+          result.push_back(TextRun{{}, std::nullopt, item->id, type.type_ref, current, item->id});
           glue = false;
           break;
         }
@@ -876,6 +933,159 @@ std::vector<TextRun> TextRef::runs() const {
     cursor = item->right;
   }
   return result;
+}
+
+std::vector<Any> TextRef::to_delta(const Snapshot* snapshot, const Snapshot* prev_snapshot,
+                                   std::function<Any(std::string_view, ID)> compute_ychange) {
+  // With no snapshot to look at, the walk is the plain one: everything visible is current.
+  if (snapshot == nullptr && prev_snapshot == nullptr) {
+    return to_delta();
+  }
+  std::vector<Any> ops;
+  Doc* d = doc();
+  if (d == nullptr) {
+    return ops;
+  }
+  // toDelta packStr's at every ychange transition, so one run is exactly one operation, even beside
+  // a run carrying the same attributes.
+  for (const TextRun& run : snapshot_runs(snapshot, prev_snapshot, compute_ychange)) {
+    ops.push_back(op_with("insert", run_value(run, d->memory_), run.attributes, d->memory_));
+  }
+  return ops;
+}
+
+std::vector<TextRun> TextRef::runs(const Snapshot* snapshot, const Snapshot* prev_snapshot) {
+  if (snapshot == nullptr && prev_snapshot == nullptr) {
+    return runs();
+  }
+  return snapshot_runs(snapshot, prev_snapshot, {});
+}
+
+// YText.toDelta's body with its snapshot arguments, as Yjs writes it: the outer visibility test,
+// then one branch per content kind. toDelta's packStr calls are the flushes below, so every run is
+// one operation of to_delta(snapshot, prev_snapshot).
+std::vector<TextRun> TextRef::snapshot_runs(
+    const Snapshot* snapshot, const Snapshot* prev_snapshot,
+    const std::function<Any(std::string_view, ID)>& compute_ychange) {
+  std::vector<TextRun> result;
+  Doc* d = doc();
+  if (d == nullptr) {
+    return result;
+  }
+  // Yjs reads inside transact(doc, ..., 'cleanup'), whose cleanup merges the halves the splits left
+  // behind: a read puts the store back the way it found it.
+  const Doc::TransactionGuard transaction = d->transact();
+  if (snapshot != nullptr) {
+    split_snapshot_affected_structs(*d, *snapshot);
+  }
+  if (prev_snapshot != nullptr) {
+    split_snapshot_affected_structs(*d, *prev_snapshot);
+  }
+  const Doc::Container* found = parent_.has_value() ? d->find_container(parent_, {})
+                                                    : d->find_root(name_);
+  if (found == nullptr) {
+    return result;
+  }
+  std::pmr::memory_resource* memory = d->memory_;
+  AnyMap current = map_with(memory);
+  std::pmr::string pending(memory);
+  ID pending_id{};
+  bool pending_open = false;
+  auto flush = [&]() {
+    if (!pending.empty()) {
+      result.push_back(TextRun{std::string(pending), std::nullopt, std::nullopt, 0, current,
+                               pending_id});
+      pending.clear();
+    }
+    pending_open = false;
+  };
+  Slot cursor = found->start;
+  for (std::size_t steps = d->store_.slot_count(); cursor != no_slot && steps != 0; --steps) {
+    const Item* item = d->store_.item_at_slot(cursor);
+    if (item == nullptr) {
+      break;
+    }
+    const bool at_snapshot = is_visible(*item, snapshot);
+    const bool at_previous = prev_snapshot != nullptr && is_visible(*item, prev_snapshot);
+    if (at_snapshot || at_previous) {
+      switch (content_kind(item->content)) {
+        case ContentKind::string: {
+          const YChange change = ychange_transition(current, item->id, at_snapshot,
+                                                    prev_snapshot != nullptr, at_previous);
+          if (change != YChange::keep) {
+            flush();
+          }
+          if (change == YChange::added || change == YChange::removed) {
+            const std::string_view type = change == YChange::removed ? "removed" : "added";
+            if (compute_ychange) {
+              attr_set(current, "ychange", compute_ychange(type, item->id), memory);
+            } else {
+              mark_ychange(current, type, memory);
+            }
+          } else if (change == YChange::clear) {
+            attr_erase(current, "ychange");
+          }
+          if (!pending_open) {
+            pending_id = item->id;
+            pending_open = true;
+          }
+          pending.append(std::get<ContentString>(item->content).text);
+          break;
+        }
+        case ContentKind::embed:
+          flush();
+          result.push_back(TextRun{{}, std::get<ContentEmbed>(item->content).embed, std::nullopt,
+                                   0, current, item->id});
+          break;
+        case ContentKind::type: {
+          flush();
+          const ContentType& type = std::get<ContentType>(item->content);
+          result.push_back(TextRun{{}, std::nullopt, item->id, type.type_ref, current, item->id});
+          break;
+        }
+        case ContentKind::format: {
+          // A format item outside the snapshot changes nothing the reader saw then. Yjs asks with
+          // `snapshot`, not the outer visibility test, so a null snapshot means "deleted".
+          if (!is_visible(*item, snapshot)) {
+            break;
+          }
+          flush();
+          const ContentFormat* format = as_format(item->content);
+          if (format != nullptr) {
+            if (format->value.kind() == AnyKind::null) {
+              attr_erase(current, format->key);
+            } else {
+              attr_set(current, format->key, format->value, memory);
+            }
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    cursor = item->right;
+  }
+  flush();
+  return result;
+}
+
+void TextRef::split_snapshot_affected_structs(Doc& doc, const Snapshot& snapshot) {
+  for (const auto& [client, clock] : snapshot.sv.entries()) {
+    if (clock < doc.store_.state_of(client)) {
+      doc.split_at(ID{client, clock});
+    }
+  }
+  // Yjs's iterateDeletedStructs splits at both ends of every deleted range.
+  for (const std::uint64_t client : snapshot.ds.client_order()) {
+    for (const DeleteRange& range : snapshot.ds.ranges(client)) {
+      doc.split_at(ID{client, range.clock});
+      const std::uint64_t end = std::uint64_t{range.clock} + range.len;
+      if (end <= std::numeric_limits<std::uint32_t>::max()) {
+        doc.split_at(ID{client, static_cast<std::uint32_t>(end)});
+      }
+    }
+  }
 }
 
 std::vector<Any> TextRef::delta(Doc& doc, const Doc::Container& box, const StateVector& before,

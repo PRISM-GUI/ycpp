@@ -1292,8 +1292,12 @@ void Doc::finish_cleanup(TransactionState& state) {
 #endif
   // Encoded after the dispatch, so an observer registered while it ran still gets the bytes, and
   // before the garbage collection, which would rewrite the structs the encoder walks.
+  // Transaction.js writeUpdateMessageFromTransaction: a transaction that added no struct and deleted
+  // nothing has no update to send. A transaction opened only to split structs for a snapshot read
+  // lands here, and its observers must not hear about it.
+  const bool published = state_advanced(store_, state.before) || state.deletes.client_count() != 0;
   std::vector<byte> update;
-  if (!observers_.empty()) {
+  if (published && !observers_.empty()) {
     Encoder encoder(memory_);
     // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
     // transaction's own delete set, never the store's.
@@ -1305,7 +1309,9 @@ void Doc::finish_cleanup(TransactionState& state) {
     collect_garbage(state.deletes);
   }
   merge_structs(state);
-  notify(update);
+  if (published) {
+    notify(update);
+  }
 }
 
 bool Doc::local_set(std::optional<ID> parent, std::string_view name, std::string_view key,

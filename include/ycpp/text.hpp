@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory_resource>
 #include <optional>
 #include <span>
@@ -30,6 +31,8 @@ struct TextRun {
   std::optional<ID> type;
   std::uint32_t type_ref = 0;
   AnyMap attributes;
+  // The item this run starts at, which a snapshot walk needs to tell two runs of one character apart.
+  ID id;
 };
 
 // A handle to a text. It reaches its document through the document's lifetime block: it follows a
@@ -52,8 +55,20 @@ public:
   // A Quill delta as Yjs's YText.toDelta produces it: {insert}, {retain, attributes} and {delete}.
   std::vector<Any> to_delta() const;
 
+  // YText.toDelta with the snapshot arguments: the text as it was at `snapshot`, and, given
+  // `prev_snapshot`, what changed between the two, with a ychange attribute marking each added or
+  // removed run. It splits the structs a snapshot ends inside, so it is not const. `compute_ychange`
+  // builds the ychange attribute Yjs asks a caller for; empty, the marks are {type: "added"} and
+  // {type: "removed"}. Null pointers mean "now", so both null is to_delta().
+  std::vector<Any> to_delta(const Snapshot* snapshot, const Snapshot* prev_snapshot,
+                            std::function<Any(std::string_view, ID)> compute_ychange = {});
+
   // The same walk, one entry per run, keeping the item id of an embedded shared type.
   std::vector<TextRun> runs() const;
+
+  // runs() at a snapshot, with the same ychange transitions to_delta() reports; each run carries the
+  // id of its first item.
+  std::vector<TextRun> runs(const Snapshot* snapshot, const Snapshot* prev_snapshot);
 
   // typeListInsertGenerics with a type instance: writes an unformatted shared type into the text
   // and returns the item that holds it, so a caller can hand out a handle to the new node.
@@ -148,6 +163,15 @@ private:
 
   static std::vector<Any> delta(Doc& doc, const Doc::Container& box, const StateVector& before,
                                 const DeleteSet& deletes);
+
+  // Yjs splitSnapshotAffectedStructs: makes every struct the snapshot's state vector or delete set
+  // ends inside its own item, so is_visible answers for whole items.
+  static void split_snapshot_affected_structs(Doc& doc, const Snapshot& snapshot);
+
+  // The one walk to_delta(snapshot, ...) and runs(snapshot, ...) share: Yjs's toDelta body, one run
+  // per operation it would emit, with the ychange marks built by `compute_ychange` or the default.
+  std::vector<TextRun> snapshot_runs(const Snapshot* snapshot, const Snapshot* prev_snapshot,
+                                     const std::function<Any(std::string_view, ID)>& compute_ychange);
 
   Doc* doc() const { return lifetime_ != nullptr ? lifetime_->doc : nullptr; }
 
