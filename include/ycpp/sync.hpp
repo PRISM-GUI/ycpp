@@ -55,8 +55,9 @@ std::expected<SyncMessageType, Error> read_sync_message(Decoder& decoder, Encode
 std::expected<std::pmr::vector<byte>, Error> handle_sync_message(std::span<const byte> message,
                                                                  Doc& doc);
 
-// A whole websocket frame. A frame that is not a sync message is another reader's business, so it
-// returns an empty reply instead of an error.
+// A whole websocket frame. The reply is a whole frame too, ready to send back, and empty when there
+// is nothing to say. A frame that is not a sync message is another reader's business, so it returns
+// an empty reply instead of an error.
 std::expected<std::pmr::vector<byte>, Error> handle_message(std::span<const byte> frame, Doc& doc);
 
 }

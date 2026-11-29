@@ -164,10 +164,11 @@ The cleanup is split in two functions:
   the formatting cleanup.
 - `Doc::finish_cleanup` does the rest:
   1. The undo managers mark the items they still need as kept.
-  2. The transaction's update is encoded, if anyone listens to `on_update`.
-  3. Deleted content is garbage-collected, if `gc` is on.
-  4. Adjacent structs are merged.
-  5. `on_update` handlers get the bytes from step 2.
+  2. Deleted content is garbage-collected, if `gc` is on.
+  3. Adjacent structs are merged.
+  4. The transaction's update is encoded, if anyone listens to `on_update`. Encoding after the
+     cleanup gives Yjs's bytes: deleted content leaves collected, merged items leave as one struct.
+  5. `on_update` handlers get those bytes.
 
 An observer may write to the document. Its write opens a new transaction. That transaction waits
 in the queue and is cleaned up after the current one, as Yjs's cleanup queue does.
@@ -191,7 +192,7 @@ Take `map.set("k", 1)`:
    [Data model](data-model.md#a-map-key-is-a-chain).
 5. `finish_local()` closes the transaction. If this was the outermost write, cleanup runs. Inside a
    `Doc::transact()` guard, cleanup waits until the guard commits.
-6. Cleanup fires observers, encodes the update, collects garbage and merges. Then `on_update`
+6. Cleanup fires observers, collects garbage and merges, then encodes the update. Then `on_update`
    handlers receive the bytes. The application sends them to its peers.
 
 Lists take the same road. `Doc::sequence_insert` (`src/sequence.cpp`) finds the item before the

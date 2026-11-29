@@ -65,10 +65,10 @@ ycpp::write_sync_step1(hello, doc);
 send_sync(hello.bytes());
 
 // Every frame from the wire: apply it, and send the reply back when there is one.
-// The reply is a bare sync message, so it gets its frame too.
+// The reply is already a whole frame.
 auto reply = ycpp::handle_message(frame, doc);
 if (reply && !reply->empty()) {
-  send_sync(*reply);
+  send(*reply);
 }
 ```
 

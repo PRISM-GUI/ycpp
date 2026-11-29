@@ -40,7 +40,7 @@ the function.
 
 ## The life of a transaction
 
-![A transaction begins, collects changes, stops if nothing changed, then runs observers, undo managers, encodes the update, cleans up, and calls on_update](../diagrams/events-lifecycle.svg)
+![A transaction begins, collects changes, stops if nothing changed, then runs observers, undo managers, cleans up, encodes the update, and calls on_update](../diagrams/events-lifecycle.svg)
 
 Step by step, when a transaction ends:
 
@@ -52,8 +52,9 @@ Step by step, when a transaction ends:
 3. If a remote change touched formatted text, the redundant formatting is cleaned up, in a
    transaction of its own, as Yjs does.
 4. Undo managers record the transaction.
-5. The update is encoded, if the transaction added or deleted items.
-6. Deleted content is thrown away (when `gc` is on), and neighbouring items are merged.
+5. Deleted content is thrown away (when `gc` is on), and neighbouring items are merged.
+6. The update is encoded, if the transaction added or deleted items. Encoding after the cleanup
+   means content deleted in the same transaction never goes out, as in Yjs.
 7. The `on_update` handlers receive the update.
 
 Observers see the transaction before step 6. So the content of what was just deleted is still

@@ -249,7 +249,7 @@ TEST_CASE("handle_message reads the outer frame") {
 
   Doc asked(2002);
   REQUIRE(asked.apply_update(update_payload(bytes_of(map, "update"))).has_value());
-  REQUIRE(handle_sync_message(*reply, asked).has_value());
+  REQUIRE(handle_message(*reply, asked).has_value());
   require_same_document(source, asked);
 
   Doc fresh(2002);
@@ -260,6 +260,31 @@ TEST_CASE("handle_message reads the outer frame") {
   Doc baseline(3003);
   REQUIRE(baseline.apply_update(update_payload(bytes_of(map, "update"))).has_value());
   require_same_document(baseline, fresh);
+}
+
+TEST_CASE("the reply to a step1 frame is a frame of its own") {
+  const Any fixture_json = fixture();
+  const Any& map = field(fixture_json, "map");
+
+  Doc source(1001);
+  REQUIRE(source.apply_update(update_payload(bytes_of(map, "update"))).has_value());
+  REQUIRE(source.map("root").set("after", Any{"the snapshot"}));
+
+  Doc asker(2002);
+  Encoder asking;
+  write_sync_step1(asking, asker);
+  Encoder frame;
+  write_message(frame, MessageType::sync, asking.bytes());
+
+  const std::expected<std::pmr::vector<byte>, Error> reply = handle_message(frame.bytes(), source);
+  REQUIRE(reply.has_value());
+  REQUIRE_FALSE(reply->empty());
+
+  // Nothing has to wrap it: the reply is the frame to send back.
+  const std::expected<std::pmr::vector<byte>, Error> applied = handle_message(*reply, asker);
+  REQUIRE(applied.has_value());
+  CHECK(applied->empty());
+  require_same_document(source, asker);
 }
 
 TEST_CASE("a frame from another protocol is left to its reader") {

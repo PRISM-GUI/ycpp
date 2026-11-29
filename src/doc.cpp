@@ -1290,26 +1290,30 @@ void Doc::finish_cleanup(TransactionState& state) {
     manager->after_transaction(*this, state);
   }
 #endif
-  // Encoded after the dispatch, so an observer registered while it ran still gets the bytes, and
-  // before the garbage collection, which would rewrite the structs the encoder walks.
+  // Transaction.js cleanupTransactions, in order: the afterTransaction listeners first (the undo
+  // managers above), then tryGcDeleteSet and tryMergeDeleteSet with the merges, and only then
+  // writeUpdateMessageFromTransaction. Encoding before the cleanup sent content the transaction had
+  // already deleted, and sent the items it added as several structs where Yjs sends one.
   // Transaction.js writeUpdateMessageFromTransaction: a transaction that added no struct and deleted
   // nothing has no update to send. A transaction opened only to split structs for a snapshot read
   // lands here, and its observers must not hear about it.
   const bool published = state_advanced(store_, state.before) || state.deletes.client_count() != 0;
-  std::vector<byte> update;
-  if (published && !observers_.empty()) {
-    Encoder encoder(memory_);
-    // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
-    // transaction's own delete set, never the store's.
-    write_state_as_update(encoder, store_, state.deletes, state.before);
-    update.assign(encoder.bytes().begin(), encoder.bytes().end());
-  }
   // Transaction cleanup, in Yjs's order: throw deleted content away, then merge structs.
   if (gc_) {
     collect_garbage(state.deletes);
   }
   merge_structs(state);
+  std::vector<byte> update;
+  // Encoded after the dispatch, so an observer registered while it ran still gets the bytes, and over
+  // the cleaned-up store, which is the state the peers receive.
   if (published) {
+    if (!observers_.empty()) {
+      Encoder encoder(memory_);
+      // Transaction.js writeStructsFromTransaction: the structs added since beforeState plus this
+      // transaction's own delete set, never the store's.
+      write_state_as_update(encoder, store_, state.deletes, state.before);
+      update.assign(encoder.bytes().begin(), encoder.bytes().end());
+    }
     notify(update);
   }
 }

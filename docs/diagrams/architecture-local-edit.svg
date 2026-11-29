@@ -67,8 +67,8 @@
 
     <rect x="440" y="360" width="185" height="80" rx="6" fill="#ddf4ff" stroke="#0969da"/>
     <text x="532" y="384" text-anchor="middle" font-size="14" font-weight="600">finish_cleanup</text>
-    <text x="532" y="406" text-anchor="middle" fill="#59636e">encode the update,</text>
-    <text x="532" y="425" text-anchor="middle" fill="#59636e">then GC and merge</text>
+    <text x="532" y="406" text-anchor="middle" fill="#59636e">GC and merge,</text>
+    <text x="532" y="425" text-anchor="middle" fill="#59636e">then encode the update</text>
 
     <rect x="645" y="360" width="185" height="80" rx="6" fill="#fbefff" stroke="#8250df"/>
     <text x="737" y="384" text-anchor="middle" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">on_update(bytes)</text>

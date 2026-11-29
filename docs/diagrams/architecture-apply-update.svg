@@ -55,25 +55,25 @@
     <text x="102" y="346" text-anchor="middle" fill="#59636e">events and deltas</text>
     <text x="102" y="366" text-anchor="middle" fill="#59636e">for each type</text>
 
-    <rect x="194" y="300" width="144" height="84" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
-    <text x="266" y="324" text-anchor="middle" font-size="14" font-weight="600">6. Encode</text>
-    <text x="266" y="346" text-anchor="middle" fill="#59636e">the transaction's</text>
-    <text x="266" y="366" text-anchor="middle" fill="#59636e">own update</text>
+    <rect x="194" y="300" width="144" height="84" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="266" y="324" text-anchor="middle" font-size="14" font-weight="600">6. GC</text>
+    <text x="266" y="346" text-anchor="middle" fill="#59636e">deleted content</text>
+    <text x="266" y="366" text-anchor="middle" fill="#59636e">is dropped</text>
 
-    <rect x="358" y="300" width="144" height="84" rx="6" fill="#ffebe9" stroke="#cf222e"/>
-    <text x="430" y="324" text-anchor="middle" font-size="14" font-weight="600">7. GC</text>
-    <text x="430" y="346" text-anchor="middle" fill="#59636e">deleted content</text>
-    <text x="430" y="366" text-anchor="middle" fill="#59636e">is dropped</text>
+    <rect x="358" y="300" width="144" height="84" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="430" y="324" text-anchor="middle" font-size="14" font-weight="600">7. Merge</text>
+    <text x="430" y="346" text-anchor="middle" fill="#59636e">adjacent structs</text>
+    <text x="430" y="366" text-anchor="middle" fill="#59636e">fuse again</text>
 
-    <rect x="522" y="300" width="144" height="84" rx="6" fill="#ddf4ff" stroke="#0969da"/>
-    <text x="594" y="324" text-anchor="middle" font-size="14" font-weight="600">8. Merge</text>
-    <text x="594" y="346" text-anchor="middle" fill="#59636e">adjacent structs</text>
-    <text x="594" y="366" text-anchor="middle" fill="#59636e">fuse again</text>
+    <rect x="522" y="300" width="144" height="84" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="594" y="324" text-anchor="middle" font-size="14" font-weight="600">8. Encode</text>
+    <text x="594" y="346" text-anchor="middle" fill="#59636e">the transaction's</text>
+    <text x="594" y="366" text-anchor="middle" fill="#59636e">own update</text>
 
     <rect x="686" y="300" width="144" height="84" rx="6" fill="#fbefff" stroke="#8250df"/>
     <text x="758" y="324" text-anchor="middle" font-size="14" font-weight="600">9. on_update</text>
     <text x="758" y="346" text-anchor="middle" fill="#59636e">handlers get</text>
-    <text x="758" y="366" text-anchor="middle" fill="#59636e">the bytes of step 6</text>
+    <text x="758" y="366" text-anchor="middle" fill="#59636e">the bytes of step 8</text>
   </g>
   <line x1="174" y1="342" x2="192" y2="342" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
   <line x1="338" y1="342" x2="356" y2="342" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>

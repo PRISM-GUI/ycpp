@@ -1,0 +1,11 @@
+{
+  "yjs": "13.6.33",
+  "cases": [
+{"name":"deleted_in_same_transaction","gc":true,"transactions":1,"updates":["0101010001010474657874060101010006"],"state":"0101010001010474657874060101010006","text":"","json":"{\"map\":{},\"array\":[]}"},
+{"name":"deleted_content_kept","gc":false,"transactions":1,"updates":["0101010004010474657874067365637265740101010006"],"state":"0101010004010474657874067365637265740101010006","text":"","json":"{\"map\":{},\"array\":[]}"},
+{"name":"adjacent_inserts","gc":true,"transactions":1,"updates":["01010100040104746578740361626300"],"state":"01010100040104746578740361626300","text":"abc","json":"{\"map\":{},\"array\":[]}"},
+{"name":"map_key_set_twice","gc":true,"transactions":1,"updates":["010201002101036d6170036b657901a801000177067365636f6e640101010001"],"state":"010201002101036d6170036b657901a801000177067365636f6e640101010001","text":"","json":"{\"map\":{\"key\":\"second\"},\"array\":[]}"},
+{"name":"array_push_then_delete","gc":true,"transactions":1,"updates":["0103010008010561727261790177016181010001880101017701630101010101"],"state":"0103010008010561727261790177016181010001880101017701630101010101","text":"","json":"{\"map\":{},\"array\":[\"a\",\"c\"]}"},
+{"name":"append_after_merge","gc":true,"transactions":2,"updates":["010101000401047465787402616200","0101010284010102636400"],"state":"0101010004010474657874046162636400","text":"abcd","json":"{\"map\":{},\"array\":[]}"}
+  ]
+}

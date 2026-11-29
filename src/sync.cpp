@@ -116,7 +116,19 @@ std::expected<std::pmr::vector<byte>, Error> handle_message(std::span<const byte
   if (static_cast<MessageType>(*type) != MessageType::sync) {
     return std::pmr::vector<byte>(doc.memory());
   }
-  return handle_sync_message(decoder.rest(), doc);
+  const std::expected<std::pmr::vector<byte>, Error> reply = handle_sync_message(decoder.rest(), doc);
+  if (!reply) {
+    return std::unexpected(reply.error());
+  }
+  if (reply->empty()) {
+    return reply;
+  }
+  // A frame in, a frame out: the caller hands the reply to the socket without wrapping it.
+  Encoder framed(doc.memory());
+  write_message(framed, MessageType::sync, *reply);
+  std::pmr::vector<byte> bytes(doc.memory());
+  bytes.assign(framed.bytes().begin(), framed.bytes().end());
+  return bytes;
 }
 
 }

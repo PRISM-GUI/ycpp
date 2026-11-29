@@ -33,15 +33,15 @@
     <text x="350" y="419" font-weight="600">4. undo managers record it</text>
     <text x="350" y="439" font-size="13" fill="#59636e">before deleted content is thrown away</text>
 
-    <!-- 5 encode -->
-    <rect x="160" y="472" width="380" height="54" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
-    <text x="350" y="495" font-weight="600">5. encode the update</text>
-    <text x="350" y="515" font-size="13" fill="#59636e">only if items were added or deleted</text>
+    <!-- 5 gc -->
+    <rect x="160" y="472" width="380" height="54" rx="8" fill="#ffffff" stroke="#57606a"/>
+    <text x="350" y="495" font-weight="600">5. clean up</text>
+    <text x="350" y="515" font-size="13" fill="#59636e">gc deleted content, merge neighbour items</text>
 
-    <!-- 6 gc -->
-    <rect x="160" y="548" width="380" height="54" rx="8" fill="#ffffff" stroke="#57606a"/>
-    <text x="350" y="571" font-weight="600">6. clean up</text>
-    <text x="350" y="591" font-size="13" fill="#59636e">gc deleted content, merge neighbour items</text>
+    <!-- 6 encode -->
+    <rect x="160" y="548" width="380" height="54" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+    <text x="350" y="571" font-weight="600">6. encode the update</text>
+    <text x="350" y="591" font-size="13" fill="#59636e">only if items were added or deleted</text>
 
     <!-- 7 on_update -->
     <rect x="160" y="624" width="380" height="54" rx="8" fill="#fbefff" stroke="#8250df"/>

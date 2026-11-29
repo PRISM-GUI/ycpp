@@ -46,6 +46,7 @@ endif
 if text_enabled and array_enabled
   test_sources += {'array': 'test_array.cpp'}
   test_sources += {'map': 'test_map.cpp'}
+  test_sources += {'update_after_cleanup': 'test_update_after_cleanup.cpp'}
   if observe_deep_enabled
     test_sources += {'deep_observe': 'test_deep_observe.cpp'}
   endif

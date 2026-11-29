@@ -268,15 +268,16 @@ A message is the sub-type as a varuint, then the payload as a length-prefixed by
 | --- | --- | --- |
 | `read_sync_message(decoder, reply, doc)` | a decoder at a sync message | the sub-type it read. A step 1 writes its step 2 answer into `reply`. A step 2 or an update is applied to `doc`. |
 | `handle_sync_message(message, doc)` | one sync message, no outer frame (pycrdt's shape) | the reply bytes: a step 2 for a step 1, empty otherwise |
-| `handle_message(frame, doc)` | one whole y-websocket frame | the same reply. A frame that is not a sync frame returns an empty reply, not an error. |
+| `handle_message(frame, doc)` | one whole y-websocket frame | the reply as a whole frame, ready to send. A frame that is not a sync frame returns an empty reply, not an error. |
 
 ### Framing for y-websocket
 
 y-websocket puts one more varuint in front of every message: the message type. `MessageType::sync`
 is 0 and `MessageType::awareness` is 1. `write_message(encoder, type, payload)` adds it.
 
-One thing to know: the reply from `handle_message` is a bare sync message. It has no outer frame.
-Wrap it with `write_message(..., MessageType::sync, ...)` before you send it over y-websocket.
+A frame in, a frame out: the reply from `handle_message` already carries its frame, so it goes
+straight to the socket. The messages you write yourself, like the step 1 and your updates, need
+`write_message(..., MessageType::sync, ...)`.
 
 Here is a complete client loop. `send_frame` is your transport.
 
@@ -328,7 +329,7 @@ void on_frame(std::span<const ycpp::byte> frame, ycpp::Doc& doc, ycpp::Awareness
   }
   const auto reply = ycpp::handle_message(frame, doc);
   if (reply && !reply->empty()) {
-    send_sync(*reply);  // the step 2 answer to the server's step 1
+    send_frame(*reply);  // the step 2 answer to the server's step 1, already framed
   }
 }
 

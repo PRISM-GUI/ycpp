@@ -170,17 +170,18 @@ Every transaction ends with a cleanup (`Doc::run_cleanup` then `Doc::finish_clea
 1. **Observers** see the transaction. Content is still in place.
 2. **Formatting cleanup**, after a remote change to text that has formatting.
 3. **Undo managers** mark what they still need as `keep`.
-4. **The update** for `on_update` is encoded, if anyone listens.
-5. **Garbage collection**, if gc is on.
-6. **Merge** adjacent structs.
-7. **`on_update`** handlers get the bytes from step 4.
+4. **Garbage collection**, if gc is on.
+5. **Merge** adjacent structs.
+6. **The update** for `on_update` is encoded, if anyone listens, and handed to the handlers.
 
-Steps 1 and 2 are in `run_cleanup`, steps 3 to 7 in `finish_cleanup`.
+Steps 1 and 2 are in `run_cleanup`, steps 3 to 6 in `finish_cleanup`.
 
-Yjs encodes the update after garbage collection and merging, ycpp before. So the bytes `on_update`
-hands out can differ from Yjs's. The document a peer builds from them is the same. For example,
-text inserted and deleted in one transaction goes out with its content here. Yjs would send only
-its length.
+The update is encoded last, as Yjs does it, so the bytes match Yjs's. This order matters:
+1. Text inserted and deleted in one transaction is collected in step 4.
+2. So the update carries only its length, never the deleted characters.
+3. Three letters typed in one transaction are merged in step 5, and go out as one struct.
+
+`tests/test_update_after_cleanup.cpp` checks these bytes against real Yjs.
 
 ### Merging
 
