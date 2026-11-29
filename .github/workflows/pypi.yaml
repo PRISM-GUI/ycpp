@@ -1,0 +1,40 @@
+# Publishes ycpp to PyPI through trusted publishing (no token): PyPI trusts this workflow, in this
+# repository, by its file name. Runs on a version tag (v0.1.0) or by hand.
+name: pypi
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  wheels:
+    uses: ./.github/workflows/wheels.yml
+
+  sdist:
+    runs-on: ubuntu-24.04
+    env:
+      CXX: g++-14   # meson-python configures the tree to run `meson dist`; C++23 wants GCC 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install build && python -m build --sdist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [wheels, sdist]
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write   # the OIDC token PyPI checks against the trusted publisher
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{wheels-*,sdist}'
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

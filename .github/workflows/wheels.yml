@@ -1,7 +1,8 @@
 name: wheels
 
-# Builds and tests wheels; publishing is a separate, manual step.
+# Builds and tests wheels; pypi.yaml calls it for a release, then publishes them.
 on:
+  workflow_call:
   push:
     paths:
       - "python/**"
