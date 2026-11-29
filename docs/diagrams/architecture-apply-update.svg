@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="460" viewBox="0 0 860 460" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="458" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">What Doc::apply_update does with one update</text>
+  <text x="30" y="58" font-size="13" fill="#59636e">Doc::apply_streamed (src/doc.cpp), inside a remote transaction</text>
+
+  <!-- row 1 -->
+  <g font-size="13" fill="#1f2328">
+    <rect x="30" y="68" width="180" height="84" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="120" y="92" text-anchor="middle" font-size="14" font-weight="600">1. Decode</text>
+    <text x="120" y="114" text-anchor="middle" fill="#59636e">check every byte first,</text>
+    <text x="120" y="134" text-anchor="middle" fill="#59636e">then stream the structs</text>
+
+    <rect x="235" y="68" width="180" height="84" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="325" y="92" text-anchor="middle" font-size="14" font-weight="600">2. Take each struct</text>
+    <text x="325" y="114" text-anchor="middle" fill="#59636e">new → integrate</text>
+    <text x="325" y="134" text-anchor="middle" fill="#59636e">missing origin → park</text>
+
+    <rect x="440" y="68" width="180" height="84" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="530" y="92" text-anchor="middle" font-size="14" font-weight="600">3. Apply delete set</text>
+    <text x="530" y="114" text-anchor="middle" fill="#59636e">known clocks → delete</text>
+    <text x="530" y="134" text-anchor="middle" fill="#59636e">unknown clocks → park</text>
+
+    <rect x="645" y="68" width="180" height="84" rx="6" fill="#fff1e5" stroke="#bc4c00"/>
+    <text x="735" y="92" text-anchor="middle" font-size="14" font-weight="600">4. Retry parked work</text>
+    <text x="735" y="114" text-anchor="middle" fill="#59636e">only when a clock it</text>
+    <text x="735" y="134" text-anchor="middle" fill="#59636e">waits for has arrived</text>
+  </g>
+  <line x1="210" y1="110" x2="233" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="415" y1="110" x2="438" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="620" y1="110" x2="643" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- parked -->
+  <rect x="235" y="184" width="385" height="58" rx="6" fill="#fff1e5" stroke="#bc4c00" stroke-dasharray="5 3"/>
+  <text x="427" y="206" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Parked until a missing clock arrives</text>
+  <text x="427" y="228" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#59636e">pending_structs_ · pending_deletes_</text>
+  <line x1="325" y1="152" x2="325" y2="182" stroke="#bc4c00" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-orange)"/>
+  <line x1="530" y1="152" x2="530" y2="182" stroke="#bc4c00" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-orange)"/>
+  <path d="M620,213 L735,213 L735,154" fill="none" stroke="#bc4c00" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-orange)"/>
+
+  <!-- to row 2 -->
+  <path d="M825,110 L842,110 L842,272 L120,272 L120,298" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- row 2 -->
+  <g font-size="13" fill="#1f2328">
+    <rect x="30" y="300" width="144" height="84" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="102" y="324" text-anchor="middle" font-size="14" font-weight="600">5. Observers</text>
+    <text x="102" y="346" text-anchor="middle" fill="#59636e">events and deltas</text>
+    <text x="102" y="366" text-anchor="middle" fill="#59636e">for each type</text>
+
+    <rect x="194" y="300" width="144" height="84" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="266" y="324" text-anchor="middle" font-size="14" font-weight="600">6. Encode</text>
+    <text x="266" y="346" text-anchor="middle" fill="#59636e">the transaction's</text>
+    <text x="266" y="366" text-anchor="middle" fill="#59636e">own update</text>
+
+    <rect x="358" y="300" width="144" height="84" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="430" y="324" text-anchor="middle" font-size="14" font-weight="600">7. GC</text>
+    <text x="430" y="346" text-anchor="middle" fill="#59636e">deleted content</text>
+    <text x="430" y="366" text-anchor="middle" fill="#59636e">is dropped</text>
+
+    <rect x="522" y="300" width="144" height="84" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="594" y="324" text-anchor="middle" font-size="14" font-weight="600">8. Merge</text>
+    <text x="594" y="346" text-anchor="middle" fill="#59636e">adjacent structs</text>
+    <text x="594" y="366" text-anchor="middle" fill="#59636e">fuse again</text>
+
+    <rect x="686" y="300" width="144" height="84" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="758" y="324" text-anchor="middle" font-size="14" font-weight="600">9. on_update</text>
+    <text x="758" y="346" text-anchor="middle" fill="#59636e">handlers get</text>
+    <text x="758" y="366" text-anchor="middle" fill="#59636e">the bytes of step 6</text>
+  </g>
+  <line x1="174" y1="342" x2="192" y2="342" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="338" y1="342" x2="356" y2="342" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="502" y1="342" x2="520" y2="342" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="666" y1="342" x2="684" y2="342" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <text x="30" y="410" font-size="13" fill="#59636e">Doc::run_cleanup (5), then Doc::finish_cleanup (6 to 9), both in src/doc.cpp</text>
+  <text x="30" y="436" font-size="13" fill="#59636e">If the update changed nothing, the transaction is cancelled: no events, no update bytes.</text>
+</svg>

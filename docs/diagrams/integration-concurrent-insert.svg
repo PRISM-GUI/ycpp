@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="438" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Two peers insert at the same place at the same time</text>
+  <text x="430" y="56" text-anchor="middle" font-size="13" fill="#59636e">Both start with A {1, 0} and B {1, 1}. Both new items have origin A and right_origin B.</text>
+
+  <line x1="430" y1="72" x2="430" y2="380" stroke="#d0d7de" stroke-width="1"/>
+
+  <!-- peer 1 -->
+  <text x="225" y="92" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Peer 1 (client 1)</text>
+  <text x="40" y="132" font-size="13" fill="#59636e">has</text>
+  <g font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="138" y="108" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="163" y="133">A</text>
+    <rect x="200" y="108" width="50" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="225" y="133">x</text>
+    <rect x="262" y="108" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="287" y="133">B</text>
+  </g>
+  <text x="225" y="170" text-anchor="middle" font-size="13" fill="#59636e">its own x {1, 2}</text>
+  <text x="40" y="208" font-size="13" fill="#59636e">gets</text>
+  <rect x="138" y="186" width="174" height="36" rx="5" fill="#fbefff" stroke="#8250df"/>
+  <text x="225" y="209" text-anchor="middle" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">y {2, 0}</text>
+  <g font-size="13" fill="#1f2328">
+    <text x="40" y="252">A.right is x, not B: scan from x.</text>
+    <text x="40" y="274">x has the same origin, client 1 &lt; 2:</text>
+    <text x="40" y="294">y goes after x.</text>
+    <text x="40" y="316">B is the right origin: stop.</text>
+  </g>
+
+  <!-- peer 2 -->
+  <text x="635" y="92" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Peer 2 (client 2)</text>
+  <text x="450" y="132" font-size="13" fill="#59636e">has</text>
+  <g font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="548" y="108" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="573" y="133">A</text>
+    <rect x="610" y="108" width="50" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="635" y="133">y</text>
+    <rect x="672" y="108" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="697" y="133">B</text>
+  </g>
+  <text x="635" y="170" text-anchor="middle" font-size="13" fill="#59636e">its own y {2, 0}</text>
+  <text x="450" y="208" font-size="13" fill="#59636e">gets</text>
+  <rect x="548" y="186" width="174" height="36" rx="5" fill="#fbefff" stroke="#8250df"/>
+  <text x="635" y="209" text-anchor="middle" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">x {1, 2}</text>
+  <g font-size="13" fill="#1f2328">
+    <text x="450" y="252">A.right is y, not B: scan from y.</text>
+    <text x="450" y="274">y has the same origin, client 2 &gt; 1,</text>
+    <text x="450" y="294">and the same right origin: stop.</text>
+    <text x="450" y="316">x goes right after A.</text>
+  </g>
+
+  <!-- results -->
+  <text x="40" y="358" font-size="13" fill="#59636e">result</text>
+  <g font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="108" y="334" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="133" y="359">A</text>
+    <rect x="170" y="334" width="50" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="195" y="359">x</text>
+    <rect x="232" y="334" width="50" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="257" y="359">y</text>
+    <rect x="294" y="334" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="319" y="359">B</text>
+  </g>
+  <text x="450" y="358" font-size="13" fill="#59636e">result</text>
+  <g font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="518" y="334" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="543" y="359">A</text>
+    <rect x="580" y="334" width="50" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="605" y="359">x</text>
+    <rect x="642" y="334" width="50" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="667" y="359">y</text>
+    <rect x="704" y="334" width="50" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="729" y="359">B</text>
+  </g>
+
+  <text x="430" y="414" text-anchor="middle" font-size="13" fill="#59636e">Same origins: the lower client id goes first. Both peers end with A x y B, whatever the arrival order.</text>
+</svg>

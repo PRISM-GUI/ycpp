@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="438" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Splitting an item: split_at({1, 2})</text>
+
+  <!-- before -->
+  <text x="30" y="96" font-size="14" font-weight="600" fill="#1f2328">before</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="140" y="62" width="260" height="70" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="270" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {1, 0}  slot 3</text>
+    <text x="264" y="112" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"ab</text>
+    <text x="276" y="112" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">cd"</text>
+    <rect x="560" y="62" width="160" height="70" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="640" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {2, 0}  slot 6</text>
+    <text x="640" y="112" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"z"</text>
+  </g>
+  <line x1="400" y1="88" x2="558" y2="88" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="560" y1="112" x2="402" y2="112" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="740" y="102" font-size="13" fill="#59636e">client 1 slots: [3]</text>
+
+  <!-- the cut -->
+  <line x1="270" y1="94" x2="270" y2="142" stroke="#cf222e" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="270" y="158" text-anchor="middle" font-size="13" fill="#cf222e">cut at clock 2</text>
+
+  <line x1="270" y1="166" x2="270" y2="208" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- after -->
+  <text x="30" y="254" font-size="14" font-weight="600" fill="#1f2328">after</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="140" y="220" width="160" height="70" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="220" y="242" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {1, 0}  slot 3</text>
+    <text x="220" y="270" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"ab"</text>
+    <rect x="360" y="220" width="160" height="70" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="440" y="242" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {1, 2}  slot 8</text>
+    <text x="440" y="270" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"cd"</text>
+    <rect x="580" y="220" width="160" height="70" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="660" y="242" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {2, 0}  slot 6</text>
+    <text x="660" y="270" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"z"</text>
+  </g>
+  <line x1="300" y1="246" x2="358" y2="246" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="360" y1="270" x2="302" y2="270" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="520" y1="246" x2="578" y2="246" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="580" y1="270" x2="522" y2="270" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M440,290 C440,330 260,330 262,292" fill="none" stroke="#1a7f37" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow-green)"/>
+  <text x="352" y="342" text-anchor="middle" font-size="13" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">origin {1, 1}</text>
+  <text x="760" y="260" font-size="13" fill="#59636e">slots: [3, 8]</text>
+
+  <g font-size="13" fill="#59636e">
+    <text x="30" y="378">The left half keeps its slot and its id. The right half is a new struct in a new slot.</text>
+    <text x="30" y="398">The right half's origin is the left half's last clock. Its right_origin is copied from the original.</text>
+    <text x="30" y="418">The split is noted in the transaction, so cleanup can merge the halves back if nothing came between.</text>
+  </g>
+</svg>

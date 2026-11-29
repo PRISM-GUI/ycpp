@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="496" viewBox="0 0 860 496" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+  <rect x="1" y="1" width="858" height="494" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">Keeping markers right: an insert shifts the markers after it</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">Two markers, at index 300 and index 700. A local insert of "xyz" (3 units) lands at index 500.</text>
+  <text x="30" y="104" font-size="15" font-weight="600" fill="#1f2328">Before</text>
+  <rect x="30" y="142" width="250" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="155.0" y="167" font-size="13" fill="#1f2328" text-anchor="middle">0..299</text>
+  <rect x="286" y="142" width="260" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="416.0" y="167" font-size="13" fill="#1f2328" text-anchor="middle">300..699</text>
+  <rect x="552" y="142" width="278" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="691.0" y="167" font-size="13" fill="#1f2328" text-anchor="middle">700..999</text>
+  <path d="M277,122 h18 v10 l-9,8 l-9,-8 z" fill="#bc4c00"/>
+  <text x="286" y="114" font-size="13" fill="#bc4c00" text-anchor="middle">index 300</text>
+  <path d="M543,122 h18 v10 l-9,8 l-9,-8 z" fill="#bc4c00"/>
+  <text x="552" y="114" font-size="13" fill="#bc4c00" text-anchor="middle">index 700</text>
+  <text x="30" y="226" font-size="15" font-weight="600" fill="#1f2328">After insert(500, "xyz")</text>
+  <rect x="30" y="290" width="250" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="155.0" y="315" font-size="13" fill="#1f2328" text-anchor="middle">0..299</text>
+  <rect x="286" y="290" width="120" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="346.0" y="315" font-size="13" fill="#1f2328" text-anchor="middle">300..499</text>
+  <rect x="412" y="290" width="50" height="40" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="437.0" y="315" font-size="13" fill="#1f2328" text-anchor="middle">xyz</text>
+  <rect x="468" y="290" width="120" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="528.0" y="315" font-size="13" fill="#1f2328" text-anchor="middle">503..702</text>
+  <rect x="594" y="290" width="236" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="712.0" y="315" font-size="13" fill="#1f2328" text-anchor="middle">703..1002</text>
+  <path d="M277,270 h18 v10 l-9,8 l-9,-8 z" fill="#bc4c00"/>
+  <text x="286" y="262" font-size="13" fill="#bc4c00" text-anchor="middle">index 300 (before 500: unchanged)</text>
+  <path d="M585,270 h18 v10 l-9,8 l-9,-8 z" fill="#bc4c00"/>
+  <text x="594" y="262" font-size="13" fill="#bc4c00" text-anchor="middle">index 703 (+3)</text>
+  <text x="30" y="362" font-size="14" fill="#1f2328">update_marker_changes(box, 500, +3) visits every marker of the list (80 at most):</text>
+  <text x="46" y="388" font-size="14" fill="#1f2328">1. A marker at or after the insert moves by the inserted length.</text>
+  <text x="46" y="412" font-size="14" fill="#1f2328">2. A delete moves later markers back, never before the delete position.</text>
+  <text x="46" y="436" font-size="14" fill="#1f2328">3. On an insert, a marker resting on a deleted item steps left to a visible one, or is dropped.</text>
+  <text x="30" y="470" font-size="14" fill="#cf222e">A remote change cannot be tracked this way: it clears every marker of the lists it touches.</text>
+</svg>

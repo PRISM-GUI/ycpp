@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 540" width="860" height="540" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="sc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="538" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">A snapshot is a cut through history</text>
+  <text x="430" y="60" text-anchor="middle" font-size="13" fill="#59636e">Client 1 edits one text. Garbage collection is off, so every item stays in the store.</text>
+
+  <line x1="40" y1="110" x2="820" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#sc-arrow)"/>
+  <text x="808" y="98" text-anchor="end" font-size="12" fill="#59636e">time</text>
+
+  <rect x="70" y="88" width="140" height="44" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="140" y="115" text-anchor="middle" font-size="13" fill="#1f2328">type "abcd"</text>
+  <rect x="320" y="88" width="190" height="44" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="415" y="108" text-anchor="middle" font-size="13" fill="#1f2328">type "x" after "a",</text>
+  <text x="415" y="124" text-anchor="middle" font-size="13" fill="#1f2328">delete "b"</text>
+  <rect x="620" y="88" width="120" height="44" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="680" y="115" text-anchor="middle" font-size="13" fill="#1f2328">type "e"</text>
+
+  <line x1="265" y1="78" x2="265" y2="150" stroke="#8250df" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <line x1="565" y1="78" x2="565" y2="150" stroke="#8250df" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <rect x="200" y="150" width="130" height="62" rx="6" fill="#fbefff" stroke="#8250df"/>
+  <text x="265" y="172" text-anchor="middle" font-size="14" font-weight="600" fill="#8250df">snapshot S1</text>
+  <text x="265" y="190" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">sv {1: 4}</text>
+  <text x="265" y="205" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ds {}</text>
+  <rect x="480" y="150" width="170" height="62" rx="6" fill="#fbefff" stroke="#8250df"/>
+  <text x="565" y="172" text-anchor="middle" font-size="14" font-weight="600" fill="#8250df">snapshot S2</text>
+  <text x="565" y="190" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">sv {1: 5}</text>
+  <text x="565" y="205" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ds {1: [1, len 1]}</text>
+
+  <text x="40" y="246" font-size="13" font-weight="600" fill="#1f2328">The store today, in document order</text>
+  <g font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">
+    <rect x="40" y="256" width="56" height="40" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="68" y="281" fill="#1f2328">a</text>
+    <rect x="100" y="256" width="56" height="40" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="128" y="281" fill="#1f2328">x</text>
+    <rect x="160" y="256" width="56" height="40" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="188" y="281" fill="#cf222e" text-decoration="line-through">b</text>
+    <rect x="220" y="256" width="56" height="40" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="248" y="281" fill="#1f2328">c</text>
+    <rect x="280" y="256" width="56" height="40" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="308" y="281" fill="#1f2328">d</text>
+    <rect x="340" y="256" width="56" height="40" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="368" y="281" fill="#1f2328">e</text>
+  </g>
+  <g font-size="11" fill="#59636e" text-anchor="middle">
+    <text x="68" y="310">1:0</text><text x="128" y="310">1:4</text><text x="188" y="310">1:1</text>
+    <text x="248" y="310">1:2</text><text x="308" y="310">1:3</text><text x="368" y="310">1:5</text>
+  </g>
+
+  <rect x="600" y="240" width="220" height="140" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="616" y="264" font-size="13" font-weight="600" fill="#1f2328">Visible at a snapshot when</text>
+  <text x="616" y="288" font-size="13" fill="#1f2328">1. its clock is below the</text>
+  <text x="632" y="306" font-size="13" fill="#1f2328">snapshot's sv for its client,</text>
+  <text x="616" y="330" font-size="13" fill="#1f2328">2. and its id is not in the</text>
+  <text x="632" y="348" font-size="13" fill="#1f2328">snapshot's delete set.</text>
+
+  <text x="40" y="430" font-size="14" fill="#1f2328">Read at S1:</text>
+  <text x="140" y="430" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"abcd"</text>
+  <text x="230" y="430" font-size="13" fill="#59636e">x (clock 4) and e (clock 5) are not below 4 yet.</text>
+  <text x="40" y="462" font-size="14" fill="#1f2328">Read at S2:</text>
+  <text x="140" y="462" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"axcd"</text>
+  <text x="230" y="462" font-size="13" fill="#59636e">b (1:1) is in S2's delete set; e (clock 5) is not below 5.</text>
+  <text x="40" y="494" font-size="14" fill="#1f2328">Read now:</text>
+  <text x="140" y="494" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"axcde"</text>
+  <text x="230" y="494" font-size="13" fill="#59636e">A snapshot is only two small tables. It holds no copy of the text.</text>
+</svg>

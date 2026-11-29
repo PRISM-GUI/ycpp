@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="500" viewBox="0 0 860 500" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect x="1" y="1" width="858" height="498" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">The test layers: who makes the input, who says what is right</text>
+  <text x="38" y="80" font-size="13" font-weight="600" fill="#59636e"></text>
+  <text x="148" y="80" font-size="13" font-weight="600" fill="#59636e">layer</text>
+  <text x="308" y="80" font-size="13" font-weight="600" fill="#59636e">input</text>
+  <text x="518" y="80" font-size="13" font-weight="600" fill="#59636e">checked against</text>
+  <text x="688" y="80" font-size="13" font-weight="600" fill="#59636e">runs in</text>
+  <rect x="30" y="92" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="92" width="100" height="40" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="80" y="117" font-size="13" fill="#1f2328" text-anchor="middle">C++</text>
+  <text x="148" y="117" font-size="14" font-weight="600" fill="#1f2328">Unit tests</text>
+  <text x="308" y="117" font-size="13" fill="#1f2328">hand-written cases</text>
+  <text x="518" y="117" font-size="13" fill="#1f2328">values in the test</text>
+  <text x="688" y="117" font-size="13" fill="#1f2328">meson test</text>
+  <rect x="30" y="138" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="138" width="100" height="40" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="80" y="163" font-size="13" fill="#1f2328" text-anchor="middle">C++</text>
+  <text x="148" y="163" font-size="14" font-weight="600" fill="#1f2328">Differential</text>
+  <text x="308" y="163" font-size="13" fill="#1f2328">sessions recorded in Yjs</text>
+  <text x="518" y="163" font-size="13" fill="#8250df">Yjs bytes, JSON</text>
+  <text x="688" y="163" font-size="13" fill="#1f2328">meson test</text>
+  <rect x="30" y="184" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="184" width="100" height="40" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="80" y="209" font-size="13" fill="#1f2328" text-anchor="middle">C++</text>
+  <text x="148" y="209" font-size="14" font-weight="600" fill="#1f2328">Monkey</text>
+  <text x="308" y="209" font-size="13" fill="#1f2328">hostile API calls, bad bytes</text>
+  <text x="518" y="209" font-size="13" fill="#1f2328">no crash, still usable</text>
+  <text x="688" y="209" font-size="13" fill="#1f2328">meson test</text>
+  <rect x="30" y="230" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="230" width="100" height="40" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="80" y="255" font-size="13" fill="#1f2328" text-anchor="middle">C++</text>
+  <text x="148" y="255" font-size="14" font-weight="600" fill="#1f2328">Fuzzer</text>
+  <text x="308" y="255" font-size="13" fill="#1f2328">random bytes (libFuzzer)</text>
+  <text x="518" y="255" font-size="13" fill="#1f2328">round trips, ASan</text>
+  <text x="688" y="255" font-size="13" fill="#1f2328">by hand, -Dfuzz</text>
+  <rect x="30" y="276" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="276" width="100" height="40" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="80" y="301" font-size="13" fill="#1f2328" text-anchor="middle">Python</text>
+  <text x="148" y="301" font-size="14" font-weight="600" fill="#1f2328">API tests</text>
+  <text x="308" y="301" font-size="13" fill="#1f2328">pytest cases</text>
+  <text x="518" y="301" font-size="13" fill="#1f2328">values in the test</text>
+  <text x="688" y="301" font-size="13" fill="#1f2328">pytest</text>
+  <rect x="30" y="322" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="322" width="100" height="40" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="80" y="347" font-size="13" fill="#1f2328" text-anchor="middle">Python</text>
+  <text x="148" y="347" font-size="14" font-weight="600" fill="#1f2328">pycrdt suite</text>
+  <text x="308" y="347" font-size="13" fill="#1f2328">pycrdt's own tests</text>
+  <text x="518" y="347" font-size="13" fill="#1f2328">pycrdt's assertions</text>
+  <text x="688" y="347" font-size="13" fill="#1f2328">pytest, separately</text>
+  <rect x="30" y="368" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="368" width="100" height="40" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="80" y="393" font-size="13" fill="#1f2328" text-anchor="middle">Python</text>
+  <text x="148" y="393" font-size="14" font-weight="600" fill="#1f2328">Random vs pycrdt</text>
+  <text x="308" y="393" font-size="13" fill="#1f2328">seeded random op lists</text>
+  <text x="518" y="393" font-size="13" fill="#1f2328">pycrdt (Yrs) output</text>
+  <text x="688" y="393" font-size="13" fill="#1f2328">pytest</text>
+  <rect x="30" y="414" width="800" height="40" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="414" width="100" height="40" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="80" y="439" font-size="13" fill="#1f2328" text-anchor="middle">Python</text>
+  <text x="148" y="439" font-size="14" font-weight="600" fill="#1f2328">State machine</text>
+  <text x="308" y="439" font-size="13" fill="#1f2328">Hypothesis rules, 3 peers</text>
+  <text x="518" y="439" font-size="13" fill="#8250df">Yjs (node) + pycrdt</text>
+  <text x="688" y="439" font-size="13" fill="#1f2328">pytest, needs node</text>
+  <text x="30" y="478" font-size="13" fill="#59636e">Purple: the answer comes from real Yjs.</text>
+</svg>

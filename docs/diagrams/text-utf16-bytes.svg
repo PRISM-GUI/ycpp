@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="520" viewBox="0 0 860 520" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+  <rect x="1" y="1" width="858" height="518" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">Stored as UTF-8, addressed in UTF-16</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">The string "ab", U+1F600 (an emoji), "c": 7 bytes in memory, length 5 for the user, because the emoji is two UTF-16 units.</text>
+  <text x="30" y="120" font-size="14" font-weight="600" fill="#1f2328">UTF-8 bytes</text>
+  <text x="30" y="140" font-size="12" fill="#59636e">what ycpp stores</text>
+  <rect x="200" y="104" width="64" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="232.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">61</text>
+  <text x="232.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 0</text>
+  <rect x="270" y="104" width="64" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="302.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">62</text>
+  <text x="302.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 1</text>
+  <rect x="340" y="104" width="64" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="372.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">F0</text>
+  <text x="372.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 2</text>
+  <rect x="410" y="104" width="64" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="442.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">9F</text>
+  <text x="442.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 3</text>
+  <rect x="480" y="104" width="64" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="512.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">98</text>
+  <text x="512.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 4</text>
+  <rect x="550" y="104" width="64" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="582.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">80</text>
+  <text x="582.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 5</text>
+  <rect x="620" y="104" width="64" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="652.0" y="127" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">63</text>
+  <text x="652.0" y="98" font-size="12" fill="#59636e" text-anchor="middle">byte 6</text>
+  <text x="30" y="216" font-size="14" font-weight="600" fill="#1f2328">UTF-16 units</text>
+  <text x="30" y="236" font-size="12" fill="#59636e">what Yjs counts</text>
+  <rect x="200" y="200" width="64" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="232.0" y="223" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">a</text>
+  <text x="232.0" y="256" font-size="12" fill="#59636e" text-anchor="middle">index 0</text>
+  <rect x="270" y="200" width="64" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="302.0" y="223" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">b</text>
+  <text x="302.0" y="256" font-size="12" fill="#59636e" text-anchor="middle">index 1</text>
+  <rect x="340" y="200" width="134" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="407.0" y="223" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">D83D</text>
+  <text x="407.0" y="256" font-size="12" fill="#59636e" text-anchor="middle">index 2</text>
+  <rect x="480" y="200" width="134" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="547.0" y="223" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">DE00</text>
+  <text x="547.0" y="256" font-size="12" fill="#59636e" text-anchor="middle">index 3</text>
+  <rect x="620" y="200" width="64" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="652.0" y="223" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">c</text>
+  <text x="652.0" y="256" font-size="12" fill="#59636e" text-anchor="middle">index 4</text>
+  <text x="340" y="180" font-size="12" fill="#8250df">one code point U+1F600, a surrogate pair</text>
+  <line x1="617" y1="270" x2="617" y2="300" stroke="#1a7f37" stroke-width="2"/>
+  <text x="625" y="292" font-size="13" fill="#1a7f37">index 4 = byte 6: a clean cut</text>
+  <line x1="477" y1="199" x2="477" y2="300" stroke="#cf222e" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="469" y="292" font-size="13" fill="#cf222e" text-anchor="end">index 3 falls inside the pair</text>
+  <text x="30" y="350" font-size="14" font-weight="600" fill="#1f2328">Splitting the item at index 3 (an insert lands there, local or remote):</text>
+  <rect x="60" y="370" width="300" height="50" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="210.0" y="392" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">a b U+FFFD</text>
+  <text x="210.0" y="410" font-size="12" fill="#59636e" text-anchor="middle">clocks 0..2, length 3</text>
+  <rect x="420" y="370" width="300" height="50" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="570.0" y="392" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">U+FFFD c</text>
+  <text x="570.0" y="410" font-size="12" fill="#59636e" text-anchor="middle">clocks 3..4, length 2</text>
+  <line x1="362" y1="395" x2="418" y2="395" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="30" y="456" font-size="13" fill="#1f2328">Each half keeps its UTF-16 length. The half of the emoji on each side becomes U+FFFD (3 bytes, 1 unit),</text>
+  <text x="30" y="478" font-size="13" fill="#1f2328">exactly what Yjs gets when JavaScript cuts a surrogate pair. Clocks and lengths stay in step with Yjs.</text>
+</svg>

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="520" viewBox="0 0 860 520" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="859" height="519" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">A text as a delta: runs of content, each with its attributes</text>
+
+  <!-- character cells -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" text-anchor="middle" fill="#1f2328">
+    <rect x="130" y="70" width="300" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="155" y="98">H</text><text x="205" y="98">e</text><text x="255" y="98">l</text>
+    <text x="305" y="98">l</text><text x="355" y="98">o</text><text x="405" y="98">·</text>
+    <rect x="430" y="70" width="250" height="44" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="455" y="98" font-weight="700">w</text><text x="505" y="98" font-weight="700">o</text>
+    <text x="555" y="98" font-weight="700">r</text><text x="605" y="98" font-weight="700">l</text>
+    <text x="655" y="98" font-weight="700">d</text>
+    <rect x="680" y="70" width="50" height="44" fill="#fff1e5" stroke="#bc4c00"/>
+    <text x="705" y="98" font-size="13">img</text>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="130" y="132">0</text><text x="430" y="132">6</text><text x="680" y="132">11</text><text x="730" y="132">12</text>
+  </g>
+  <text x="40" y="98" font-size="13" fill="#59636e">the text</text>
+  <text x="745" y="90" font-size="13" fill="#59636e">an embed</text>
+  <text x="745" y="106" font-size="13" fill="#59636e">is 1 unit</text>
+
+  <!-- to_delta -->
+  <text x="40" y="172" font-size="14" font-weight="600" fill="#1f2328">text.to_delta()</text>
+  <line x1="280" y1="138" x2="170" y2="186" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="555" y1="138" x2="440" y2="186" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="705" y1="138" x2="720" y2="186" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#1f2328">
+    <rect x="40" y="188" width="250" height="58" rx="6" fill="#ffffff" stroke="#57606a"/>
+    <text x="54" y="222">{"insert":"Hello "}</text>
+    <rect x="300" y="188" width="300" height="58" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="314" y="212">{"insert":"world",</text>
+    <text x="314" y="232"> "attributes":{"bold":true}}</text>
+    <rect x="610" y="188" width="220" height="58" rx="6" fill="#fff1e5" stroke="#bc4c00"/>
+    <text x="624" y="212">{"insert":</text>
+    <text x="624" y="232"> {"image":"a.png"}}</text>
+  </g>
+  <text x="430" y="272" text-anchor="middle" font-size="13" fill="#59636e">Adjacent characters with the same attributes form one run. The embed got no attributes: an embed never inherits them.</text>
+
+  <!-- change delta -->
+  <text x="40" y="320" font-size="14" font-weight="600" fill="#1f2328">Then:</text>
+  <text x="90" y="320" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text.format(0, 5, {"italic": true})</text>
+  <text x="40" y="360" font-size="14" font-weight="600" fill="#1f2328">a text observer receives this change delta:</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#1f2328">
+    <rect x="40" y="374" width="400" height="40" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="54" y="399">{"retain":5,"attributes":{"italic":true}}</text>
+  </g>
+  <text x="460" y="399" font-size="13" fill="#59636e">"keep 5 units, and set italic on them"</text>
+
+  <text x="40" y="448" font-size="13" fill="#1f2328">A change delta walks the text from position 0:</text>
+  <text x="40" y="470" font-size="13" fill="#59636e">retain n: skip n units (with attributes: change their formatting); insert: new content here;</text>
+  <text x="40" y="490" font-size="13" fill="#59636e">delete n: n units removed here. A trailing retain is left out.</text>
+</svg>

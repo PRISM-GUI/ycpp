@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="470" viewBox="0 0 860 470" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="859" height="469" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The shared types, and what the xml types are built from</text>
+
+  <!-- base types -->
+  <text x="30" y="80" font-size="13" fill="#59636e">base types</text>
+  <rect x="120" y="90" width="160" height="56" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="200" y="114" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Array</text>
+  <text x="200" y="134" text-anchor="middle" font-size="13" fill="#59636e">ordered list</text>
+  <rect x="350" y="90" width="160" height="56" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="430" y="114" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Map</text>
+  <text x="430" y="134" text-anchor="middle" font-size="13" fill="#59636e">string keys</text>
+  <rect x="580" y="90" width="160" height="56" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="660" y="114" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Text</text>
+  <text x="660" y="134" text-anchor="middle" font-size="13" fill="#59636e">rich text</text>
+
+  <!-- xml types -->
+  <text x="30" y="226" font-size="13" fill="#59636e">xml types</text>
+  <rect x="40" y="236" width="150" height="56" rx="8" fill="#ffffff" stroke="#0969da"/>
+  <text x="115" y="260" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">XmlFragment</text>
+  <text x="115" y="280" text-anchor="middle" font-size="13" fill="#59636e">list of nodes</text>
+  <rect x="245" y="236" width="150" height="56" rx="8" fill="#ffffff" stroke="#0969da"/>
+  <text x="320" y="260" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">XmlElement</text>
+  <text x="320" y="280" text-anchor="middle" font-size="13" fill="#59636e">tag + children</text>
+  <rect x="465" y="236" width="150" height="56" rx="8" fill="#ffffff" stroke="#0969da"/>
+  <text x="540" y="260" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">XmlHook</text>
+  <text x="540" y="280" text-anchor="middle" font-size="13" fill="#59636e">named map</text>
+  <rect x="670" y="236" width="150" height="56" rx="8" fill="#ffffff" stroke="#0969da"/>
+  <text x="745" y="260" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">XmlText</text>
+  <text x="745" y="280" text-anchor="middle" font-size="13" fill="#59636e">text in a tree</text>
+
+  <!-- built-from arrows -->
+  <line x1="115" y1="236" x2="180" y2="148" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="300" y1="236" x2="225" y2="148" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="200" y="196" text-anchor="middle" font-size="13" fill="#59636e">a list</text>
+  <line x1="345" y1="236" x2="405" y2="148" stroke="#57606a" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow)"/>
+  <line x1="530" y1="236" x2="450" y2="148" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="700" y1="236" x2="475" y2="148" stroke="#57606a" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow)"/>
+  <line x1="760" y1="236" x2="690" y2="148" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="770" y="196" font-size="13" fill="#59636e">characters</text>
+  <line x1="300" y1="320" x2="340" y2="320" stroke="#57606a" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text x="350" y="324" font-size="13" fill="#59636e">attributes live in the map half of the same type</text>
+
+  <!-- values -->
+  <text x="30" y="370" font-size="13" fill="#59636e">values</text>
+  <rect x="40" y="380" width="470" height="56" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="275" y="403" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Any: a plain value, replaced whole</text>
+  <text x="275" y="423" text-anchor="middle" font-size="13" fill="#59636e">null, bool, integer, double, string, binary, array, map</text>
+  <rect x="540" y="380" width="280" height="56" rx="8" fill="#fbefff" stroke="#8250df"/>
+  <text x="680" y="403" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Doc: a subdocument</text>
+  <text x="680" y="423" text-anchor="middle" font-size="13" fill="#59636e">stored by guid, synced on its own</text>
+  <text x="430" y="458" text-anchor="middle" font-size="13" fill="#59636e">A map value or an array element is an Any, a nested shared type, or a subdocument.</text>
+</svg>

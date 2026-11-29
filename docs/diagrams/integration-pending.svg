@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="380" viewBox="0 0 860 380" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="378" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">An update that arrives before what it depends on</text>
+  <text x="430" y="56" text-anchor="middle" font-size="13" fill="#59636e">Client 1 typed "abc". Client 2 then typed "z" after the "c". Peer 3 receives client 2's update first.</text>
+
+  <!-- stage 1 -->
+  <rect x="30" y="76" width="250" height="236" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="155" y="100" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">1. client 2's update</text>
+  <rect x="80" y="114" width="150" height="40" rx="5" fill="#fbefff" stroke="#8250df"/>
+  <text x="155" y="139" text-anchor="middle" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">z {2, 0}</text>
+  <g font-size="13" fill="#1f2328" text-anchor="middle">
+    <text x="155" y="176">origin {1, 2}</text>
+    <text x="155" y="196" fill="#59636e">state_of(1) is 0, so</text>
+    <text x="155" y="214" fill="#59636e">the origin is missing</text>
+  </g>
+  <rect x="50" y="232" width="210" height="60" rx="5" fill="#fff1e5" stroke="#bc4c00" stroke-dasharray="5 3"/>
+  <text x="155" y="256" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">pending_structs_: z</text>
+  <text x="155" y="278" text-anchor="middle" font-size="13" fill="#bc4c00">waits for {1, 2}</text>
+
+  <line x1="280" y1="194" x2="303" y2="194" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- stage 2 -->
+  <rect x="305" y="76" width="250" height="236" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="430" y="100" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">2. client 1's update</text>
+  <rect x="355" y="114" width="150" height="40" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="430" y="139" text-anchor="middle" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"abc" {1, 0}</text>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="430" y="176" fill="#1f2328">integrates at once</text>
+    <text x="430" y="196">state_of(1) is now 3,</text>
+    <text x="430" y="214">past the clock z waits for</text>
+  </g>
+  <rect x="325" y="232" width="210" height="60" rx="5" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="430" y="256" text-anchor="middle" font-size="13" fill="#1f2328">pending_ready() is true</text>
+  <text x="430" y="278" text-anchor="middle" font-size="13" fill="#bc4c00">retry the parked structs</text>
+
+  <line x1="555" y1="194" x2="578" y2="194" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- stage 3 -->
+  <rect x="580" y="76" width="250" height="236" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="705" y="100" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">3. retry, same apply</text>
+  <g font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="610" y="114" width="110" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="665" y="139">"abc"</text>
+    <rect x="730" y="114" width="70" height="40" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="765" y="139">"z"</text>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="705" y="176" fill="#1f2328">z integrates after c</text>
+    <text x="705" y="196">the text reads "abcz"</text>
+  </g>
+  <rect x="600" y="232" width="210" height="60" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="705" y="256" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">pending_structs_: empty</text>
+  <text x="705" y="278" text-anchor="middle" font-size="13" fill="#59636e">one transaction, one event</text>
+
+  <text x="430" y="342" text-anchor="middle" font-size="13" fill="#59636e">Deletes work the same way: a range past state_of(client) waits in pending_deletes_.</text>
+</svg>

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="470" viewBox="0 0 860 470" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="468" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The conflict scan, step by step, with three clients</text>
+
+  <!-- the list -->
+  <text x="30" y="88" font-size="13" fill="#59636e">the list</text>
+  <g font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="100" y="64" width="90" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="145" y="88">a {1,0}</text>
+    <rect x="210" y="64" width="90" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="255" y="88">x {1,1}</text>
+    <rect x="320" y="64" width="90" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="365" y="88">c {3,0}</text>
+  </g>
+  <path d="M255,102 C255,128 150,128 147,104" fill="none" stroke="#1a7f37" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow-green)"/>
+  <text x="200" y="140" text-anchor="middle" font-size="13" fill="#1a7f37">x's origin is a</text>
+  <text x="365" y="122" text-anchor="middle" font-size="13" fill="#59636e">origin: none</text>
+
+  <text x="470" y="88" font-size="13" fill="#59636e">incoming</text>
+  <rect x="540" y="64" width="90" height="38" rx="5" fill="#fbefff" stroke="#8250df"/>
+  <text x="585" y="88" text-anchor="middle" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">b {2,0}</text>
+  <text x="645" y="80" font-size="13" fill="#59636e">origin: none</text>
+  <text x="645" y="98" font-size="13" fill="#59636e">right_origin: none</text>
+
+  <!-- table -->
+  <rect x="30" y="160" width="800" height="36" fill="#f6f8fa" stroke="#d0d7de"/>
+  <g font-size="13" font-weight="600" fill="#1f2328">
+    <text x="44" y="183">step</text>
+    <text x="94" y="183">item o</text>
+    <text x="164" y="183">rule that fires</text>
+    <text x="500" y="183">before_origin</text>
+    <text x="620" y="183">conflicting</text>
+    <text x="740" y="183">left</text>
+  </g>
+  <rect x="30" y="196" width="800" height="40" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="236" width="800" height="40" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="30" y="276" width="800" height="40" fill="#ffffff" stroke="#d0d7de"/>
+  <g font-size="13" fill="#1f2328">
+    <text x="54" y="221">1</text>
+    <text x="94" y="221" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">a</text>
+    <text x="164" y="221">same origin, client 1 &lt; 2: move left here</text>
+    <text x="500" y="221" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{a}</text>
+    <text x="620" y="221" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{} (cleared)</text>
+    <text x="740" y="221" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1a7f37">a</text>
+
+    <text x="54" y="261">2</text>
+    <text x="94" y="261" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">x</text>
+    <text x="164" y="261">origin a was seen, not conflicting: move left</text>
+    <text x="500" y="261" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{a, x}</text>
+    <text x="620" y="261" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{} (cleared)</text>
+    <text x="740" y="261" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1a7f37">x</text>
+
+    <text x="54" y="301">3</text>
+    <text x="94" y="301" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">c</text>
+    <text x="164" y="301">same origin, 3 &gt; 2, same right origin: stop</text>
+    <text x="500" y="301" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{a, x, c}</text>
+    <text x="620" y="301" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{c}</text>
+    <text x="740" y="301" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">x</text>
+  </g>
+
+  <!-- result -->
+  <text x="30" y="368" font-size="13" fill="#59636e">b goes after x</text>
+  <g font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="140" y="344" width="90" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="185" y="368">a {1,0}</text>
+    <rect x="250" y="344" width="90" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="295" y="368">x {1,1}</text>
+    <rect x="360" y="344" width="90" height="38" rx="5" fill="#dafbe1" stroke="#1a7f37"/><text x="405" y="368">b {2,0}</text>
+    <rect x="470" y="344" width="90" height="38" rx="5" fill="#ddf4ff" stroke="#0969da"/><text x="515" y="368">c {3,0}</text>
+  </g>
+
+  <g font-size="13" fill="#59636e">
+    <text x="30" y="416">Step 2 is what stops interleaving: x hangs off a, which the scan already passed, so b cannot land between them.</text>
+    <text x="30" y="438">Every peer reaches a x b c, whichever of the three items it saw first.</text>
+  </g>
+</svg>

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="380" viewBox="0 0 860 380" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="378" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Items of one text, linked in document order</text>
+
+  <!-- origins (above) -->
+  <path d="M520,150 C520,90 360,90 345,148" fill="none" stroke="#1a7f37" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow-green)"/>
+  <text x="380" y="84" font-size="13" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">origin {1, 1}</text>
+  <path d="M560,150 C560,90 690,90 700,148" fill="none" stroke="#1a7f37" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow-green)"/>
+  <text x="590" y="84" font-size="13" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">right_origin {1, 2}</text>
+
+  <!-- container -->
+  <rect x="30" y="160" width="140" height="70" rx="6" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="100" y="186" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Container "t"</text>
+  <text x="100" y="208" text-anchor="middle" font-size="13" fill="#59636e">start = slot 4</text>
+  <line x1="170" y1="195" x2="228" y2="195" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- items -->
+  <g font-size="13" fill="#1f2328">
+    <rect x="230" y="150" width="170" height="90" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="315" y="174" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {1, 0}</text>
+    <text x="315" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"ab"</text>
+    <text x="315" y="224" text-anchor="middle" fill="#59636e">slot 4</text>
+
+    <rect x="460" y="150" width="140" height="90" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="530" y="174" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {2, 0}</text>
+    <text x="530" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"x"</text>
+    <text x="530" y="224" text-anchor="middle" fill="#59636e">slot 9</text>
+
+    <rect x="660" y="150" width="140" height="90" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="730" y="174" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">id {1, 2}</text>
+    <text x="730" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">"c"</text>
+    <text x="730" y="224" text-anchor="middle" fill="#59636e">slot 5</text>
+  </g>
+
+  <!-- left/right links -->
+  <line x1="400" y1="180" x2="458" y2="180" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="460" y1="212" x2="402" y2="212" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="600" y1="180" x2="658" y2="180" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="660" y1="212" x2="602" y2="212" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="430" y="262" text-anchor="middle" font-size="13" fill="#59636e">right / left</text>
+  <text x="630" y="262" text-anchor="middle" font-size="13" fill="#59636e">right / left</text>
+
+  <text x="430" y="300" text-anchor="middle" font-size="13" fill="#59636e">Client 2 typed "x" between "b" and "c". The text reads "abxc".</text>
+  <text x="430" y="324" text-anchor="middle" font-size="13" fill="#59636e">Solid: left and right, the neighbours now, as arena slots. They change as items arrive.</text>
+  <text x="430" y="348" text-anchor="middle" font-size="13" fill="#1a7f37">Dashed: origin and right_origin, the neighbours at insert time, as IDs. They never change.</text>
+</svg>

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="410" viewBox="0 0 860 410" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="408" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The life of item {1, 4}: alive, tombstone, collected</text>
+
+  <g font-size="13" fill="#1f2328">
+    <!-- alive -->
+    <text x="112" y="68" text-anchor="middle" font-size="14" font-weight="600">1. alive</text>
+    <rect x="30" y="80" width="165" height="120" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="44" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Item {1, 4}</text>
+    <text x="44" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">"hello"</text>
+    <text x="44" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">deleted: false</text>
+    <text x="44" y="176" fill="#59636e">counted in length</text>
+
+    <!-- tombstone -->
+    <text x="327" y="68" text-anchor="middle" font-size="14" font-weight="600">2. tombstone</text>
+    <rect x="245" y="80" width="165" height="120" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="259" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Item {1, 4}</text>
+    <text x="259" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">"hello"</text>
+    <text x="259" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">deleted: true</text>
+    <text x="259" y="176" fill="#59636e">content still there</text>
+
+    <!-- content dropped -->
+    <text x="542" y="68" text-anchor="middle" font-size="14" font-weight="600">3. content dropped</text>
+    <rect x="460" y="80" width="165" height="120" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-dasharray="5 3"/>
+    <text x="474" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Item {1, 4}</text>
+    <text x="474" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">ContentDeleted</text>
+    <text x="474" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">  len 5</text>
+    <text x="474" y="176" fill="#59636e">links, origins kept</text>
+
+    <!-- Gc -->
+    <text x="757" y="68" text-anchor="middle" font-size="14" font-weight="600">4. a Gc struct</text>
+    <rect x="675" y="80" width="155" height="120" rx="6" fill="#f6f8fa" stroke="#57606a"/>
+    <text x="689" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Gc {1, 4}</text>
+    <text x="689" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">len 5</text>
+    <text x="689" y="152" fill="#59636e">no links,</text>
+    <text x="689" y="176" fill="#59636e">no content</text>
+  </g>
+  <line x1="195" y1="140" x2="243" y2="140" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="410" y1="140" x2="458" y2="140" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M327,200 C327,280 757,280 757,202" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="219" y="224">delete</text>
+    <text x="434" y="224">cleanup, gc on</text>
+    <text x="542" y="290">or, when its parent type is collected too</text>
+  </g>
+
+  <g font-size="13" fill="#59636e">
+    <text x="30" y="324">Step 2 happens at once: delete_range sets the flag and records the range in the transaction.</text>
+    <text x="30" y="344">Step 3 waits for the transaction's cleanup, after observers ran. Skipped when gc is off or the item is kept.</text>
+    <text x="30" y="364">Step 4 skips step 3: it is how the children of a collected type go, straight from tombstone to Gc.</text>
+    <text x="30" y="384">All four still occupy clocks 4 to 8 of client 1, so the store never has a hole.</text>
+  </g>
+</svg>

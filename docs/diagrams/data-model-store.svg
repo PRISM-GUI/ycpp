@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="420" viewBox="0 0 860 420" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="418" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The struct store: one clock-ordered list per client</text>
+
+  <!-- the ID being looked up -->
+  <rect x="30" y="56" width="210" height="40" rx="6" fill="#ffffff" stroke="#0969da"/>
+  <text x="135" y="81" text-anchor="middle" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ID {client 1, clock 3}</text>
+  <path d="M240,76 L357,76 L357,146" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="370" y="72" font-size="13" fill="#59636e">locate(): binary search on start clocks.</text>
+  <text x="370" y="91" font-size="13" fill="#59636e">The last struct starting at or before 3 is the one at 0.</text>
+
+  <!-- client 1 -->
+  <text x="30" y="183" font-size="14" font-weight="600" fill="#1f2328">client 1</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="140" y="150" width="248" height="56" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="150" y="168" fill="#59636e">Item</text>
+    <text x="264" y="192" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">"abcd"</text>
+    <rect x="388" y="150" width="62" height="56" rx="5" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="396" y="168" fill="#59636e">Item</text>
+    <text x="419" y="192" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">"e"</text>
+    <rect x="450" y="150" width="124" height="56" rx="5" fill="#f6f8fa" stroke="#57606a"/>
+    <text x="460" y="168" fill="#59636e">Gc</text>
+    <text x="512" y="192" text-anchor="middle">len 2</text>
+    <rect x="574" y="150" width="124" height="56" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="584" y="168" fill="#59636e">Item</text>
+    <text x="636" y="192" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">"xy"</text>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="140" y="226">0</text><text x="202" y="226">1</text><text x="264" y="226">2</text>
+    <text x="326" y="226">3</text><text x="388" y="226">4</text><text x="450" y="226">5</text>
+    <text x="512" y="226">6</text><text x="574" y="226">7</text><text x="636" y="226">8</text>
+    <text x="698" y="226">9</text>
+  </g>
+  <text x="716" y="183" font-size="13" fill="#59636e">state_of(1) = 9</text>
+  <text x="419" y="246" text-anchor="middle" font-size="13" fill="#cf222e">deleted</text>
+  <text x="512" y="246" text-anchor="middle" font-size="13" fill="#59636e">collected</text>
+
+  <!-- client 2 -->
+  <text x="30" y="303" font-size="14" font-weight="600" fill="#1f2328">client 2</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="140" y="270" width="186" height="56" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="150" y="288" fill="#59636e">Item</text>
+    <text x="233" y="312" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">"hey"</text>
+    <rect x="326" y="270" width="124" height="56" rx="5" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="336" y="288" fill="#59636e">Item</text>
+    <text x="388" y="312" text-anchor="middle">deleted, len 2</text>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="140" y="346">0</text><text x="202" y="346">1</text><text x="264" y="346">2</text>
+    <text x="326" y="346">3</text><text x="388" y="346">4</text><text x="450" y="346">5</text>
+  </g>
+  <text x="468" y="303" font-size="13" fill="#59636e">state_of(2) = 5</text>
+
+  <text x="430" y="384" text-anchor="middle" font-size="13" fill="#59636e">Each list covers clocks 0 to state with no hole. A struct spans as many clocks as its content is long.</text>
+  <text x="430" y="403" text-anchor="middle" font-size="13" fill="#59636e">The numbers under the boxes are clocks.</text>
+</svg>

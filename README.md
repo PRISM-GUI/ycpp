@@ -7,9 +7,11 @@ ycpp reads and writes Yjs 13 updates. It talks to any Yjs peer: Yjs in a browser
 y-websocket server. Compatibility is tested, not assumed. Random multi-peer sessions recorded with real
 Yjs are replayed through ycpp, and the encoded documents must match byte for byte.
 
-**Status: phase 1.** The core and the Map type are done. Updates carrying Array, Text or Xml content are
-stored and relayed unchanged, but have no typed API yet. See the
-[design](docs/superpowers/specs/2026-11-26-ycpp-design.md) for the phases.
+Every Yjs shared type is there: Map, Array, Text (with formatting and embeds), the Xml types and
+subdocuments. So are v1 and v2 updates, the sync and awareness protocols, snapshots, relative
+positions and the undo manager. A Python binding with a pycrdt-like API lives in `python/`.
+
+**Documentation:** [`docs/`](docs/index.md), with a user guide and the design of the internals.
 
 ## Design points
 
@@ -26,7 +28,7 @@ stored and relayed unchanged, but have no typed API yet. See the
 #include <ycpp/doc.hpp>
 #include <ycpp/map.hpp>
 
-ycpp::Doc doc;
+ycpp::Doc doc(1);  // the client id: unique per replica, as in Yjs
 auto settings = doc.map("settings");
 settings.set("gain", ycpp::Any{0.5});
 
@@ -47,15 +49,23 @@ or pycrdt:
 ```cpp
 #include <ycpp/sync.hpp>
 
+// Every message goes out in a frame that starts with its type (sync or awareness).
+void send_sync(std::span<const ycpp::byte> message) {
+  ycpp::Encoder frame;
+  ycpp::write_message(frame, ycpp::MessageType::sync, message);
+  send(frame.bytes());
+}
+
 // Once connected: say what we have, and the peer answers with what we miss.
 ycpp::Encoder hello;
 ycpp::write_sync_step1(hello, doc);
-send(hello.bytes());
+send_sync(hello.bytes());
 
 // Every frame from the wire: apply it, and send the reply back when there is one.
+// The reply is a bare sync message, so it gets its frame too.
 auto reply = ycpp::handle_message(frame, doc);
 if (reply && !reply->empty()) {
-  send(*reply);
+  send_sync(*reply);
 }
 ```
 

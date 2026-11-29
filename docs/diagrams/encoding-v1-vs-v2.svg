@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="560" viewBox="0 0 860 560" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect x="1" y="1" width="858" height="558" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">v1 writes rows, v2 writes columns</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">The same update in both formats: client 1 inserts "hi" into the root text "t".</text>
+  <text x="30" y="104" font-size="15" font-weight="600" fill="#1f2328">v1: every field of a struct, one after the other (12 bytes)</text>
+  <rect x="30" y="118" width="36" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="48.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01</text>
+  <text x="48.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">clients</text>
+  <rect x="74" y="118" width="36" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="92.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01</text>
+  <text x="92.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">structs</text>
+  <rect x="118" y="118" width="36" height="36" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="136.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01</text>
+  <text x="136.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">client</text>
+  <rect x="162" y="118" width="36" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="180.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">00</text>
+  <text x="180.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">clock</text>
+  <rect x="206" y="118" width="36" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="224.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">04</text>
+  <text x="224.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">info</text>
+  <rect x="250" y="118" width="36" height="36" rx="4" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="268.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01</text>
+  <text x="268.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">parent</text>
+  <rect x="294" y="118" width="63" height="36" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="325.5" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01 74</text>
+  <text x="325.5" y="172" font-size="12" fill="#59636e" text-anchor="middle">"t"</text>
+  <rect x="365" y="118" width="90" height="36" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="410.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">02 68 69</text>
+  <text x="410.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">"hi"</text>
+  <rect x="463" y="118" width="36" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="481.0" y="141" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">00</text>
+  <text x="481.0" y="172" font-size="12" fill="#59636e" text-anchor="middle">deletes</text>
+  <text x="30" y="222" font-size="15" font-weight="600" fill="#1f2328">v2: one stream per kind of field, then the rest (23 bytes)</text>
+  <text x="30" y="246" font-size="13" fill="#59636e">Byte 0 is a feature flag (always 00). Each stream is a var-uint length, then its run-length encoded bytes.</text>
+  <text x="30" y="283" font-size="14" fill="#1f2328">keyClock</text>
+  <text x="130" y="283" font-size="12" fill="#59636e">IntDiffOptRle</text>
+  <text x="250" y="283" font-size="13" fill="#59636e">(empty)</text>
+  <text x="30" y="310" font-size="14" fill="#1f2328">client</text>
+  <text x="130" y="310" font-size="12" fill="#59636e">UintOptRle</text>
+  <rect x="250" y="293" width="40" height="23" rx="4" fill="#fbefff" stroke="#8250df"/>
+  <text x="270.0" y="309" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01</text>
+  <text x="30" y="337" font-size="14" fill="#1f2328">leftClock</text>
+  <text x="130" y="337" font-size="12" fill="#59636e">IntDiffOptRle</text>
+  <text x="250" y="337" font-size="13" fill="#59636e">(empty)</text>
+  <text x="30" y="364" font-size="14" fill="#1f2328">rightClock</text>
+  <text x="130" y="364" font-size="12" fill="#59636e">IntDiffOptRle</text>
+  <text x="250" y="364" font-size="13" fill="#59636e">(empty)</text>
+  <text x="30" y="391" font-size="14" fill="#1f2328">info</text>
+  <text x="130" y="391" font-size="12" fill="#59636e">Rle</text>
+  <rect x="250" y="374" width="40" height="23" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="270.0" y="390" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">04</text>
+  <text x="30" y="418" font-size="14" fill="#1f2328">strings</text>
+  <text x="130" y="418" font-size="12" fill="#59636e">String table</text>
+  <rect x="250" y="401" width="175" height="23" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="337.5" y="417" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">03 74 68 69 01 02</text>
+  <text x="30" y="445" font-size="14" fill="#1f2328">parentInfo</text>
+  <text x="130" y="445" font-size="12" fill="#59636e">Rle</text>
+  <rect x="250" y="428" width="40" height="23" rx="4" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="270.0" y="444" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01</text>
+  <text x="30" y="472" font-size="14" fill="#1f2328">typeRef</text>
+  <text x="130" y="472" font-size="12" fill="#59636e">UintOptRle</text>
+  <text x="250" y="472" font-size="13" fill="#59636e">(empty)</text>
+  <text x="30" y="499" font-size="14" fill="#1f2328">len</text>
+  <text x="130" y="499" font-size="12" fill="#59636e">UintOptRle</text>
+  <text x="250" y="499" font-size="13" fill="#59636e">(empty)</text>
+  <text x="30" y="526" font-size="14" fill="#1f2328">rest</text>
+  <text x="130" y="526" font-size="12" fill="#59636e">plain v1 fields</text>
+  <rect x="250" y="509" width="121" height="23" rx="4" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="310.5" y="525" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">01 01 00 00</text>
+  <text x="520" y="290" font-size="13" fill="#1f2328">strings: the table "thi" (t, h, i),</text>
+  <text x="520" y="312" font-size="13" fill="#1f2328">then the UTF-16 lengths 1 and 2:</text>
+  <text x="520" y="334" font-size="13" fill="#1f2328">"t" is the root name, "hi" the text.</text>
+  <text x="520" y="378" font-size="13" fill="#1f2328">rest: client count, struct count,</text>
+  <text x="520" y="400" font-size="13" fill="#1f2328">the clock, the empty delete set.</text>
+  <text x="520" y="444" font-size="13" fill="#1f2328">One struct: v2 is bigger.</text>
+  <text x="520" y="466" font-size="13" fill="#1f2328">Thousands of structs: runs of equal</text>
+  <text x="520" y="488" font-size="13" fill="#1f2328">values (same client, info, clock</text>
+  <text x="520" y="510" font-size="13" fill="#1f2328">step) collapse to a value and a count.</text>
+</svg>

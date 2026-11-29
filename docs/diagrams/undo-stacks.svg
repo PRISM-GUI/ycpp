@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="562" viewBox="0 0 860 562" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="859" height="561" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The undo and redo stacks over a sequence of edits</text>
+<text x="430" y="58" text-anchor="middle" font-size="13" fill="#59636e">capture_timeout = 500 ms; the newest step is on the right of each stack</text>
+<text x="30" y="92" font-size="14" font-weight="600" fill="#1f2328">action</text>
+<text x="320" y="92" font-size="14" font-weight="600" fill="#1f2328">text</text>
+<text x="440" y="92" font-size="14" font-weight="600" fill="#1f2328">undo stack</text>
+<text x="650" y="92" font-size="14" font-weight="600" fill="#1f2328">redo stack</text>
+<line x1="30" y1="100" x2="830" y2="100" stroke="#d0d7de"/>
+<text x="30" y="126" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text.insert(0, "a")</text>
+<text x="320" y="131" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"a"</text>
+<rect x="440" y="112" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="462.0" y="132" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">a</text>
+<text x="650" y="132" font-size="13" fill="#59636e">empty</text>
+<rect x="20" y="160" width="820" height="56" fill="#f6f8fa"/>
+<text x="30" y="182" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text.insert(1, "b")</text>
+<text x="30" y="202" font-size="13" fill="#59636e">50 ms later: folded in</text>
+<text x="320" y="187" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"ab"</text>
+<rect x="440" y="168" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="462.0" y="188" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ab</text>
+<text x="650" y="188" font-size="13" fill="#59636e">empty</text>
+<text x="30" y="238" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text.insert(2, "c")</text>
+<text x="30" y="258" font-size="13" fill="#59636e">2 s later: a new step</text>
+<text x="320" y="243" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"abc"</text>
+<rect x="440" y="224" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="462.0" y="244" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ab</text>
+<rect x="492" y="224" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="514.0" y="244" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">c</text>
+<text x="650" y="244" font-size="13" fill="#59636e">empty</text>
+<rect x="20" y="272" width="820" height="56" fill="#f6f8fa"/>
+<text x="30" y="294" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">undo()</text>
+<text x="320" y="299" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"ab"</text>
+<rect x="440" y="280" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="462.0" y="300" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ab</text>
+<rect x="650" y="280" width="44" height="30" rx="5" fill="#fbefff" stroke="#8250df"/>
+<text x="672.0" y="300" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">c</text>
+<text x="30" y="350" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">undo()</text>
+<text x="320" y="355" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">""</text>
+<text x="440" y="356" font-size="13" fill="#59636e">empty</text>
+<rect x="650" y="336" width="44" height="30" rx="5" fill="#fbefff" stroke="#8250df"/>
+<text x="672.0" y="356" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">c</text>
+<rect x="702" y="336" width="44" height="30" rx="5" fill="#fbefff" stroke="#8250df"/>
+<text x="724.0" y="356" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ab</text>
+<rect x="20" y="384" width="820" height="56" fill="#f6f8fa"/>
+<text x="30" y="406" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">redo()</text>
+<text x="320" y="411" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"ab"</text>
+<rect x="440" y="392" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="462.0" y="412" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ab</text>
+<rect x="650" y="392" width="44" height="30" rx="5" fill="#fbefff" stroke="#8250df"/>
+<text x="672.0" y="412" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">c</text>
+<text x="30" y="462" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text.insert(2, "x")</text>
+<text x="30" y="482" font-size="13" fill="#cf222e">2 s later; a new edit clears redo</text>
+<text x="320" y="467" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"abx"</text>
+<rect x="440" y="448" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="462.0" y="468" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ab</text>
+<rect x="492" y="448" width="44" height="30" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+<text x="514.0" y="468" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">x</text>
+<text x="650" y="468" font-size="13" fill="#59636e">empty</text>
+<text x="30" y="522" font-size="13" fill="#59636e">An undo moves one step to the redo stack; a redo moves it back. Edits close together share one step.</text>
+</svg>

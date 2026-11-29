@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="859" height="439" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The string "a", grinning face, "b": stored as UTF-8, counted in UTF-16</text>
+
+  <!-- row labels -->
+  <text x="30" y="94" font-size="14" font-weight="600" fill="#1f2328">characters</text>
+  <text x="30" y="164" font-size="14" font-weight="600" fill="#1f2328">UTF-8 bytes</text>
+  <text x="30" y="182" font-size="13" fill="#59636e">how it is stored</text>
+  <text x="30" y="244" font-size="14" font-weight="600" fill="#1f2328">UTF-16 units</text>
+  <text x="30" y="262" font-size="13" fill="#59636e">what positions count</text>
+
+  <!-- characters -->
+  <rect x="200" y="66" width="70" height="44" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="235" y="94" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">a</text>
+  <rect x="270" y="66" width="280" height="44" rx="4" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="410" y="94" text-anchor="middle" font-size="14" fill="#1f2328">U+1F600 grinning face</text>
+  <rect x="550" y="66" width="70" height="44" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="585" y="94" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">b</text>
+
+  <!-- utf-8 -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#1f2328" text-anchor="middle">
+    <rect x="200" y="140" width="70" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="235" y="168">61</text>
+    <rect x="270" y="140" width="70" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="305" y="168">F0</text>
+    <rect x="340" y="140" width="70" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="375" y="168">9F</text>
+    <rect x="410" y="140" width="70" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="445" y="168">98</text>
+    <rect x="480" y="140" width="70" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="515" y="168">80</text>
+    <rect x="550" y="140" width="70" height="44" fill="#ffffff" stroke="#57606a"/>
+    <text x="585" y="168">62</text>
+  </g>
+  <text x="640" y="168" font-size="13" fill="#59636e">6 bytes</text>
+
+  <!-- utf-16 -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#1f2328" text-anchor="middle">
+    <rect x="200" y="220" width="70" height="44" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="235" y="248">0061</text>
+    <rect x="270" y="220" width="140" height="44" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="340" y="248">D83D</text>
+    <rect x="410" y="220" width="140" height="44" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="480" y="248">DE00</text>
+    <rect x="550" y="220" width="70" height="44" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="585" y="248">0062</text>
+  </g>
+  <text x="640" y="248" font-size="13" fill="#59636e">length() == 4</text>
+
+  <!-- positions -->
+  <text x="30" y="318" font-size="14" font-weight="600" fill="#1f2328">positions</text>
+  <line x1="200" y1="276" x2="200" y2="300" stroke="#1a7f37" stroke-width="2"/>
+  <text x="200" y="320" text-anchor="middle" font-size="14" fill="#1a7f37">0</text>
+  <line x1="270" y1="276" x2="270" y2="300" stroke="#1a7f37" stroke-width="2"/>
+  <text x="270" y="320" text-anchor="middle" font-size="14" fill="#1a7f37">1</text>
+  <line x1="410" y1="276" x2="410" y2="300" stroke="#cf222e" stroke-width="2"/>
+  <text x="410" y="320" text-anchor="middle" font-size="14" fill="#cf222e">2</text>
+  <line x1="550" y1="276" x2="550" y2="300" stroke="#1a7f37" stroke-width="2"/>
+  <text x="550" y="320" text-anchor="middle" font-size="14" fill="#1a7f37">3</text>
+  <line x1="620" y1="276" x2="620" y2="300" stroke="#1a7f37" stroke-width="2"/>
+  <text x="620" y="320" text-anchor="middle" font-size="14" fill="#1a7f37">4</text>
+
+  <rect x="200" y="346" width="620" height="72" rx="8" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="216" y="370" font-size="13" fill="#1f2328">Position 2 falls between the two halves of the emoji. Never edit there.</text>
+  <text x="216" y="390" font-size="13" fill="#1f2328">Splitting there turns both halves into U+FFFD, as it does in Yjs.</text>
+  <text x="216" y="408" font-size="13" fill="#59636e">To delete the emoji: erase(1, 2). To insert after it: insert(3, ...).</text>
+</svg>

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="700" viewBox="0 0 860 700" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="859" height="699" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The life of one transaction</text>
+
+  <g font-size="14" fill="#1f2328" text-anchor="middle">
+    <!-- 1 begin -->
+    <rect x="160" y="60" width="380" height="54" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="350" y="83" font-weight="600">1. begin</text>
+    <text x="350" y="103" font-size="13" fill="#59636e">a write, a transact() guard, or apply_update</text>
+
+    <!-- 2 changes -->
+    <rect x="160" y="136" width="380" height="54" rx="8" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="350" y="159" font-weight="600">2. changes</text>
+    <text x="350" y="179" font-size="13" fill="#59636e">items added, items deleted, keys touched</text>
+
+    <!-- decision -->
+    <polygon points="350,212 470,246 350,280 230,246" fill="#fff1e5" stroke="#bc4c00"/>
+    <text x="350" y="251" font-size="13">anything changed?</text>
+
+    <!-- 3 observers -->
+    <rect x="160" y="302" width="380" height="72" rx="8" fill="#ffffff" stroke="#57606a"/>
+    <text x="350" y="325" font-weight="600">3. observers</text>
+    <text x="350" y="345" font-size="13" fill="#59636e">map, then text, then array, then xml,</text>
+    <text x="350" y="363" font-size="13" fill="#59636e">then deep observers, then the subdocs event</text>
+
+    <!-- 4 undo -->
+    <rect x="160" y="396" width="380" height="54" rx="8" fill="#ffffff" stroke="#57606a"/>
+    <text x="350" y="419" font-weight="600">4. undo managers record it</text>
+    <text x="350" y="439" font-size="13" fill="#59636e">before deleted content is thrown away</text>
+
+    <!-- 5 encode -->
+    <rect x="160" y="472" width="380" height="54" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+    <text x="350" y="495" font-weight="600">5. encode the update</text>
+    <text x="350" y="515" font-size="13" fill="#59636e">only if items were added or deleted</text>
+
+    <!-- 6 gc -->
+    <rect x="160" y="548" width="380" height="54" rx="8" fill="#ffffff" stroke="#57606a"/>
+    <text x="350" y="571" font-weight="600">6. clean up</text>
+    <text x="350" y="591" font-size="13" fill="#59636e">gc deleted content, merge neighbour items</text>
+
+    <!-- 7 on_update -->
+    <rect x="160" y="624" width="380" height="54" rx="8" fill="#fbefff" stroke="#8250df"/>
+    <text x="350" y="647" font-weight="600">7. on_update handlers</text>
+    <text x="350" y="667" font-size="13" fill="#59636e">receive the bytes, once per transaction</text>
+  </g>
+
+  <g stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)">
+    <line x1="350" y1="114" x2="350" y2="134"/>
+    <line x1="350" y1="190" x2="350" y2="210"/>
+    <line x1="350" y1="280" x2="350" y2="300"/>
+    <line x1="350" y1="374" x2="350" y2="394"/>
+    <line x1="350" y1="450" x2="350" y2="470"/>
+    <line x1="350" y1="526" x2="350" y2="546"/>
+    <line x1="350" y1="602" x2="350" y2="622"/>
+    <line x1="470" y1="246" x2="598" y2="246"/>
+  </g>
+  <text x="362" y="296" font-size="13" fill="#59636e">yes</text>
+  <text x="520" y="238" font-size="13" fill="#59636e">no</text>
+
+  <!-- side notes -->
+  <rect x="600" y="214" width="230" height="64" rx="8" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="715" y="240" text-anchor="middle" font-size="13" fill="#1f2328">stop here: no observer,</text>
+  <text x="715" y="260" text-anchor="middle" font-size="13" fill="#1f2328">no update, as in Yjs</text>
+
+  <rect x="600" y="302" width="230" height="110" rx="8" fill="#ffffff" stroke="#57606a" stroke-dasharray="4 3"/>
+  <text x="614" y="326" font-size="13" fill="#1f2328">During steps 3 to 7,</text>
+  <text x="614" y="346" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">doc.origin()</text>
+  <text x="614" y="366" font-size="13" fill="#1f2328">returns the origin passed</text>
+  <text x="614" y="386" font-size="13" fill="#1f2328">to transact().</text>
+
+  <rect x="600" y="430" width="230" height="110" rx="8" fill="#ffffff" stroke="#57606a" stroke-dasharray="4 3"/>
+  <text x="614" y="454" font-size="13" fill="#1f2328">A write made by an observer</text>
+  <text x="614" y="474" font-size="13" fill="#1f2328">opens a new transaction.</text>
+  <text x="614" y="494" font-size="13" fill="#1f2328">It runs through all steps</text>
+  <text x="614" y="514" font-size="13" fill="#1f2328">after this one finishes.</text>
+</svg>

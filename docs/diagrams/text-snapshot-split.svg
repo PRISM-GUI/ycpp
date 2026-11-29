@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="560" viewBox="0 0 860 560" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+  <rect x="1" y="1" width="858" height="558" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">to_delta(snapshot, prev_snapshot): split, walk, merge back</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">Client 1 typed "hello", then " world" (merged into one struct), then deleted "el".</text>
+  <text x="30" y="84" font-size="14" fill="#59636e">prev_snapshot was taken after "hello": state {1: 5}. snapshot is now: state {1: 11}, deleted {1: [1, 3)}.</text>
+  <text x="30" y="122" font-size="14" font-weight="600" fill="#1f2328">1. The store before the read: three structs</text>
+  <rect x="40" y="134" width="46" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="63.0" y="154" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">h</text>
+  <text x="63.0" y="171" font-size="12" fill="#59636e" text-anchor="middle">clock 0</text>
+  <rect x="92" y="134" width="98" height="44" rx="5" fill="#ffebe9" stroke="#cf222e" stroke-dasharray="4 3"/>
+  <text x="141.0" y="154" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">el</text>
+  <text x="141.0" y="171" font-size="12" fill="#59636e" text-anchor="middle">deleted</text>
+  <rect x="196" y="134" width="410" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="401.0" y="154" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">lo world</text>
+  <text x="401.0" y="171" font-size="12" fill="#59636e" text-anchor="middle">clocks 3..10</text>
+  <line x1="297" y1="132" x2="297" y2="186" stroke="#bc4c00" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="305" y="200" font-size="13" fill="#bc4c00">prev_snapshot ends at clock 5, inside "lo world"</text>
+  <text x="30" y="236" font-size="14" font-weight="600" fill="#1f2328">2. split_snapshot_affected_structs: a cut at every snapshot boundary</text>
+  <rect x="40" y="248" width="46" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="63.0" y="268" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">h</text>
+  <text x="63.0" y="285" font-size="12" fill="#59636e" text-anchor="middle">clock 0</text>
+  <rect x="92" y="248" width="98" height="44" rx="5" fill="#ffebe9" stroke="#cf222e" stroke-dasharray="4 3"/>
+  <text x="141.0" y="268" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">el</text>
+  <text x="141.0" y="285" font-size="12" fill="#59636e" text-anchor="middle">deleted</text>
+  <rect x="196" y="248" width="98" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="245.0" y="268" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">lo</text>
+  <text x="245.0" y="285" font-size="12" fill="#59636e" text-anchor="middle">clocks 3..4</text>
+  <rect x="300" y="248" width="306" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="453.0" y="268" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve"> world</text>
+  <text x="453.0" y="285" font-size="12" fill="#59636e" text-anchor="middle">clocks 5..10</text>
+  <text x="30" y="330" font-size="14" font-weight="600" fill="#1f2328">3. The walk asks, per whole item: visible at snapshot? at prev_snapshot?</text>
+  <rect x="40" y="342" width="46" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="63.0" y="362" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">h</text>
+  <text x="63.0" y="379" font-size="12" fill="#59636e" text-anchor="middle">both</text>
+  <rect x="92" y="342" width="98" height="44" rx="5" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="141.0" y="362" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">el</text>
+  <text x="141.0" y="379" font-size="12" fill="#59636e" text-anchor="middle">prev only</text>
+  <rect x="196" y="342" width="98" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="245.0" y="362" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">lo</text>
+  <text x="245.0" y="379" font-size="12" fill="#59636e" text-anchor="middle">both</text>
+  <rect x="300" y="342" width="306" height="44" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="453.0" y="362" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve"> world</text>
+  <text x="453.0" y="379" font-size="12" fill="#59636e" text-anchor="middle">snapshot only</text>
+  <text x="63.0" y="406" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">plain</text>
+  <text x="141.0" y="406" font-size="13" font-weight="600" fill="#cf222e" text-anchor="middle">removed</text>
+  <text x="245.0" y="406" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">plain</text>
+  <text x="453.0" y="406" font-size="13" font-weight="600" fill="#1a7f37" text-anchor="middle">added</text>
+  <text x="30" y="436" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">h | el {ychange: removed} | lo | " world" {ychange: added}</text>
+  <text x="30" y="476" font-size="14" font-weight="600" fill="#1f2328">4. The read ran inside a transaction: its cleanup merges "lo" and " world" back</text>
+  <rect x="40" y="488" width="46" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="63.0" y="508" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">h</text>
+  <text x="63.0" y="525" font-size="12" fill="#59636e" text-anchor="middle">clock 0</text>
+  <rect x="92" y="488" width="98" height="44" rx="5" fill="#ffebe9" stroke="#cf222e" stroke-dasharray="4 3"/>
+  <text x="141.0" y="508" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">el</text>
+  <text x="141.0" y="525" font-size="12" fill="#59636e" text-anchor="middle">deleted</text>
+  <rect x="196" y="488" width="410" height="44" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="401.0" y="508" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle" xml:space="preserve">lo world</text>
+  <text x="401.0" y="525" font-size="12" fill="#59636e" text-anchor="middle">clocks 3..10</text>
+</svg>

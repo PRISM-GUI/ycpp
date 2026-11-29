@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
+  <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/></marker>
+  <marker id="arro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/></marker></defs>
+  <rect x="1" y="1" width="858" height="438" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">Finding index 730 in a list of ten 100-unit items</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">An item list has no random access: the only way to a position is to walk the links.</text>
+  <text x="30" y="104" font-size="15" font-weight="600" fill="#1f2328">Without a marker: walk from the head, adding up lengths</text>
+  <rect x="30" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="66.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">0..99</text>
+  <rect x="110" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="146.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">100..199</text>
+  <rect x="190" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="226.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">200..299</text>
+  <rect x="270" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="306.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">300..399</text>
+  <rect x="350" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="386.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">400..499</text>
+  <rect x="430" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="466.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">500..599</text>
+  <rect x="510" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="546.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">600..699</text>
+  <rect x="590" y="118" width="72" height="40" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="626.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">700..799</text>
+  <rect x="670" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="706.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">800..899</text>
+  <rect x="750" y="118" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="786.0" y="143" font-size="13" fill="#1f2328" text-anchor="middle">900..999</text>
+  <path d="M66.0,166 Q106.0,190 142.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M146.0,166 Q186.0,190 222.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M226.0,166 Q266.0,190 302.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M306.0,166 Q346.0,190 382.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M386.0,166 Q426.0,190 462.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M466.0,166 Q506.0,190 542.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M546.0,166 Q586.0,190 622.0,168" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="30" y="216" font-size="13" fill="#59636e">7 hops. A text edited at many places holds thousands of items, and the walk is O(n) per edit.</text>
+  <line x1="30" y1="238" x2="830" y2="238" stroke="#d0d7de"/>
+  <text x="30" y="270" font-size="15" font-weight="600" fill="#1f2328">With a search marker: start from the nearest remembered position</text>
+  <rect x="30" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="66.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">0..99</text>
+  <rect x="110" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="146.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">100..199</text>
+  <rect x="190" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="226.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">200..299</text>
+  <rect x="270" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="306.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">300..399</text>
+  <rect x="350" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="386.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">400..499</text>
+  <rect x="430" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="466.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">500..599</text>
+  <rect x="510" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="546.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">600..699</text>
+  <rect x="590" y="310" width="72" height="40" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="626.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">700..799</text>
+  <rect x="670" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="706.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">800..899</text>
+  <rect x="750" y="310" width="72" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="786.0" y="335" font-size="13" fill="#1f2328" text-anchor="middle">900..999</text>
+  <path d="M617.0,288 h18 v10 l-9,8 l-9,-8 z" fill="#bc4c00"/>
+  <text x="642.0" y="298" font-size="13" fill="#bc4c00">marker: item 7 starts at 700</text>
+  <text x="30" y="384" font-size="13" fill="#59636e">find_marker picks the marker nearest to 730, re-finds its item by id, and walks from there: 0 hops here.</text>
+  <text x="30" y="406" font-size="13" fill="#59636e">Typing near the last edit always finds a marker a few items away, so an edit costs a few hops, not a walk from the head.</text>
+</svg>

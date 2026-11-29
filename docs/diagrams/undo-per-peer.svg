@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="500" viewBox="0 0 860 500" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="859" height="499" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Undo removes only the local items, by id</text>
+
+  <!-- row 1 -->
+  <text x="30" y="80" font-size="14" font-weight="600" fill="#1f2328">1. Three edits, in this order</text>
+  <rect x="120" y="96" width="180" height="58" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="210" y="120" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">abc</text>
+  <text x="210" y="142" text-anchor="middle" font-size="13" fill="#59636e">local, items 1:0..2</text>
+  <rect x="320" y="96" width="200" height="58" rx="6" fill="#fbefff" stroke="#8250df"/>
+  <text x="420" y="120" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">def</text>
+  <text x="420" y="142" text-anchor="middle" font-size="13" fill="#59636e">peer, items 2:0..2</text>
+  <rect x="540" y="96" width="180" height="58" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="630" y="120" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">ghi</text>
+  <text x="630" y="142" text-anchor="middle" font-size="13" fill="#59636e">local, items 1:3..5</text>
+  <text x="740" y="130" font-size="13" fill="#59636e">text: abcdefghi</text>
+
+  <!-- row 2 -->
+  <text x="30" y="200" font-size="14" font-weight="600" fill="#1f2328">2. What the local undo manager recorded</text>
+  <rect x="120" y="216" width="300" height="70" rx="8" fill="#ffffff" stroke="#1a7f37"/>
+  <text x="136" y="240" font-size="13" font-weight="600" fill="#1f2328">one stack item (inside the capture window)</text>
+  <text x="136" y="262" font-size="13" fill="#1f2328">insertions: client 1, clocks 0 to 5</text>
+  <text x="136" y="278" font-size="13" fill="#59636e">deletions: none</text>
+  <rect x="440" y="216" width="390" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="456" y="240" font-size="13" fill="#1f2328">The peer's update was applied with origin "remote".</text>
+  <text x="456" y="260" font-size="13" fill="#1f2328">That origin is not tracked, so the manager</text>
+  <text x="456" y="278" font-size="13" fill="#1f2328">did not record it.</text>
+
+  <!-- row 3 -->
+  <text x="30" y="336" font-size="14" font-weight="600" fill="#1f2328">3. After undo(): the step's insertions are deleted</text>
+  <rect x="120" y="352" width="180" height="58" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="210" y="376" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#cf222e" text-decoration="line-through">abc</text>
+  <line x1="190" y1="371" x2="230" y2="371" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="210" y="398" text-anchor="middle" font-size="13" fill="#59636e">deleted</text>
+  <rect x="320" y="352" width="200" height="58" rx="6" fill="#fbefff" stroke="#8250df"/>
+  <text x="420" y="376" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">def</text>
+  <text x="420" y="398" text-anchor="middle" font-size="13" fill="#59636e">untouched</text>
+  <rect x="540" y="352" width="180" height="58" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="630" y="376" text-anchor="middle" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#cf222e">ghi</text>
+  <line x1="610" y1="371" x2="650" y2="371" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="630" y="398" text-anchor="middle" font-size="13" fill="#59636e">deleted</text>
+  <text x="740" y="386" font-size="13" fill="#59636e">text: def</text>
+
+  <text x="430" y="450" text-anchor="middle" font-size="14" fill="#1f2328">A step names items by (client, clock). The peer's items have the peer's client id,</text>
+  <text x="430" y="472" text-anchor="middle" font-size="14" fill="#1f2328">so no local undo can touch them. The undo itself is a new edit that peers receive.</text>
+</svg>

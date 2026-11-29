@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" width="860" height="470" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect x="1" y="1" width="858" height="468" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">The layers you can compile out</text>
+  <text x="430" y="60" text-anchor="middle" font-size="13" fill="#59636e">Orange boxes are optional, switched by Meson feature options. A switched-off type is still stored and relayed.</text>
+
+  <!-- optional row 2 -->
+  <rect x="40" y="84" width="250" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="165" y="110" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Xml types</text>
+  <text x="165" y="130" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#bc4c00">-Dxml (auto)</text>
+  <text x="165" y="146" text-anchor="middle" font-size="12" fill="#59636e">needs text and array</text>
+  <rect x="305" y="84" width="250" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="430" y="110" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Relative positions</text>
+  <text x="430" y="130" text-anchor="middle" font-size="12" fill="#bc4c00">built when text or array is on</text>
+  <text x="430" y="146" text-anchor="middle" font-size="12" fill="#59636e">sticky_index, absolute_position</text>
+  <rect x="570" y="84" width="250" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="695" y="110" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Deep observers</text>
+  <text x="695" y="130" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#bc4c00">-Dobserve_deep</text>
+  <text x="695" y="146" text-anchor="middle" font-size="12" fill="#59636e">observe_deep, event paths</text>
+
+  <!-- optional row 1 -->
+  <rect x="40" y="166" width="185" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="132" y="192" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Text</text>
+  <text x="132" y="212" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#bc4c00">-Dtext</text>
+  <rect x="237" y="166" width="185" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="329" y="192" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Array</text>
+  <text x="329" y="212" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#bc4c00">-Darray</text>
+  <rect x="434" y="166" width="185" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="526" y="192" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Subdocuments</text>
+  <text x="526" y="212" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#bc4c00">-Dsubdoc</text>
+  <rect x="631" y="166" width="189" height="70" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="725" y="192" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Undo manager</text>
+  <text x="725" y="212" text-anchor="middle" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#bc4c00">-Dundo</text>
+
+  <!-- core -->
+  <rect x="40" y="252" width="780" height="130" rx="10" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="60" y="278" font-size="15" font-weight="600" fill="#0969da">Always built: the core</text>
+  <g font-size="13" fill="#1f2328">
+    <text x="60" y="304">lib0 encoding, Any, JSON</text>
+    <text x="60" y="326">struct store, integration</text>
+    <text x="60" y="348">delete sets, garbage collection</text>
+    <text x="60" y="370">pending updates</text>
+    <text x="320" y="304">Doc, transactions, Map</text>
+    <text x="320" y="326">v1 and v2 updates, merging</text>
+    <text x="320" y="348">snapshots</text>
+    <text x="320" y="370">text cleanup (runs on every transaction)</text>
+    <text x="620" y="304">sync protocol</text>
+    <text x="620" y="326">awareness</text>
+  </g>
+
+  <!-- compile-time values -->
+  <rect x="40" y="398" width="380" height="54" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="56" y="420" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">-Dmax_any_depth=32</text>
+  <text x="56" y="440" font-size="12" fill="#59636e">deepest value a decoder accepts</text>
+  <rect x="440" y="398" width="380" height="54" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="456" y="420" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">-Dsimd=none|sse4.2|avx2|native</text>
+  <text x="456" y="440" font-size="12" fill="#59636e">UTF-8 kernels; keep none on a board</text>
+</svg>

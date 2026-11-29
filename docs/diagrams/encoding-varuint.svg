@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="438" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">var-uint: the number 300 in two bytes</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">7 bits of value per byte, lowest bits first. The top bit says "another byte follows".</text>
+
+  <!-- 300 in binary -->
+  <text x="30" y="108" font-size="14" fill="#1f2328">300 in binary:</text>
+  <text x="160" y="108" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">1 0010 1100</text>
+  <text x="300" y="108" font-size="14" fill="#59636e">split into 7-bit groups, low group first:</text>
+  <rect x="580" y="88" width="90" height="28" rx="5" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="625" y="107" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0101100</text>
+  <rect x="690" y="88" width="90" height="28" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="735" y="107" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0000010</text>
+  <text x="625" y="134" font-size="13" fill="#59636e" text-anchor="middle">low 7 bits</text>
+  <text x="735" y="134" font-size="13" fill="#59636e" text-anchor="middle">next 7 bits</text>
+
+  <!-- byte 1 -->
+  <text x="30" y="190" font-size="14" font-weight="600" fill="#1f2328">byte 1</text>
+  <rect x="110" y="168" width="40" height="34" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="130" y="190" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">1</text>
+  <rect x="150" y="168" width="200" height="34" rx="4" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="250" y="190" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0 1 0 1 1 0 0</text>
+  <text x="380" y="190" font-size="15" fill="#1f2328">=</text>
+  <text x="400" y="190" font-size="16" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">0xAC</text>
+  <text x="470" y="190" font-size="14" fill="#59636e">continuation bit set: keep reading</text>
+
+  <!-- byte 2 -->
+  <text x="30" y="250" font-size="14" font-weight="600" fill="#1f2328">byte 2</text>
+  <rect x="110" y="228" width="40" height="34" rx="4" fill="#ffffff" stroke="#57606a"/>
+  <text x="130" y="250" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0</text>
+  <rect x="150" y="228" width="200" height="34" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="250" y="250" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0 0 0 0 0 1 0</text>
+  <text x="380" y="250" font-size="15" fill="#1f2328">=</text>
+  <text x="400" y="250" font-size="16" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">0x02</text>
+  <text x="470" y="250" font-size="14" fill="#59636e">no continuation bit: this is the last byte</text>
+
+  <text x="130" y="284" font-size="13" fill="#59636e" text-anchor="middle">bit 7</text>
+  <text x="250" y="284" font-size="13" fill="#59636e" text-anchor="middle">bits 6..0 (value)</text>
+
+  <line x1="30" y1="306" x2="830" y2="306" stroke="#d0d7de"/>
+
+  <!-- var-int -->
+  <text x="30" y="336" font-size="15" font-weight="600" fill="#1f2328">var-int (signed): the first byte gives one value bit to the sign</text>
+  <rect x="110" y="356" width="40" height="34" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="130" y="378" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0</text>
+  <rect x="150" y="356" width="40" height="34" rx="4" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="170" y="378" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">1</text>
+  <rect x="190" y="356" width="160" height="34" rx="4" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="270" y="378" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0 0 0 1 0 1</text>
+  <text x="380" y="378" font-size="15" fill="#1f2328">=</text>
+  <text x="400" y="378" font-size="16" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">0x45</text>
+  <text x="470" y="378" font-size="14" fill="#59636e">is −5: magnitude 5, sign bit set</text>
+  <text x="130" y="412" font-size="13" fill="#59636e" text-anchor="middle">more</text>
+  <text x="170" y="412" font-size="13" fill="#59636e" text-anchor="middle">sign</text>
+  <text x="270" y="412" font-size="13" fill="#59636e" text-anchor="middle">6 value bits</text>
+  <text x="470" y="412" font-size="13" fill="#59636e">0x40 alone is −0, which lib0 really writes.</text>
+</svg>

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="438" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">A delete set: deleted clocks, as ranges per client</text>
+
+  <!-- client 1 cells -->
+  <text x="30" y="83" font-size="14" font-weight="600" fill="#1f2328">client 1</text>
+  <g stroke-width="1">
+    <rect x="130" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="174" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="218" y="60" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="262" y="60" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="306" y="60" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="350" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="394" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="438" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="482" y="60" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="526" y="60" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="570" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="614" y="60" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="152" y="83">0</text><text x="196" y="83">1</text><text x="240" y="83">2</text><text x="284" y="83">3</text>
+    <text x="328" y="83">4</text><text x="372" y="83">5</text><text x="416" y="83">6</text><text x="460" y="83">7</text>
+    <text x="504" y="83">8</text><text x="548" y="83">9</text><text x="592" y="83">10</text><text x="636" y="83">11</text>
+  </g>
+  <path d="M218,104 L218,112 L350,112 L350,104" fill="none" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="284" y="130" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#cf222e">{clock 2, len 3}</text>
+  <path d="M482,104 L482,112 L570,112 L570,104" fill="none" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="526" y="130" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#cf222e">{clock 8, len 2}</text>
+
+  <!-- client 2 cells -->
+  <text x="30" y="181" font-size="14" font-weight="600" fill="#1f2328">client 2</text>
+  <g stroke-width="1">
+    <rect x="130" y="158" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="174" y="158" width="44" height="36" fill="#ffebe9" stroke="#cf222e"/>
+    <rect x="218" y="158" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+    <rect x="262" y="158" width="44" height="36" fill="#ddf4ff" stroke="#0969da"/>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="152" y="181">0</text><text x="196" y="181">1</text><text x="240" y="181">2</text><text x="284" y="181">3</text>
+  </g>
+  <path d="M130,202 L130,210 L218,210 L218,202" fill="none" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="174" y="228" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#cf222e">{clock 0, len 2}</text>
+
+  <rect x="690" y="60" width="140" height="58" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="704" y="72" width="16" height="14" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="728" y="84" font-size="13" fill="#1f2328">alive</text>
+  <rect x="704" y="94" width="16" height="14" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="728" y="106" font-size="13" fill="#1f2328">deleted</text>
+
+  <!-- encoding -->
+  <text x="30" y="276" font-size="14" font-weight="600" fill="#1f2328">On the wire (v1): every number is a varint, clients in descending order</text>
+  <g font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">
+    <rect x="30" y="292" width="44" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/><text x="52" y="315">2</text>
+    <rect x="90" y="292" width="44" height="36" rx="4" fill="#fbefff" stroke="#8250df"/><text x="112" y="315">2</text>
+    <rect x="134" y="292" width="44" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/><text x="156" y="315">1</text>
+    <rect x="178" y="292" width="44" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="200" y="315">0</text>
+    <rect x="222" y="292" width="44" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="244" y="315">2</text>
+    <rect x="282" y="292" width="44" height="36" rx="4" fill="#fbefff" stroke="#8250df"/><text x="304" y="315">1</text>
+    <rect x="326" y="292" width="44" height="36" rx="4" fill="#f6f8fa" stroke="#57606a"/><text x="348" y="315">2</text>
+    <rect x="370" y="292" width="44" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="392" y="315">2</text>
+    <rect x="414" y="292" width="44" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="436" y="315">3</text>
+    <rect x="458" y="292" width="44" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="480" y="315">8</text>
+    <rect x="502" y="292" width="44" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="524" y="315">2</text>
+  </g>
+  <g font-size="13" fill="#59636e" text-anchor="middle">
+    <text x="52" y="350">clients</text>
+    <text x="112" y="350">client</text>
+    <text x="156" y="350">ranges</text>
+    <text x="222" y="350">clock, len</text>
+    <text x="304" y="350">client</text>
+    <text x="348" y="350">ranges</text>
+    <text x="458" y="350">clock, len, clock, len</text>
+  </g>
+
+  <g font-size="13" fill="#59636e">
+    <text x="30" y="392">Ranges are kept sorted and merged per client. Adding {clock 5, len 3} to client 1 would touch both</text>
+    <text x="30" y="412">ranges, and the three would become one: {clock 2, len 8}.</text>
+  </g>
+</svg>

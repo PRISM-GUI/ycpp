@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="470" viewBox="0 0 860 470" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+  <rect x="1" y="1" width="858" height="468" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">The differential tests: real Yjs records, ycpp replays, bytes must match</text>
+  <rect x="30" y="70" width="240" height="170" rx="8" fill="#fbefff" stroke="#8250df"/>
+  <text x="44" y="94" font-size="15" font-weight="600" fill="#1f2328">1. Record (Node)</text>
+  <text x="44" y="118" font-size="13" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">tests/differential/gen_*.mjs</text>
+  <text x="44" y="138" font-size="13" fill="#1f2328">real Yjs 13.6.33,</text>
+  <text x="44" y="158" font-size="13" fill="#1f2328">pinned in package.json.</text>
+  <text x="44" y="178" font-size="13" fill="#1f2328">Random peers edit and sync;</text>
+  <text x="44" y="198" font-size="13" fill="#1f2328">every update is captured.</text>
+  <rect x="310" y="70" width="240" height="170" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="324" y="94" font-size="15" font-weight="600" fill="#1f2328">2. Fixture (in git)</text>
+  <text x="324" y="118" font-size="13" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">tests/fixtures/*.json</text>
+  <text x="324" y="138" font-size="13" fill="#1f2328">the updates, as hex;</text>
+  <text x="324" y="158" font-size="13" fill="#1f2328">Yjs's final state bytes,</text>
+  <text x="324" y="178" font-size="13" fill="#1f2328">state vector and JSON;</text>
+  <text x="324" y="198" font-size="13" fill="#1f2328">deltas for text steps.</text>
+  <rect x="590" y="70" width="240" height="170" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="604" y="94" font-size="15" font-weight="600" fill="#1f2328">3. Replay (C++)</text>
+  <text x="604" y="118" font-size="13" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">tests/test_*.cpp</text>
+  <text x="604" y="138" font-size="13" fill="#1f2328">a ycpp Doc with the same</text>
+  <text x="604" y="158" font-size="13" fill="#1f2328">client id applies each</text>
+  <text x="604" y="178" font-size="13" fill="#1f2328">update in the same order.</text>
+  <text x="604" y="198" font-size="13" fill="#1f2328">doctest, run by meson test.</text>
+  <line x1="272" y1="155" x2="306" y2="155" stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="552" y1="155" x2="586" y2="155" stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>
+  <path d="M710,242 L710,280" stroke="#57606a" stroke-width="2" fill="none" marker-end="url(#arr)"/>
+  <rect x="310" y="284" width="520" height="104" rx="8" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="324" y="308" font-size="15" font-weight="600" fill="#1f2328">4. Compare</text>
+  <text x="324" y="332" font-size="13" fill="#1f2328">encode_state_as_update() == Yjs's bytes, byte for byte</text>
+  <text x="324" y="354" font-size="13" fill="#1f2328">state vector == Yjs's, to_json() == Yjs's</text>
+  <text x="324" y="376" font-size="13" fill="#1f2328">text fixtures: to_string(), length() and the delta of every step</text>
+  <path d="M420,240 C420,262 420,262 420,280" stroke="#57606a" stroke-width="2" fill="none" marker-end="url(#arr)"/>
+  <text x="430" y="266" font-size="12" fill="#59636e">expected values</text>
+  <rect x="30" y="284" width="250" height="104" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="308" font-size="15" font-weight="600" fill="#1f2328">Also: shuffled order</text>
+  <text x="44" y="332" font-size="13" fill="#1f2328">The same updates in random</text>
+  <text x="44" y="354" font-size="13" fill="#1f2328">order must converge: same</text>
+  <text x="44" y="376" font-size="13" fill="#1f2328">state vector and JSON.</text>
+  <text x="30" y="424" font-size="13" fill="#59636e">Only the recorded order must give Yjs's exact bytes: Yjs itself writes different structs for a different</text>
+  <text x="30" y="446" font-size="13" fill="#59636e">delivery order (a deleted type's children become GC or stay deleted depending on what arrived first).</text>
+</svg>

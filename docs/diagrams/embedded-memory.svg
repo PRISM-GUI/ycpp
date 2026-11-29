@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 480" width="860" height="480" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="em-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="em-arrow-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="478" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Where the memory comes from</text>
+  <text x="430" y="60" text-anchor="middle" font-size="13" fill="#59636e">ycpp::Doc doc(client_id, gc, &amp;pool): the document's data lives in your resource.</text>
+
+  <rect x="40" y="90" width="220" height="110" rx="10" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="150" y="118" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">your resource</text>
+  <text x="150" y="142" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">std::pmr::</text>
+  <text x="150" y="160" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">memory_resource*</text>
+  <text x="150" y="186" text-anchor="middle" font-size="12" fill="#59636e">a pool, an arena, a counter</text>
+
+  <rect x="340" y="84" width="480" height="232" rx="10" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="360" y="110" font-size="15" font-weight="600" fill="#0969da">Doc</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="360" y="124" width="215" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="372" y="148">struct store (items per client)</text>
+    <rect x="585" y="124" width="215" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="597" y="148">key pool (map keys, names)</text>
+    <rect x="360" y="170" width="215" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="372" y="194">item lists, search markers</text>
+    <rect x="585" y="170" width="215" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="597" y="194">delete set</text>
+    <rect x="360" y="216" width="215" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="372" y="240">pending structs and deletes</text>
+    <rect x="585" y="216" width="215" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="597" y="240">transaction scratch</text>
+    <rect x="360" y="262" width="440" height="38" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="372" y="286">observer event payloads, decoding buffers of apply_update</text>
+  </g>
+  <line x1="260" y1="145" x2="336" y2="145" stroke="#1a7f37" stroke-width="2.5" marker-end="url(#em-arrow)"/>
+
+  <rect x="40" y="226" width="220" height="90" rx="10" fill="#f6f8fa" stroke="#1a7f37" stroke-dasharray="5 3"/>
+  <text x="150" y="250" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2328">also take a resource</text>
+  <text x="150" y="272" text-anchor="middle" font-size="12" fill="#1f2328">Encoder, Decoder, Awareness,</text>
+  <text x="150" y="290" text-anchor="middle" font-size="12" fill="#1f2328">StateVector, Snapshot, decoders</text>
+  <line x1="150" y1="200" x2="150" y2="222" stroke="#1a7f37" stroke-width="2" marker-end="url(#em-arrow)"/>
+
+  <rect x="340" y="346" width="480" height="104" rx="10" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="360" y="372" font-size="15" font-weight="600" fill="#bc4c00">global heap (operator new)</text>
+  <text x="360" y="396" font-size="13" fill="#1f2328">vectors and strings a call returns: encode_state_as_update(), to_json()</text>
+  <text x="360" y="418" font-size="13" fill="#1f2328">a small header per shared type, the document's lifetime block</text>
+  <text x="360" y="440" font-size="13" fill="#59636e">so a board still needs a working operator new</text>
+  <rect x="40" y="346" width="220" height="104" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="150" y="372" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2328">out of memory</text>
+  <text x="150" y="396" text-anchor="middle" font-size="12" fill="#1f2328">aborts, like the rest of the</text>
+  <text x="150" y="414" text-anchor="middle" font-size="12" fill="#1f2328">standard library without</text>
+  <text x="150" y="432" text-anchor="middle" font-size="12" fill="#1f2328">exceptions: no rollback</text>
+</svg>

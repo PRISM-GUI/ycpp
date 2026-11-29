@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="500" viewBox="0 0 860 500" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="498" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="34" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">A local write, from map.set to on_update</text>
+
+  <!-- row 1 -->
+  <g font-size="13" fill="#1f2328">
+    <rect x="30" y="62" width="185" height="80" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="122" y="86" text-anchor="middle" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">map.set("k", 1)</text>
+    <text x="122" y="108" text-anchor="middle" fill="#59636e">MapRef::set checks the key</text>
+    <text x="122" y="127" text-anchor="middle" fill="#59636e">and the value</text>
+
+    <rect x="235" y="62" width="185" height="80" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="327" y="86" text-anchor="middle" font-size="14" font-weight="600">Doc::local_set</text>
+    <text x="327" y="108" text-anchor="middle" fill="#59636e">begin_local(): open or</text>
+    <text x="327" y="127" text-anchor="middle" fill="#59636e">join a transaction</text>
+
+    <rect x="440" y="62" width="185" height="80" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="532" y="86" text-anchor="middle" font-size="14" font-weight="600">Build an Item</text>
+    <text x="532" y="108" text-anchor="middle" fill="#59636e">next clock of our client,</text>
+    <text x="532" y="127" text-anchor="middle" fill="#59636e">origin = the old value</text>
+
+    <rect x="645" y="62" width="185" height="80" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="737" y="86" text-anchor="middle" font-size="14" font-weight="600">Doc::integrate</text>
+    <text x="737" y="108" text-anchor="middle" fill="#59636e">link it into the key chain,</text>
+    <text x="737" y="127" text-anchor="middle" fill="#59636e">delete the old value</text>
+  </g>
+  <line x1="215" y1="102" x2="233" y2="102" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="420" y1="102" x2="438" y2="102" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="625" y1="102" x2="643" y2="102" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- the item card -->
+  <line x1="532" y1="142" x2="532" y2="170" stroke="#0969da" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect x="290" y="172" width="460" height="148" rx="6" fill="#ffffff" stroke="#0969da"/>
+  <g font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" xml:space="preserve">
+    <text x="306" y="194">Item {</text>
+    <text x="306" y="212">  id         = {1, 7}</text>
+    <text x="306" y="230">  origin     = {2, 4}</text>
+    <text x="306" y="248">  parent     = root "m"</text>
+    <text x="306" y="266">  parent_sub = "k"</text>
+    <text x="306" y="284">  content    = ContentAny{1}</text>
+    <text x="306" y="302">}</text>
+  </g>
+  <g font-size="13" fill="#59636e">
+    <text x="540" y="212">client 1's next clock</text>
+    <text x="540" y="230">the item "k" held so far</text>
+  </g>
+
+  <!-- to row 2 -->
+  <path d="M830,102 L845,102 L845,340 L122,340 L122,358" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- row 2 -->
+  <g font-size="13" fill="#1f2328">
+    <rect x="30" y="360" width="185" height="80" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="122" y="384" text-anchor="middle" font-size="14" font-weight="600">Doc::finish_local</text>
+    <text x="122" y="406" text-anchor="middle" fill="#59636e">outermost write? clean up</text>
+    <text x="122" y="425" text-anchor="middle" fill="#59636e">(a guard waits for commit)</text>
+
+    <rect x="235" y="360" width="185" height="80" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="327" y="384" text-anchor="middle" font-size="14" font-weight="600">run_cleanup</text>
+    <text x="327" y="406" text-anchor="middle" fill="#59636e">observers fire</text>
+    <text x="327" y="425" text-anchor="middle" fill="#59636e">with their events</text>
+
+    <rect x="440" y="360" width="185" height="80" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="532" y="384" text-anchor="middle" font-size="14" font-weight="600">finish_cleanup</text>
+    <text x="532" y="406" text-anchor="middle" fill="#59636e">encode the update,</text>
+    <text x="532" y="425" text-anchor="middle" fill="#59636e">then GC and merge</text>
+
+    <rect x="645" y="360" width="185" height="80" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="737" y="384" text-anchor="middle" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">on_update(bytes)</text>
+    <text x="737" y="406" text-anchor="middle" fill="#59636e">the app sends them</text>
+    <text x="737" y="425" text-anchor="middle" fill="#59636e">to its peers</text>
+  </g>
+  <line x1="215" y1="400" x2="233" y2="400" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="420" y1="400" x2="438" y2="400" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="625" y1="400" x2="643" y2="400" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <text x="430" y="474" text-anchor="middle" font-size="13" fill="#59636e">Local and remote items go through the same integrate(). A local item already sits where its origins say.</text>
+</svg>

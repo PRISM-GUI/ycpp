@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="620" viewBox="0 0 860 620" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="618" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="34" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">ycpp, layer by layer</text>
+
+  <!-- band 1: protocols and tools -->
+  <rect x="30" y="52" width="800" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="86" font-size="14" font-weight="600" fill="#1f2328">Protocols, tools</text>
+  <text x="44" y="106" font-size="13" fill="#59636e">on top of a Doc</text>
+  <g font-size="13">
+    <rect x="190" y="62" width="152" height="56" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="266" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">sync · awareness</text>
+    <text x="266" y="104" text-anchor="middle" fill="#59636e">y-protocols messages</text>
+    <rect x="352" y="62" width="152" height="56" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="428" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">undo_manager</text>
+    <text x="428" y="104" text-anchor="middle" fill="#59636e">undo and redo</text>
+    <rect x="514" y="62" width="152" height="56" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="590" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">snapshot</text>
+    <text x="590" y="104" text-anchor="middle" fill="#59636e">a past state</text>
+    <rect x="676" y="62" width="152" height="56" rx="6" fill="#fbefff" stroke="#8250df"/>
+    <text x="752" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">relative_position</text>
+    <text x="752" y="104" text-anchor="middle" fill="#59636e">sticky indexes</text>
+  </g>
+
+  <!-- band 2: shared types -->
+  <rect x="30" y="138" width="800" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="172" font-size="14" font-weight="600" fill="#1f2328">Shared types</text>
+  <text x="44" y="192" font-size="13" fill="#59636e">cheap handles</text>
+  <g font-size="13">
+    <rect x="190" y="148" width="152" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="266" y="170" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">map</text>
+    <text x="266" y="190" text-anchor="middle" fill="#59636e">MapRef</text>
+    <rect x="352" y="148" width="152" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="428" y="170" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">array</text>
+    <text x="428" y="190" text-anchor="middle" fill="#59636e">ArrayRef</text>
+    <rect x="514" y="148" width="152" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="590" y="170" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text</text>
+    <text x="590" y="190" text-anchor="middle" fill="#59636e">TextRef</text>
+    <rect x="676" y="148" width="152" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="752" y="170" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">xml · subdoc</text>
+    <text x="752" y="190" text-anchor="middle" fill="#59636e">Xml*Ref, ContentDoc</text>
+  </g>
+
+  <!-- band 3: document -->
+  <rect x="30" y="224" width="800" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="258" font-size="14" font-weight="600" fill="#1f2328">Document</text>
+  <text x="44" y="278" font-size="13" fill="#59636e">transactions</text>
+  <g font-size="13">
+    <rect x="190" y="234" width="314" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="347" y="256" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">doc.hpp · doc.cpp</text>
+    <text x="347" y="276" text-anchor="middle" fill="#59636e">apply, transactions, observers, cleanup</text>
+    <rect x="514" y="234" width="152" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="590" y="256" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">sequence.cpp</text>
+    <text x="590" y="276" text-anchor="middle" fill="#59636e">list core, markers</text>
+    <rect x="676" y="234" width="152" height="56" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="752" y="256" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">text_cleanup</text>
+    <text x="752" y="276" text-anchor="middle" fill="#59636e">format cleanup</text>
+  </g>
+
+  <!-- band 4: integration -->
+  <rect x="30" y="310" width="800" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="344" font-size="14" font-weight="600" fill="#1f2328">Integration</text>
+  <text x="44" y="364" font-size="13" fill="#59636e">the CRDT itself</text>
+  <g font-size="13">
+    <rect x="190" y="320" width="638" height="56" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="509" y="342" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">integrate.cpp</text>
+    <text x="509" y="362" text-anchor="middle" fill="#59636e">YATA ordering · split · delete · garbage collect · merge after a transaction</text>
+  </g>
+
+  <!-- band 5: store and items -->
+  <rect x="30" y="396" width="800" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="430" font-size="14" font-weight="600" fill="#1f2328">Store, items</text>
+  <text x="44" y="450" font-size="13" fill="#59636e">the data model</text>
+  <g font-size="13">
+    <rect x="190" y="406" width="120" height="56" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="250" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">id · item</text>
+    <text x="250" y="448" text-anchor="middle" fill="#59636e">ID, Item, Gc</text>
+    <rect x="320" y="406" width="120" height="56" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="380" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">content</text>
+    <text x="380" y="448" text-anchor="middle" fill="#59636e">payload kinds</text>
+    <rect x="450" y="406" width="120" height="56" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="510" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">store</text>
+    <text x="510" y="448" text-anchor="middle" fill="#59636e">per-client lists</text>
+    <rect x="580" y="406" width="120" height="56" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="640" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">delete_set</text>
+    <text x="640" y="448" text-anchor="middle" fill="#59636e">+ state_vector</text>
+    <rect x="710" y="406" width="118" height="56" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="769" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">index</text>
+    <text x="769" y="448" text-anchor="middle" fill="#59636e">KeyPool, IdSet</text>
+  </g>
+
+  <!-- band 6: encoding -->
+  <rect x="30" y="482" width="800" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="516" font-size="14" font-weight="600" fill="#1f2328">Encoding</text>
+  <text x="44" y="536" font-size="13" fill="#59636e">bytes and values</text>
+  <g font-size="13">
+    <rect x="190" y="492" width="152" height="56" rx="6" fill="#ffffff" stroke="#57606a"/>
+    <text x="266" y="514" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">encoding</text>
+    <text x="266" y="534" text-anchor="middle" fill="#59636e">lib0 varints</text>
+    <rect x="352" y="492" width="152" height="56" rx="6" fill="#ffffff" stroke="#57606a"/>
+    <text x="428" y="514" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">any · json_parse</text>
+    <text x="428" y="534" text-anchor="middle" fill="#59636e">lib0 Any values</text>
+    <rect x="514" y="492" width="152" height="56" rx="6" fill="#ffffff" stroke="#57606a"/>
+    <text x="590" y="514" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">utf8</text>
+    <text x="590" y="534" text-anchor="middle" fill="#59636e">UTF-16 counting</text>
+    <rect x="676" y="492" width="152" height="56" rx="6" fill="#ffffff" stroke="#57606a"/>
+    <text x="752" y="514" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">update · update_v2</text>
+    <text x="752" y="534" text-anchor="middle" fill="#59636e">structs ↔ bytes</text>
+  </g>
+
+  <text x="430" y="594" text-anchor="middle" font-size="13" fill="#59636e">Each layer builds on the ones below it. Headers in include/ycpp/, sources in src/.</text>
+</svg>

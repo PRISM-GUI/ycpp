@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="430" viewBox="0 0 860 430" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+  <rect x="1" y="1" width="858" height="428" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">Finding the struct that holds ID (2, 57)</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">StructStore::locate, used for every origin, parent and delete lookup.</text>
+  <rect x="30" y="86" width="800" height="40" rx="6" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="46" y="111" font-size="14" fill="#1f2328">0. Hint: is it the struct the last lookup found, or the one after it? Then done, no search at all.</text>
+  <text x="30" y="150" font-size="15" font-weight="600" fill="#1f2328">1. Client id to block: an open-addressed hash table</text>
+  <rect x="30" y="184" width="40" height="34" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="50" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle"></text>
+  <rect x="74" y="184" width="40" height="34" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="94" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">3</text>
+  <rect x="118" y="184" width="40" height="34" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="138" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle"></text>
+  <rect x="162" y="184" width="40" height="34" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="182" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">1</text>
+  <rect x="206" y="184" width="40" height="34" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="226" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0</text>
+  <rect x="250" y="184" width="40" height="34" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="270" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle"></text>
+  <rect x="294" y="184" width="40" height="34" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="314" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle"></text>
+  <rect x="338" y="184" width="40" height="34" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="358" y="206" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle"></text>
+  <text x="30" y="238" font-size="12" fill="#59636e">slot = hash(2) mod 8 holds block index 1</text>
+  <rect x="450" y="184" width="88" height="34" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="494" y="206" font-size="13" fill="#1f2328" text-anchor="middle">client 7</text>
+  <text x="494" y="236" font-size="12" fill="#59636e" text-anchor="middle">block 0</text>
+  <rect x="546" y="184" width="88" height="34" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="590" y="206" font-size="13" fill="#1f2328" text-anchor="middle">client 2</text>
+  <text x="590" y="236" font-size="12" fill="#59636e" text-anchor="middle">block 1</text>
+  <rect x="642" y="184" width="88" height="34" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="686" y="206" font-size="13" fill="#1f2328" text-anchor="middle">client 9</text>
+  <text x="686" y="236" font-size="12" fill="#59636e" text-anchor="middle">block 2</text>
+  <rect x="738" y="184" width="88" height="34" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="782" y="206" font-size="13" fill="#1f2328" text-anchor="middle">client 4</text>
+  <text x="782" y="236" font-size="12" fill="#59636e" text-anchor="middle">block 3</text>
+  <path d="M182,184 C200,160 560,160 590,182" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="450" y="258" font-size="12" fill="#59636e">blocks stay in arrival order, so a hostile client order costs no shifting</text>
+  <text x="30" y="290" font-size="15" font-weight="600" fill="#1f2328">2. Clock to struct: binary search on start clocks inside client 2's block</text>
+  <rect x="30" y="304" width="106" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="83" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">0..11</text>
+  <rect x="144" y="304" width="106" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="197" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">12..29</text>
+  <rect x="258" y="304" width="106" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="311" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">30..30</text>
+  <rect x="372" y="304" width="106" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="425" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">31..49</text>
+  <rect x="486" y="304" width="106" height="40" rx="5" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="539" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">50..59</text>
+  <rect x="600" y="304" width="106" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="653" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">60..63</text>
+  <rect x="714" y="304" width="106" height="40" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="767" y="329" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328" text-anchor="middle">64..89</text>
+  <text x="486" y="364" font-size="13" fill="#1a7f37" text-anchor="middle">57 is inside 50..59</text>
+  <text x="30" y="396" font-size="13" fill="#1f2328">The block stores slot numbers, so the answer is a slot: a stable address in the struct arena. O(log n) per lookup.</text>
+</svg>

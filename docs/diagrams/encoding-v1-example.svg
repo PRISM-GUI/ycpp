@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="560" viewBox="0 0 860 560" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect x="1" y="1" width="858" height="558" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="30" y="40" font-size="18" font-weight="600" fill="#1f2328">A v1 update, byte by byte</text>
+  <text x="30" y="64" font-size="14" fill="#59636e">Client 1 typed "hi!" into the root text "t", then deleted the "h". Yjs encodes the state in 20 bytes:</text>
+  <text x="30" y="90" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">01 02 01 00 01 01 01 74 01 84 01 00 02 69 21 01 01 01 00 01</text>
+  <rect x="30" y="116" width="800" height="104" rx="6" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="814" y="136" font-size="13" font-weight="600" fill="#0969da" text-anchor="end">client block header</text>
+  <rect x="30" y="220" width="800" height="104" rx="6" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="814" y="240" font-size="13" font-weight="600" fill="#cf222e" text-anchor="end">struct 1: the deleted "h"</text>
+  <rect x="30" y="324" width="800" height="78" rx="6" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="814" y="344" font-size="13" font-weight="600" fill="#1a7f37" text-anchor="end">struct 2: "i!"</text>
+  <rect x="30" y="402" width="800" height="104" rx="6" fill="#fbefff" stroke="#8250df"/>
+  <text x="814" y="422" font-size="13" font-weight="600" fill="#8250df" text-anchor="end">delete set</text>
+  <text x="50" y="134" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="134" font-size="14" fill="#1f2328">the update holds 1 client block</text>
+  <text x="50" y="160" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">02</text>
+  <text x="170" y="160" font-size="14" fill="#1f2328">this block holds 2 structs</text>
+  <text x="50" y="186" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="186" font-size="14" fill="#1f2328">client id 1</text>
+  <text x="50" y="212" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">00</text>
+  <text x="170" y="212" font-size="14" fill="#1f2328">first clock 0</text>
+  <text x="50" y="238" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="238" font-size="14" fill="#1f2328">info: kind 1 (Deleted), no origin bits</text>
+  <text x="50" y="264" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="264" font-size="14" fill="#1f2328">parent info 1: a root name follows</text>
+  <text x="50" y="290" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01 74</text>
+  <text x="170" y="290" font-size="14" fill="#1f2328">root name "t" (length 1, then the byte)</text>
+  <text x="50" y="316" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="316" font-size="14" fill="#1f2328">deleted length 1: the struct covers clock 0</text>
+  <text x="50" y="342" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">84</text>
+  <text x="170" y="342" font-size="14" fill="#1f2328">info: origin bit + kind 4 (String)</text>
+  <text x="50" y="368" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01 00</text>
+  <text x="170" y="368" font-size="14" fill="#1f2328">origin = (client 1, clock 0)</text>
+  <text x="50" y="394" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">02 69 21</text>
+  <text x="170" y="394" font-size="14" fill="#1f2328">string "i!": covers clocks 1 and 2</text>
+  <text x="50" y="420" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="420" font-size="14" fill="#1f2328">delete set: 1 client</text>
+  <text x="50" y="446" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="446" font-size="14" fill="#1f2328">client id 1</text>
+  <text x="50" y="472" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">01</text>
+  <text x="170" y="472" font-size="14" fill="#1f2328">1 range</text>
+  <text x="50" y="498" font-size="15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">00 01</text>
+  <text x="170" y="498" font-size="14" fill="#1f2328">range: clock 0, length 1</text>
+  <text x="30" y="532" font-size="13" fill="#59636e">Every number is a var-uint. A string is a var-uint byte length, then UTF-8 bytes.</text>
+</svg>

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="560" viewBox="0 0 860 560" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="859" height="559" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Nested types form a tree under the root types</text>
+
+  <!-- level 0 -->
+  <rect x="360" y="56" width="140" height="40" rx="8" fill="#ffffff" stroke="#57606a"/>
+  <text x="430" y="81" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Doc</text>
+
+  <!-- level 1: roots -->
+  <rect x="330" y="140" width="200" height="48" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="430" y="161" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Map</text>
+  <text x="430" y="179" text-anchor="middle" font-size="13" fill="#59636e">root "project"</text>
+  <rect x="620" y="140" width="200" height="48" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="720" y="161" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Text</text>
+  <text x="720" y="179" text-anchor="middle" font-size="13" fill="#59636e">root "readme"</text>
+  <line x1="430" y1="96" x2="430" y2="138" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="490" y1="96" x2="680" y2="138" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- level 2 -->
+  <rect x="110" y="250" width="200" height="48" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="210" y="271" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Any</text>
+  <text x="210" y="289" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#59636e">"Demo"</text>
+  <rect x="460" y="250" width="200" height="48" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="560" y="271" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Array</text>
+  <text x="560" y="289" text-anchor="middle" font-size="13" fill="#59636e">held by item 1:1</text>
+  <line x1="380" y1="188" x2="250" y2="248" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="292" y="210" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"title"</text>
+  <line x1="470" y1="188" x2="540" y2="248" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="548" y="214" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"tasks"</text>
+
+  <!-- level 3 -->
+  <rect x="330" y="360" width="200" height="48" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="430" y="381" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Map</text>
+  <text x="430" y="399" text-anchor="middle" font-size="13" fill="#59636e">held by item 1:2</text>
+  <rect x="600" y="360" width="200" height="48" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="700" y="381" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Map</text>
+  <text x="700" y="399" text-anchor="middle" font-size="13" fill="#59636e">held by item 1:5</text>
+  <line x1="530" y1="298" x2="460" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="472" y="330" text-anchor="end" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">[0]</text>
+  <line x1="600" y1="298" x2="680" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="652" y="330" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">[1]</text>
+
+  <!-- level 4 -->
+  <rect x="150" y="470" width="200" height="48" rx="8" fill="#fff1e5" stroke="#bc4c00"/>
+  <text x="250" y="491" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Any</text>
+  <text x="250" y="509" text-anchor="middle" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#59636e">false</text>
+  <rect x="420" y="470" width="200" height="48" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="520" y="491" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Text</text>
+  <text x="520" y="509" text-anchor="middle" font-size="13" fill="#59636e">held by item 1:4</text>
+  <line x1="380" y1="408" x2="290" y2="468" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="318" y="432" text-anchor="end" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"done"</text>
+  <line x1="460" y1="408" x2="500" y2="468" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="494" y="436" font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#1f2328">"notes"</text>
+
+  <!-- legend -->
+  <text x="30" y="80" font-size="13" fill="#59636e">blue: shared type</text>
+  <text x="30" y="100" font-size="13" fill="#59636e">orange: plain value</text>
+  <text x="660" y="490" font-size="13" fill="#59636e">A root is named by</text>
+  <text x="660" y="508" font-size="13" fill="#59636e">its name; a nested</text>
+  <text x="660" y="526" font-size="13" fill="#59636e">type by the item</text>
+  <text x="660" y="544" font-size="13" fill="#59636e">that holds it.</text>
+</svg>

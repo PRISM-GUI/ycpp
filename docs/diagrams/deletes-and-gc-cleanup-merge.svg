@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="430" viewBox="0 0 860 430" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="428" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="32" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">Cleanup merges neighbours that could have been one item</text>
+
+  <!-- before -->
+  <text x="30" y="88" font-size="14" font-weight="600" fill="#1f2328">before</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="110" y="60" width="150" height="50" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="185" y="80" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{1, 0} "he"</text>
+    <text x="185" y="99" text-anchor="middle" fill="#59636e">alive</text>
+    <rect x="270" y="60" width="150" height="50" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="345" y="80" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{1, 2} "llo"</text>
+    <text x="345" y="99" text-anchor="middle" fill="#59636e">origin {1, 1}</text>
+    <rect x="430" y="60" width="150" height="50" rx="5" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="505" y="80" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{1, 5} deleted</text>
+    <text x="505" y="99" text-anchor="middle" fill="#59636e">len 1</text>
+    <rect x="590" y="60" width="150" height="50" rx="5" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="665" y="80" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{1, 6} deleted</text>
+    <text x="665" y="99" text-anchor="middle" fill="#59636e">origin {1, 5}</text>
+  </g>
+  <text x="265" y="136" text-anchor="middle" font-size="13" fill="#1a7f37">merge</text>
+  <text x="425" y="136" text-anchor="middle" font-size="13" fill="#cf222e">no: deleted flags differ</text>
+  <text x="585" y="136" text-anchor="middle" font-size="13" fill="#1a7f37">merge</text>
+
+  <line x1="425" y1="150" x2="425" y2="180" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- after -->
+  <text x="30" y="218" font-size="14" font-weight="600" fill="#1f2328">after</text>
+  <g font-size="13" fill="#1f2328">
+    <rect x="110" y="190" width="310" height="50" rx="5" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="265" y="210" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{1, 0} "hello"</text>
+    <text x="265" y="229" text-anchor="middle" fill="#59636e">one slot freed for reuse</text>
+    <rect x="430" y="190" width="310" height="50" rx="5" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="585" y="210" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">{1, 5} deleted</text>
+    <text x="585" y="229" text-anchor="middle" fill="#59636e">len 2</text>
+  </g>
+
+  <!-- rules -->
+  <rect x="30" y="266" width="800" height="146" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="46" y="290" font-size="14" font-weight="600" fill="#1f2328">Two neighbours merge when all of this holds (Doc::mergeable)</text>
+  <g font-size="13" fill="#1f2328">
+    <text x="46" y="316">• same client, and the right one starts where the left one ends</text>
+    <text x="46" y="340">• the left one's right link is the right one</text>
+    <text x="46" y="364">• the right one's origin is the left one's last clock</text>
+    <text x="46" y="388">• same right_origin</text>
+    <text x="446" y="316">• both deleted, or both alive</text>
+    <text x="446" y="340">• same content kind: string, any, json or deleted</text>
+    <text x="446" y="364">• neither has a redo link from an undo manager</text>
+    <text x="446" y="388">• (Gc next to Gc always merges)</text>
+  </g>
+</svg>

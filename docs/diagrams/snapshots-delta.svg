@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" width="860" height="470" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="sd-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="858" height="468" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="430" y="36" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2328">to_delta(&amp;s2, &amp;s1): what changed between two snapshots</text>
+  <text x="430" y="60" text-anchor="middle" font-size="13" fill="#59636e">At s1 the text was "abcd". Then "b" was replaced by "x". At s2 it is "axcd".</text>
+
+  <g font-size="13" font-weight="600" fill="#59636e">
+    <text x="40" y="110">item</text>
+    <text x="40" y="150">at s1</text>
+    <text x="40" y="180">at s2</text>
+    <text x="40" y="214">mark</text>
+  </g>
+
+  <g font-size="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">
+    <rect x="130" y="86" width="100" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="180" y="110" fill="#1f2328">a</text>
+    <rect x="240" y="86" width="100" height="36" rx="4" fill="#dafbe1" stroke="#1a7f37"/><text x="290" y="110" fill="#1f2328">x</text>
+    <rect x="350" y="86" width="100" height="36" rx="4" fill="#ffebe9" stroke="#cf222e"/><text x="400" y="110" fill="#1f2328">b</text>
+    <rect x="460" y="86" width="100" height="36" rx="4" fill="#ddf4ff" stroke="#0969da"/><text x="510" y="110" fill="#1f2328">cd</text>
+  </g>
+  <g font-size="14" text-anchor="middle">
+    <text x="180" y="150" fill="#1a7f37">visible</text><text x="290" y="150" fill="#59636e">not yet</text>
+    <text x="400" y="150" fill="#1a7f37">visible</text><text x="510" y="150" fill="#1a7f37">visible</text>
+    <text x="180" y="180" fill="#1a7f37">visible</text><text x="290" y="180" fill="#1a7f37">visible</text>
+    <text x="400" y="180" fill="#cf222e">deleted</text><text x="510" y="180" fill="#1a7f37">visible</text>
+    <text x="180" y="214" fill="#59636e">none</text><text x="290" y="214" fill="#1a7f37" font-weight="600">added</text>
+    <text x="400" y="214" fill="#cf222e" font-weight="600">removed</text><text x="510" y="214" fill="#59636e">none</text>
+  </g>
+
+  <rect x="600" y="86" width="230" height="140" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="616" y="110" font-size="13" font-weight="600" fill="#1f2328">The rule</text>
+  <text x="616" y="134" font-size="13" fill="#1f2328">Visible at s2 only: added.</text>
+  <text x="616" y="158" font-size="13" fill="#1f2328">Visible at s1 only: removed.</text>
+  <text x="616" y="182" font-size="13" fill="#1f2328">Visible at both: plain text.</text>
+  <text x="616" y="206" font-size="13" fill="#1f2328">Visible at neither: left out.</text>
+
+  <line x1="345" y1="236" x2="345" y2="266" stroke="#57606a" stroke-width="1.5" marker-end="url(#sd-arrow)"/>
+
+  <text x="40" y="294" font-size="14" font-weight="600" fill="#1f2328">The delta, one operation per run</text>
+  <g font-size="13" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <rect x="40" y="306" width="780" height="28" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="54" y="325" fill="#1f2328">{"insert":"a"}</text>
+    <rect x="40" y="340" width="780" height="28" rx="4" fill="#dafbe1" stroke="#1a7f37"/>
+    <text x="54" y="359" fill="#1f2328">{"insert":"x","attributes":{"ychange":{"type":"added"}}}</text>
+    <rect x="40" y="374" width="780" height="28" rx="4" fill="#ffebe9" stroke="#cf222e"/>
+    <text x="54" y="393" fill="#1f2328">{"insert":"b","attributes":{"ychange":{"type":"removed"}}}</text>
+    <rect x="40" y="408" width="780" height="28" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+    <text x="54" y="427" fill="#1f2328">{"insert":"cd"}</text>
+  </g>
+  <text x="430" y="456" text-anchor="middle" font-size="12" fill="#59636e">The removed "b" is still there to show because garbage collection is off.</text>
+</svg>
