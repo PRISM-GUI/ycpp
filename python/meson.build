@@ -6,11 +6,16 @@ nanobind_dep = dependency('nanobind', fallback: ['nanobind', 'nanobind_dep'])
 # this target); the free-threaded build includes windows.h where the GIL build does not.
 python_args = host_machine.system() == 'windows' ? ['-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN'] : []
 
+# The stable ABI from 3.12 (nanobind's floor): one abi3 wheel per platform serves every later
+# CPython. A free-threaded interpreter has no stable ABI, so it gets its own build.
+ycpp_limited_api = py.get_variable('Py_GIL_DISABLED', 0) == 0 ? '3.12' : ''
+
 py.extension_module(
   '_ycpp',
   'src/_ycpp.cpp',
   cpp_args: python_args,
   dependencies: [ycpp_dep, nanobind_dep],
+  limited_api: ycpp_limited_api,
   install: true,
   subdir: 'ycpp',
 )

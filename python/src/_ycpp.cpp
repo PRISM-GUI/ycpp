@@ -2540,12 +2540,16 @@ nb::list LowArray::slice(std::ptrdiff_t start, std::ptrdiff_t stop) const {
 
 void LowArray::insert(std::size_t index, nb::handle values) {
   doc_->check_writable();
-  nb::object sequence = nb::steal<nb::object>(PySequence_Fast(values.ptr(), "values must be a sequence"));
-  const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence.ptr());
+  // Any iterable, copied once: the stable ABI has no PySequence_Fast macros.
+  nb::object sequence = nb::steal<nb::object>(PySequence_List(values.ptr()));
+  if (!sequence.is_valid()) {
+    throw nb::python_error();
+  }
+  const Py_ssize_t size = PyList_Size(sequence.ptr());
   std::vector<Any> converted;
   converted.reserve(static_cast<std::size_t>(size));
   for (Py_ssize_t position = 0; position < size; ++position) {
-    converted.push_back(to_any(nb::handle(PySequence_Fast_GET_ITEM(sequence.ptr(), position))));
+    converted.push_back(to_any(nb::handle(PyList_GetItem(sequence.ptr(), position))));
   }
   bool inserted = false;
   {

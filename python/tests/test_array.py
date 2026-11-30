@@ -193,3 +193,12 @@ def test_array_subscription_drop_stops_events():
     subscription.drop()
     array.append(2)
     assert events == [[{"insert": [1]}]]
+
+
+def test_low_level_insert_of_a_non_iterable_raises_instead_of_crashing():
+    # ycpp 0.1.0 dereferenced the NULL PySequence_Fast returned here and segfaulted.
+    doc = ycpp.Doc()
+    array = doc.get("a", type=ycpp.Array)
+    with pytest.raises(TypeError):
+        array._ref.insert(0, 5)
+    assert len(array) == 0
