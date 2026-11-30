@@ -58,8 +58,12 @@ environment = { CXXFLAGS = "-O2 -msse4.2", MACOSX_DEPLOYMENT_TARGET = "11.0" }
 config-settings = { "setup-args" = ["--vsenv"] }
 
 # Free-threaded CPython has no stable ABI, and meson-python refuses `limited-api = true` there before
-# 3.15 without this switch (meson.build already builds those without the limited API).
+# 3.15 without this switch (meson.build already builds those without the limited API). The whole
+# list each time: an override replaces config-settings' setup-args, so Windows repeats --vsenv.
 [[tool.cibuildwheel.overrides]]
 select = "*t-*"
-inherit.config-settings = "append"
 config-settings = { "setup-args" = ["-Dpython.allow_limited_api=false"] }
+
+[[tool.cibuildwheel.overrides]]
+select = "*t-win*"
+config-settings = { "setup-args" = ["--vsenv", "-Dpython.allow_limited_api=false"] }

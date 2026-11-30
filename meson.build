@@ -1,7 +1,7 @@
 project(
   'ycpp',
   'cpp',
-  version: '0.1.2',
+  version: '0.1.3',
   license: 'MIT',
   meson_version: '>=1.5',
   default_options: [
