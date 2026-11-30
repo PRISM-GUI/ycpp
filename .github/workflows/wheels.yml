@@ -4,6 +4,7 @@ name: wheels
 on:
   workflow_call:
   push:
+    branches: ['**']   # a tag is pypi.yaml's to build
     paths:
       - "python/**"
       - "include/**"
@@ -25,8 +26,10 @@ on:
       - ".github/workflows/wheels.yml"
   workflow_dispatch:
 
+# The caller's name is in the group: pypi.yaml calls this workflow on a tag, and a group keyed on the
+# ref alone let the two runs on that tag cancel each other's wheels.
 concurrency:
-  group: wheels-${{ github.ref }}
+  group: wheels-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
