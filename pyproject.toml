@@ -51,3 +51,15 @@ archs = ["x86_64", "arm64"]
 # Same baseline for the Intel wheels. The arm64 job clears the flags in the workflow.
 # macOS 11.0: nanobind's aligned new/delete need 10.13+, and arm64 wheels start at 11.0 anyway.
 environment = { CXXFLAGS = "-O2 -msse4.2", MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
+[tool.cibuildwheel.windows]
+# The runner has MinGW's g++ on PATH, which Meson would pick; --vsenv forces MSVC. Here rather than in
+# the workflow's environment, so the free-threaded override below can append to it.
+config-settings = { "setup-args" = ["--vsenv"] }
+
+# Free-threaded CPython has no stable ABI, and meson-python refuses `limited-api = true` there before
+# 3.15 without this switch (meson.build already builds those without the limited API).
+[[tool.cibuildwheel.overrides]]
+select = "*t-*"
+inherit.config-settings = "append"
+config-settings = { "setup-args" = ["-Dpython.allow_limited_api=false"] }

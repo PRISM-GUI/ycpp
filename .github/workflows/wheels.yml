@@ -75,9 +75,6 @@ jobs:
           CIBW_ARCHS: ${{ matrix.archs }}
           # MSVC spells C++23 as /std:c++latest; CXXFLAGS makes that spelling explicit.
           CIBW_ENVIRONMENT_WINDOWS: "CXXFLAGS=/std:c++latest"
-          # The runner has MinGW's g++ on PATH, which Meson would pick; --vsenv forces MSVC. meson-python
-          # appends config-settings setup-args after pyproject's, so -Dpython/-Dsimd are kept.
-          CIBW_CONFIG_SETTINGS_WINDOWS: "setup-args=--vsenv"
 
       - name: Upload wheels
         uses: actions/upload-artifact@v4
